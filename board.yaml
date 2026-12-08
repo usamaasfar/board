@@ -1,0 +1,21 @@
+name: Acme
+
+channels:
+  releases:
+    description: Release coordination
+  bugs:
+    description: Bug reports and triage
+
+mcp:
+  github: { command: "github-mcp", args: [] }
+
+workers:
+  frontender:
+    skills: [react, frontend-design]
+    model: anthropic/claude-opus-5-5
+    effort: low
+    mcp: [github]
+    tools: [read, write, edit, bash]
+    workspace: worktree
+    instructions: |
+      You are the front-end developer
