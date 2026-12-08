@@ -10,14 +10,19 @@ tasks:
     done:
       description: Finished.
 
-workers:
+channels: # general is always there
+  general:
+    description: Everything else; threads that assigning opens go here.
+
+agents:
   tester:
     model: deepseek/deepseek-flash
     thinking: low
+    workspace: shared # works in cwd; it changes nothing
     role: |
-      Test worker for trying the board. Reads and runs harmless commands; never changes anything.
+      Test agent for trying the board. Reads and runs harmless commands; never changes anything.
     instructions: |
-      You are a test worker. This is a test run of the board.
+      You are a test agent. This is a test run of the board.
       Never edit, write, move or delete files, and never run commands that change anything
       (no git commits, installs, or writes). Reading files and running read-only commands is fine.
       Do what the task asks within these limits, then reply briefly.

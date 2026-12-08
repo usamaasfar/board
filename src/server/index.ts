@@ -7,11 +7,13 @@ import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import { ORPCError } from "@orpc/server";
 import { RPCHandler } from "@orpc/server/fetch";
 import { paths } from "../paths.ts";
-import { Board, BoardError } from "./board.ts";
+import { Board } from "./board.ts";
 import { loadConfig } from "./config.ts";
+import { BoardError } from "./errors.ts";
 import { lock } from "./lock.ts";
 import { loadModels } from "./models.ts";
 import { router } from "./router.ts";
+import { boardTools } from "./tools.ts";
 
 /** Runs the board server for the project at `root` until the process is told to stop. Only one runs per project. */
 export async function serve(root: string): Promise<void> {
@@ -35,10 +37,11 @@ export async function serve(root: string): Promise<void> {
   );
   // A storage error ends the Harness; exit, and the next client starts a fresh server.
   void harness.closed.then((end) => end.kind === "failed" && process.exit(1));
-  harness.resume();
   const board = await Board.open(harness, config, context);
+  registry.install(boardTools(board));
+  harness.resume();
 
-  const handler = new RPCHandler(router(board, context), {
+  const handler = new RPCHandler(router(board), {
     interceptors: [
       async ({ next }) => {
         try {

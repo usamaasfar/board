@@ -1,5 +1,3 @@
-import type { Task } from "../contract/index.ts";
-
 /** The `--json` flag of commands that print something. */
 export const json = { json: { type: "boolean", description: "Print JSON" } } as const;
 
@@ -7,12 +5,15 @@ export function print(value: unknown, text: string, asJson = false): void {
   console.log(asJson ? JSON.stringify(value, null, 2) : text);
 }
 
-export function taskLine(task: Task): string {
-  return `${task.id}  [${task.status}]  ${task.title}${task.assignee ? `  → ${task.assignee}` : ""}`;
+/** `a b,c`: `[a, b, c]`. */
+export function names(values: string[]): string[] {
+  return values
+    .flatMap((value) => value.split(","))
+    .map((name) => name.trim())
+    .filter(Boolean);
 }
 
-/** A task in full. */
-export function taskCard(task: Task): string {
-  const lines = [`${task.id}  ${task.title}`, `status    ${task.status}`, `assignee  ${task.assignee ?? "nobody"}`];
-  return [...lines, ...(task.description ? ["", task.description] : [])].join("\n");
+/** The argument, or stdin when it's `-`. */
+export async function textOf(value: string): Promise<string> {
+  return value === "-" ? (await Bun.stdin.text()).trim() : value;
 }

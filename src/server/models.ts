@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { type Credential, InMemoryCredentialStore, type Models } from "@earendil-works/pi-ai";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 
-/** Pi's own logins, so workers use the same providers as the user's pi. */
+/** Pi's own logins, so agents use the same providers as the user's pi. */
 const PI_AUTH = join(homedir(), ".pi", "agent", "auth.json");
 
 /**

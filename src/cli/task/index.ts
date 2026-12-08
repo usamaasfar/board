@@ -1,10 +1,11 @@
 import { defineCommand } from "citty";
 import assign from "./assign.ts";
-import create from "./create.ts";
 import list from "./list.ts";
 import move from "./move.ts";
+import create from "./new.ts";
+import show from "./show.ts";
 
 export default defineCommand({
-  meta: { name: "task", description: "List, create, assign and move tasks" },
-  subCommands: { list, create, assign, move },
+  meta: { name: "task", description: "Create, show, assign and move tasks" },
+  subCommands: { ls: list, new: create, show, assign, move },
 });

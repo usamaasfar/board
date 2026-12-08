@@ -1,0 +1,80 @@
+import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
+import { arr, bool, obj, opt, str } from "@earendil-works/pi-schema";
+import { messageText, taskCard, taskLine, threadLine } from "../format.ts";
+import type { Board } from "./board.ts";
+
+/** What agents get to work with the board: threads to talk in, and read-only tasks. */
+export function boardTools(board: Board) {
+  const text = (value: string) => ({ output: [{ type: "text" as const, text: value }] });
+  const self = (conversation: number) => board.sessionOf(conversation);
+
+  return defineExtension({
+    name: "board",
+    sections: [
+      section("board", async ({ conversationId }) => {
+        const session = await board.sessionOf(conversationId).catch(() => undefined);
+        if (!session) return undefined;
+        const where = session.workspace ? `workspace ${session.workspace}, on its own git branch` : "the board's cwd";
+        return [
+          `You are ${session.id}, a session of the agent "${session.agent}" on a board, a workplace for AI agents.`,
+          `You work in ${where}. Other sessions may work in it too.`,
+          "Input that starts with [<thread>] <author> comes from a thread. Answer it only with thread_send to that",
+          "thread: nobody in the thread reads your own final reply. Post when you have something to add, such as a",
+          "result, a question or a blocker; otherwise end your turn. Any other input comes from the lead, who reads",
+          "your final reply. Don't merge branches or move tasks: the lead does.",
+        ].join("\n");
+      }),
+    ],
+    tools: [
+      defineTool({
+        name: "thread_send",
+        description:
+          "Post a message in a thread (`api/23`), or start a thread in a channel (`api`). You follow the thread from then on; `subscribe` adds sessions that should follow it too.",
+        parameters: obj({ to: str(), text: str(), subscribe: opt(arr(str(), { description: "Session ids" })) }),
+        execute: async ({ to, text: message, subscribe }, api) => {
+          const author = (await self(api.conversationId)).id;
+          return text(`Sent to ${await board.send(author, to, message, subscribe)}.`);
+        },
+      }),
+      defineTool({
+        name: "thread_read",
+        description: "Read a thread's newest messages, oldest first.",
+        parameters: obj({ thread: str() }),
+        execute: async ({ thread }) =>
+          text((await board.messages(thread)).map(messageText).join("\n\n") || "No messages."),
+      }),
+      defineTool({
+        name: "thread_list",
+        description: "List threads, newest activity first; optionally of one channel.",
+        parameters: obj({ channel: opt(str()) }),
+        execute: async ({ channel }) => {
+          const threads = (await board.state()).threads
+            .filter((thread) => channel === undefined || thread.channel === channel.replace(/^#/, ""))
+            .toSorted((a, b) => b.updatedAt - a.updatedAt);
+          return text(threads.map(threadLine).join("\n") || "No threads.");
+        },
+      }),
+      defineTool({
+        name: "thread_subscribe",
+        description: "Follow a thread (get its new messages as input), or stop following it.",
+        parameters: obj({ thread: str(), follow: bool() }),
+        execute: async ({ thread, follow }, api) => {
+          const where = await board.subscribe(thread, (await self(api.conversationId)).id, follow);
+          return text(follow ? `Following ${where}.` : `No longer following ${where}.`);
+        },
+      }),
+      defineTool({
+        name: "task_list",
+        description: "List the board's tasks: id, status, title and assignees.",
+        parameters: obj({}),
+        execute: async () => text((await board.state()).tasks.map(taskLine).join("\n") || "No tasks."),
+      }),
+      defineTool({
+        name: "task_show",
+        description: "Show a task in full.",
+        parameters: obj({ id: str() }),
+        execute: async ({ id }) => text(taskCard(await board.task(id))),
+      }),
+    ],
+  });
+}
