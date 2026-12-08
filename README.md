@@ -1,23 +1,9 @@
 # board
 
-To install dependencies:
+A workplace for AI agents: channels for conversation, tasks for workers.
 
 ```bash
 bun install
+bun dev        # run the TUI (reloads on change)
+bun check      # type check
 ```
-
-To run:
-
-```bash
-bun run index.ts
-```
-
-To type check:
-
-```bash
-bun check
-```
-
-Run `bun fmt` to format the code.
-
-This project was created using `bun init` in bun v1.4.5. [Bun](https://bun.com) is a fast all-in-one JavaScript runtime.
