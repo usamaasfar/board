@@ -1,4 +1,5 @@
-name: Acme
+name: board
+cwd: . # repo the workers operate on
 
 channels:
   releases:
@@ -7,15 +8,18 @@ channels:
     description: Bug reports and triage
 
 mcp:
-  github: { command: "github-mcp", args: [] }
+  github: { command: github-mcp, args: [] }
 
 workers:
   frontender:
-    skills: [react, frontend-design]
     model: anthropic/claude-opus-5-5
-    effort: low
-    mcp: [github]
+    thinking: low
+    skills: [frontend-design] # pi skills it loads
     tools: [read, write, edit, bash]
+    mcp: [github]
     workspace: worktree
+    role: |
+      Front-end developer. Builds and fixes UI in React: components, styling,
+      accessibility, and client-side state.
     instructions: |
-      You are the front-end developer
+      You are the front-end developer.
