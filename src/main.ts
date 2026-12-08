@@ -4,8 +4,8 @@ import { App } from "./tui/app.ts";
 
 const tui = new TuiAltScreen(new ProcessTerminal());
 const app = new App(tui, mockBoard, () => {
-	tui.stop({ preserveScreen: true });
-	process.exit(0);
+  tui.stop({ preserveScreen: true });
+  process.exit(0);
 });
 
 tui.setLayoutRoot(app);
