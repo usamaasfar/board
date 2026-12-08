@@ -25,8 +25,3 @@ export function ago(time: number, now = Date.now()): string {
   const hours = Math.floor(minutes / 60);
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
-
-/** A 24-hour clock time, `14:05`. */
-export function clock(time: number): string {
-  return new Date(time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
-}

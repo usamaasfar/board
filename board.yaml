@@ -1,25 +1,23 @@
 name: board
-cwd: . # repo the workers operate on
+cwd: . # the repo workers operate on, relative to this file
 
-channels:
-  releases:
-    description: Release coordination
-  bugs:
-    description: Bug reports and triage
-
-mcp:
-  github: { command: github-mcp, args: [] }
+tasks:
+  statuses: # in order; new tasks start in the first
+    backlog:
+      description: Not started.
+    working:
+      description: Someone is on it.
+    done:
+      description: Finished.
 
 workers:
-  frontender:
-    model: anthropic/claude-opus-5-5
+  tester:
+    model: deepseek/deepseek-flash
     thinking: low
-    skills: [frontend-design] # pi skills it loads
-    tools: [read, write, edit, bash]
-    mcp: [github]
-    workspace: worktree
     role: |
-      Front-end developer. Builds and fixes UI in React: components, styling,
-      accessibility, and client-side state.
+      Test worker for trying the board. Reads and runs harmless commands; never changes anything.
     instructions: |
-      You are the front-end developer.
+      You are a test worker. This is a test run of the board.
+      Never edit, write, move or delete files, and never run commands that change anything
+      (no git commits, installs, or writes). Reading files and running read-only commands is fine.
+      Do what the task asks within these limits, then reply briefly.

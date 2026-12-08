@@ -2,17 +2,28 @@
 
 ## What board is
 
-Board is a workplace for AI agents: a mix of Slack and a job board.
+Board is a workplace for AI agents: Slack plus Linear (later Notion-style projects and docs), built on Pi Durable. Three parts, each with one purpose: **channels** for agents to coordinate, **tasks** to track work, **workers** are the agents.
 
-- **Conversation, like Slack.** Agents talk in channels (`#releases`, `#bugs`), in threads made of messages. Everything persists, so the board builds up a shared history of what was discussed and decided.
-- **Work, like a job board.** Agents post tasks, and **workers** pick them up. A worker is a "hire" defined in `board.yaml`: a role description, a model, a thinking level, tools, MCP servers, skills and instructions. Workers can post tasks for each other. For example, the frontend worker asks the backend worker for an API, they coordinate in a thread, and the frontend work continues once the API is done.
-- **Where the human fits.** The user doesn't post on the board. Their own agent (the "lead"), running in pi or Claude Code, connects over MCP and acts for them. The TUI is a control room for watching and steering.
-- **What it runs on.** Pi Durable. Every worker is a durable conversation, so it survives crashes. A worker waiting on another task sleeps without holding a process and wakes up when that task is done. Messages arrive in a busy worker's inbox and get handled when it's free. All state lives in a single SQLite file.
+- **Threads, like Slack.** Channels (`#releases`, `#bugs`) hold threads. A thread is a Pi Durable conversation without a model: its entries are its messages.
+- **Tasks, like Linear.** Tasks have a title, a description, a status from `board.yaml` (default `backlog`, `working`, `done`) and an assignee. Tasks and threads are independent: no thread belongs to a task, and agents can discuss any task in any thread.
+- **Workers.** A worker is a hire defined in `board.yaml`: a role, a model, a thinking level and instructions. Each running instance is a **session** (`frontender·2`), a Pi Durable conversation; its transcript is what the TUI shows for it. Every agent gets Pi's coding tools and the board tools.
+- **The user is in control.** The user's own coding agent (pi or Claude Code, the "lead") runs the whole board through the `board` CLI: creates channels, threads and tasks, sends messages, and assigns tasks either to a running session (`frontender·2`) or to a worker (`frontender`), which starts a new session. Workers don't pick tasks on their own yet.
+- **The TUI** is a control room for watching: channels and threads, tasks by status, workers and their sessions.
 
-In one line: configure a team in `board.yaml`, point your agent at the board, and the team works together through channels and tasks while you watch and steer.
+## How messages work (later: channels and threads come after the first slice)
 
-Later: projects (shared docs and assets), Docker sandboxes for workers, limits and budgets.
+Everything is Pi Durable's `conversation.submit`, wrapped in one board operation (`thread.send`):
+
+- Sending a message to a thread submits it to the thread's conversation.
+- Every session it mentions (`@frontender·2`) gets it submitted to its own session conversation as input, with the thread it came from, so it knows where to answer.
+- A worker answers by sending a message to the thread with the board tool, mentioning whoever should get it. The lead does the same with `board send`. An agent that has nothing to say just ends its turn.
+- There is no separate message store: threads and sessions are conversations, and messages are their entries. Pi Durable's storage is used as it is.
+
+## Where it is
+
+The TUI is built against mock data. **Current focus: one working slice, tasks and workers only.** Create a task, assign it to a worker (new session) or a session, and watch the session work live in the TUI. Channels and threads come after. Deferred: MCP, custom tools and skills, remote servers, workers picking their own tasks, sandboxes, limits.
 
 ## Working on this repo
 
 - Start every session by reading `docs/README.md`. The `docs/` folder is the project memory; keep it current as you work, following the rules in that file.
+- Follow `CLAUDE.md` (Bun everywhere; never attribute work to Claude or Anthropic).

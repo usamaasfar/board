@@ -1,45 +1,22 @@
-import type { Board, Channel, Session, TaskStatus, Worker } from "../../contract/index.ts";
+import type { Board, Status, Worker } from "../../contract/index.ts";
 import type { Column } from "../frame.ts";
 import { highlight, spread } from "../text.ts";
-import { emphasis, statusIcon, theme } from "../theme.ts";
+import { emphasis, theme } from "../theme.ts";
 
 /** One sidebar entry, and what opens when it's selected. */
-export type Section =
-  | { kind: "channel"; channel: Channel }
-  | { kind: "tasks"; status: TaskStatus; count: number }
-  | { kind: "worker"; worker: Worker; running: number };
-
-/** In sidebar order. The last two appear only when they have tasks. */
-const TASK_STATUSES: TaskStatus[] = ["running", "waiting", "open", "done", "failed", "cancelled"];
-const SHOWN_WHEN_EMPTY = new Set<TaskStatus>(["running", "waiting", "open", "done"]);
-
-/** A worker's sessions that haven't ended. */
-export function activeSessions(board: Board, worker: string): Session[] {
-  return board.sessions.filter((session) => session.worker === worker && session.endedAt === undefined);
-}
+export type Section = { kind: "status"; status: Status } | { kind: "worker"; worker: Worker };
 
 export function sections(board: Board): Section[] {
-  const taskGroups = TASK_STATUSES.map((status) => ({
-    kind: "tasks" as const,
-    status,
-    count: board.tasks.filter((task) => task.status === status).length,
-  })).filter((group) => group.count > 0 || SHOWN_WHEN_EMPTY.has(group.status));
-
   return [
-    ...board.channels.map((channel) => ({ kind: "channel" as const, channel })),
-    ...taskGroups,
-    ...board.workers.map((worker) => ({
-      kind: "worker" as const,
-      worker,
-      running: activeSessions(board, worker.name).length,
-    })),
+    ...board.statuses.map((status) => ({ kind: "status" as const, status })),
+    ...board.workers.map((worker) => ({ kind: "worker" as const, worker })),
   ];
 }
 
-const GROUP_LABELS: Record<Section["kind"], string> = { channel: "channels", tasks: "tasks", worker: "workers" };
+const GROUP_LABELS: Record<Section["kind"], string> = { status: "tasks", worker: "workers" };
 
-/** Channels, task groups and workers, each under a dim label and separated by a blank line. */
-export function sidebarColumn(sections: Section[], selected: number, focused: boolean): Column {
+/** Task statuses and workers, each group under a dim label and separated by a blank line. */
+export function sidebarColumn(board: Board, sections: Section[], selected: number, focused: boolean): Column {
   const header = ({ kind }: Section, i: number): string[] => {
     if (sections[i - 1]?.kind === kind) return [];
     return [...(i > 0 ? [""] : []), theme.dim(GROUP_LABELS[kind])];
@@ -51,21 +28,23 @@ export function sidebarColumn(sections: Section[], selected: number, focused: bo
     scrollTo: selected + headerLines,
     render: (width) =>
       sections.flatMap((section, i) => {
-        const line = spread(...label(section, i === selected), width);
+        const [name, count] = label(board, section);
+        const line = spread(
+          emphasis(name, i === selected || count > 0),
+          count > 0 ? theme.dim(String(count)) : "",
+          width,
+        );
         return [...header(section, i), i === selected && focused ? highlight(line, width) : line];
       }),
   };
 }
 
-function label(section: Section, selected: boolean): [string, string] {
-  switch (section.kind) {
-    case "channel":
-      return [`${theme.dim("#")} ${emphasis(section.channel.name, selected)}`, ""];
-    case "tasks":
-      return [`${statusIcon(section.status)} ${emphasis(section.status, selected)}`, theme.dim(String(section.count))];
-    case "worker": {
-      const { worker, running } = section;
-      return [emphasis(worker.name, selected || running > 0), running > 0 ? theme.dim(`×${running}`) : ""];
-    }
+/** A section's name and how many items it holds. */
+function label(board: Board, section: Section): [string, number] {
+  if (section.kind === "status") {
+    const { name } = section.status;
+    return [name, board.tasks.filter((task) => task.status === name).length];
   }
+  const { name } = section.worker;
+  return [name, board.sessions.filter((session) => session.worker === name).length];
 }

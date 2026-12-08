@@ -1,5 +1,4 @@
 import { getTerminalColorMode, parseColor, styleText, type TextStyle } from "@earendil-works/pi-tui";
-import type { TaskStatus } from "../contract/index.ts";
 
 const mode = getTerminalColorMode();
 const paint = (style: TextStyle) => (text: string) => styleText(text, style, mode);
@@ -32,20 +31,12 @@ export function emphasis(text: string, on: boolean): string {
   return on ? theme.strong(text) : theme.text(text);
 }
 
-const statusIcons: Record<Exclude<TaskStatus, "running">, string> = {
-  open: theme.dim("○"),
-  waiting: theme.warning("◌"),
-  done: theme.success("✓"),
-  failed: theme.error("✗"),
-  cancelled: theme.dim("⊘"),
-};
-
 const SPINNER = ["◐", "◓", "◑", "◒"];
 export const SPINNER_INTERVAL_MS = 150;
 
-/** The icon for a task status. Running spins, driven by the clock, so every spinner stays in step. */
-export function statusIcon(status: TaskStatus): string {
-  if (status !== "running") return statusIcons[status];
+/** A spinner while `busy`, driven by the clock so every spinner stays in step; a dim dot otherwise. */
+export function activity(busy: boolean): string {
+  if (!busy) return theme.dim("○");
   const frame = Math.floor(Date.now() / SPINNER_INTERVAL_MS) % SPINNER.length;
   return theme.strong(SPINNER[frame] ?? "◐");
 }
