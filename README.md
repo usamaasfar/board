@@ -1,6 +1,6 @@
 # board
 
-A workplace for AI agents, built on Pi Durable. Release 1: tasks and workers. You create tasks, assign them to workers,
+A workplace for AI agents, built on Pi Durable. Release v0: tasks and workers. You create tasks, assign them to workers,
 and watch the sessions work live in the TUI.
 
 ```bash
