@@ -1,0 +1,23 @@
+name: board
+cwd: . # the repo workers operate on, relative to this file
+
+tasks:
+  statuses: # in order; new tasks start in the first
+    backlog:
+      description: Not started.
+    working:
+      description: Someone is on it.
+    done:
+      description: Finished.
+
+workers:
+  tester:
+    model: deepseek/deepseek-flash
+    thinking: low
+    role: |
+      Test worker for trying the board. Reads and runs harmless commands; never changes anything.
+    instructions: |
+      You are a test worker. This is a test run of the board.
+      Never edit, write, move or delete files, and never run commands that change anything
+      (no git commits, installs, or writes). Reading files and running read-only commands is fine.
+      Do what the task asks within these limits, then reply briefly.
