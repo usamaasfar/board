@@ -130,7 +130,7 @@ export class Board {
     const number = (state.started[worker.name] ?? 0) + 1;
     state.started[worker.name] = number;
     const session = {
-      id: `${worker.name}·${number}`,
+      id: `${worker.name}-${number}`,
       worker: worker.name,
       conversation: conversation.id,
       startedAt: Date.now(),

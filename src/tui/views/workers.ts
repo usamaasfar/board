@@ -20,11 +20,15 @@ export function sessionList(sessions: Session[], busy: Set<string>, selected: nu
 }
 
 /** The selected session's transcript, live, or the worker's profile while it has no session. */
-export function sessionDetail(worker: Worker, view: ConversationView | undefined): Column {
+export function sessionDetail(worker: Worker, view: ConversationView | undefined, unavailable = false): Column {
   return {
     width: 40,
     scrollTo: "end",
-    render: (width) => (view ? transcript(view, width) : profile(worker, width)),
+    render: (width) => {
+      const lines = view ? transcript(view, width) : profile(worker, width);
+      if (unavailable) lines.push(theme.dim("Transcript disconnected. Reselect the session to retry."));
+      return lines;
+    },
   };
 }
 

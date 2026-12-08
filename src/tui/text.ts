@@ -12,7 +12,7 @@ export function highlight(line: string, width: number): string {
   return theme.highlight(truncateToWidth(line, width, "…", true));
 }
 
-/** A dim label followed by a value, for detail views: `session   frontender·1`. */
+/** A dim label followed by a value, for detail views: `session   frontender-1`. */
 export function field(label: string, value: string): string {
   return theme.dim(label.padEnd(10)) + value;
 }

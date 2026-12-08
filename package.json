@@ -4,10 +4,11 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "start": "bun src/main.ts",
+    "board": "bun src/main.ts",
+    "typecheck": "bun check",
     "format": "biome check --write --files-ignore-unknown=true .",
     "format:check": "biome check --files-ignore-unknown=true .",
-    "typecheck": "bun check"
+    "knip": "knip"
   },
   "dependencies": {
     "@earendil-works/chord": "1.8.0",
@@ -17,11 +18,13 @@
     "@orpc/client": "2.0.0-beta.55",
     "@orpc/contract": "2.0.0-beta.55",
     "@orpc/server": "2.0.0-beta.55",
+    "citty": "0.2.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/bun": "latest",
     "@biomejs/biome": "^2.6.9",
+    "@types/bun": "latest",
+    "knip": "^6.53.0",
     "lefthook": "^2.2.3"
   },
   "peerDependencies": {

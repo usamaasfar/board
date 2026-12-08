@@ -31,7 +31,7 @@ export const Task = z.object({
   title: z.string(),
   description: z.string(),
   status: z.string(),
-  /** The session working on it: `frontender·1`. */
+  /** The session working on it: `frontender-1`. */
   assignee: z.string().optional(),
   /** Epoch ms. */
   createdAt: z.number(),
@@ -41,7 +41,7 @@ export type Task = z.infer<typeof Task>;
 
 /** A running instance of a worker: one Pi Durable conversation. */
 export const Session = z.object({
-  /** Worker name and instance number: `frontender·1`. Numbers are never reused. */
+  /** Worker name and instance number: `frontender-1`. Numbers are never reused. */
   id: z.string(),
   worker: z.string(),
   conversation: z.number(),
@@ -74,7 +74,7 @@ export const contract = {
 
   task: {
     create: oc.input(z.object({ title: z.string().min(1), description: z.string().default("") })).output(Task),
-    /** Assign to a session (`frontender·1`), or to a worker (`frontender`), which starts a new session. */
+    /** Assign to a session (`frontender-1`), or to a worker (`frontender`), which starts a new session. */
     assign: oc.input(z.object({ id: z.string(), to: z.string() })).output(Task),
     move: oc.input(z.object({ id: z.string(), status: z.string() })).output(Task),
   },

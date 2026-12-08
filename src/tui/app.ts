@@ -1,4 +1,4 @@
-import { type Component, type KeyId, matchesKey, type TUI } from "@earendil-works/pi-tui";
+import { type Component, type KeyId, matchesKey, type TUI, truncateToWidth } from "@earendil-works/pi-tui";
 import type { Board, BoardClient, ConversationView, Session } from "../contract/index.ts";
 import { type Column, renderFrame } from "./frame.ts";
 import { SPINNER_INTERVAL_MS } from "./theme.ts";
@@ -12,6 +12,7 @@ type Focus = "sidebar" | "list";
 interface Followed {
   id: string;
   view?: ConversationView;
+  unavailable?: boolean;
   stop: AbortController;
 }
 
@@ -25,19 +26,31 @@ export class App implements Component {
   private section = 0;
   private item = 0;
   private followed: Followed | undefined;
+  private readonly connection = new AbortController();
+  private spinner?: ReturnType<typeof setInterval>;
+  private disconnected = false;
 
   constructor(
     private readonly tui: TUI,
     private readonly client: BoardClient,
     private readonly quit: () => void,
-  ) {
+  ) {}
+
+  start(): void {
     void this.followBoard();
-    setInterval(() => {
-      if (this.board?.busy.length) tui.requestRender();
+    this.spinner = setInterval(() => {
+      if (!this.disconnected && this.board?.busy.length) this.tui.requestRender();
     }, SPINNER_INTERVAL_MS);
   }
 
+  stop(): void {
+    clearInterval(this.spinner);
+    this.connection.abort();
+    this.followed?.stop.abort();
+  }
+
   render(width: number): string[] {
+    if (this.disconnected) return [truncateToWidth("Disconnected from the board server. Press q to quit.", width)];
     if (!this.board) return [];
     const all = sections(this.board);
     const section = all[this.section];
@@ -49,8 +62,12 @@ export class App implements Component {
   handleInput(data: string): void {
     const is = (...keys: KeyId[]) => keys.some((key) => matchesKey(data, key));
 
-    if (is("q", "ctrl+c")) this.quit();
-    else if (is("up", "k")) this.move(-1);
+    if (is("q", "ctrl+c")) {
+      this.quit();
+      return;
+    }
+    if (this.disconnected) return;
+    if (is("up", "k")) this.move(-1);
     else if (is("down", "j")) this.move(1);
     else if (is("right", "l", "enter")) this.focus = "list";
     else if (is("left", "h", "escape")) this.focus = "sidebar";
@@ -61,11 +78,21 @@ export class App implements Component {
   invalidate(): void {}
 
   private async followBoard(): Promise<void> {
-    for await (const board of await this.client.board()) {
-      this.board = board;
-      this.followSelectedSession();
-      this.tui.requestRender();
+    const { signal } = this.connection;
+    try {
+      for await (const board of await this.client.board(undefined, { signal })) {
+        if (signal.aborted) return;
+        this.board = board;
+        this.followSelectedSession();
+        this.tui.requestRender();
+      }
+    } catch {
+      // A failed stream is shown as disconnected, just like a closed stream.
     }
+    if (signal.aborted) return;
+    this.disconnected = true;
+    this.followed?.stop.abort();
+    this.tui.requestRender();
   }
 
   /** Follows the transcript of the selected session, and stops following the one before. */
@@ -81,12 +108,16 @@ export class App implements Component {
     const { id, stop } = followed;
     try {
       for await (const view of await this.client.session.watch({ id }, { signal: stop.signal })) {
+        if (stop.signal.aborted) return;
         followed.view = view;
         this.tui.requestRender();
       }
-    } catch (error) {
-      if (!stop.signal.aborted) throw error;
+    } catch {
+      // Keep the board usable if only the transcript stream fails.
     }
+    if (stop.signal.aborted) return;
+    followed.unavailable = true;
+    this.tui.requestRender();
   }
 
   private selectedSession(): Session | undefined {
@@ -102,8 +133,11 @@ export class App implements Component {
       return [taskList(tasks, this.item, focused), taskDetail(tasks[this.item])];
     }
     const sessions = sessionsOf(board, section);
-    const view = this.followed?.id === sessions[this.item]?.id ? this.followed?.view : undefined;
-    return [sessionList(sessions, new Set(board.busy), this.item, focused), sessionDetail(section.worker, view)];
+    const followed = this.followed?.id === sessions[this.item]?.id ? this.followed : undefined;
+    return [
+      sessionList(sessions, new Set(board.busy), this.item, focused),
+      sessionDetail(section.worker, followed?.view, followed?.unavailable),
+    ];
   }
 
   private move(step: number): void {
