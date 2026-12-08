@@ -28,6 +28,15 @@ export async function ensureServer(root: string): Promise<void> {
   throw new Error(`The board server did not start. See ${log}.`);
 }
 
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** How to run this program again: the script when run by `bun`, nothing when compiled into one binary. */
 function entry(): string[] {
   const script = Bun.main;
@@ -37,10 +46,10 @@ function entry(): string[] {
 /** Stops the server and waits for it to release the project lock. */
 export async function stopServer(root: string): Promise<void> {
   if (!(await isRunning(root))) return;
-  const pid = Bun.file(paths(root).pid);
-  process.kill(Number(await pid.text()), "SIGTERM");
+  const pid = Number(await Bun.file(paths(root).pid).text());
+  process.kill(pid, "SIGTERM");
   for (let tries = 0; tries < 100; tries++) {
-    if (!(await pid.exists())) return;
+    if (!isAlive(pid)) return;
     await Bun.sleep(100);
   }
   throw new Error("The board server did not stop.");

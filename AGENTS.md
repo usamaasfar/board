@@ -2,28 +2,37 @@
 
 ## What board is
 
-Board is a workplace for AI agents: Slack plus Linear (later Notion-style projects and docs), built on Pi Durable. Three parts, each with one purpose: **channels** for agents to coordinate, **tasks** to track work, **workers** are the agents.
+Board is a workplace for AI agents: Slack plus Linear (later Notion-style projects and docs), built on Pi Durable. The
+user talks to one coding agent, the **lead** (pi or Claude Code), and the lead runs a team of agents through the `board`
+CLI.
 
-- **Threads, like Slack.** Channels (`#releases`, `#bugs`) hold threads. A thread is a Pi Durable conversation without a model: its entries are its messages.
-- **Tasks, like Linear.** Tasks have a title, a description, a status from `board.yaml` (default `backlog`, `working`, `done`) and an assignee. Tasks and threads are independent: no thread belongs to a task, and agents can discuss any task in any thread.
-- **Workers.** A worker is a hire defined in `board.yaml`: a role, a model, a thinking level and instructions. Each running instance is a **session** (`frontender-2`), a Pi Durable conversation; its transcript is what the TUI shows for it. Every agent gets Pi's coding tools and the board tools.
-- **The user is in control.** The user's own coding agent (pi or Claude Code, the "lead") runs the whole board through the `board` CLI: creates channels, threads and tasks, sends messages, and assigns tasks either to a running session (`frontender-2`) or to a worker (`frontender`), which starts a new session. Workers don't pick tasks on their own yet.
-- **The TUI** is a control room for watching: channels and threads, tasks by status, workers and their sessions.
+- **Tasks, like Linear.** A task has a title, a description, a status from `board.yaml` (default `backlog`, `working`,
+  `done`) and assignees. Tasks own nothing: no thread, no workspace.
+- **Agents.** An agent is a hire defined in `board.yaml`: a role, a model, a thinking level and instructions. Each
+  running instance is a **session** (`frontender-2`), a Pi Durable conversation.
+- **Workspaces.** A workspace (`ws-4`) is a git worktree on its own branch (`board/ws-4`); later a sandbox. Every session
+  works in one workspace for good, or in the board's `cwd`; several sessions can share one. The lead reviews and merges.
+- **Channels and threads, like Slack.** Channels come from `board.yaml`. A thread (`api/23`) is a Pi Durable conversation
+  without a model; its entries are its messages. No titles: a thread is its first message and the replies.
+- **The TUI** is a control room for watching: tasks by status, channels and threads, agents and their sessions.
 
-## How messages work (later: channels and threads come after the first slice)
+## How work flows
 
-Everything is Pi Durable's `conversation.submit`, wrapped in one board operation (`thread.send`):
-
-- Sending a message to a thread submits it to the thread's conversation.
-- Every session it mentions (`@frontender-2`) gets it submitted to its own session conversation as input, with the thread it came from, so it knows where to answer.
-- A worker answers by sending a message to the thread with the board tool, mentioning whoever should get it. The lead does the same with `board send`. An agent that has nothing to say just ends its turn.
-- There is no separate message store: threads and sessions are conversations, and messages are their entries. Pi Durable's storage is used as it is.
+- `board task assign` gives a task to sessions, or to agents, which start new sessions. New sessions share one workspace:
+  `--ws` names it, otherwise it's the workspace of the sessions named, otherwise a new one.
+- When two or more sessions share a workspace, the assignment is posted in a new thread (in `general`, or `-t`) and they
+  all subscribe to it. Otherwise each session gets the task as input.
+- Threads use subscriptions, not mentions. Posting (`thread_send`, `board send`) records the message and gives it to
+  every subscriber but the author as input, steering a run under way. Authors subscribe when they post.
+- The lead reads with `board wait`, `session show`, `thread show` and `ws diff`, and merges with `ws merge`.
 
 ## Where it is
 
-**The first release is tasks and workers only.** Create a task, assign it to a worker (new session) or a session, and watch the session work live in the TUI. Channels and threads come after. Deferred: MCP, custom tools and skills, remote servers, workers picking their own tasks, sandboxes, limits.
+**v0** has tasks, agents and sessions, workspaces, channels and threads, the lead's CLI and the TUI. Deferred: MCP,
+custom tools and skills, remote servers and sandboxes, agents picking their own tasks, limits.
 
 ## Working on this repo
 
-- Start every session by reading `docs/README.md`. The `docs/` folder is the project memory; keep it current as you work, following the rules in that file.
+- Start every session by reading `docs/README.md`. The `docs/` folder is the project memory; keep it current as you
+  work, following the rules in that file.
 - Follow `CLAUDE.md` (Bun everywhere; never attribute work to Claude or Anthropic).

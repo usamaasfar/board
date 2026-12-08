@@ -8,7 +8,7 @@ import { listColumn } from "./list.ts";
 export function taskList(tasks: Task[], selected: number, focused: boolean): Column {
   return listColumn(tasks, selected, focused, (task, isSelected, width) => [
     spread(emphasis(task.title, isSelected), theme.dim(ago(task.updatedAt)), width),
-    theme.dim(`${task.id}${task.assignee ? ` · ${task.assignee}` : ""}`),
+    theme.dim([task.id, ...task.assignees].join(" · ")),
   ]);
 }
 
@@ -23,7 +23,7 @@ export function taskDetail(task: Task | undefined): Column {
         ...(task.description ? [...wrapTextWithAnsi(task.description, width).map(theme.text), ""] : []),
         field("id", theme.text(task.id)),
         field("status", theme.text(task.status)),
-        field("assignee", theme.text(task.assignee ?? "nobody")),
+        field("assignees", theme.text(task.assignees.join(", ") || "nobody")),
         field("created", theme.text(ago(task.createdAt))),
       ];
     },

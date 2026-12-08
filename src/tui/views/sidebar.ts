@@ -1,21 +1,25 @@
-import type { Board, Status, Worker } from "../../contract/index.ts";
+import type { Agent, Board, Channel, Status } from "../../contract/index.ts";
 import type { Column } from "../frame.ts";
 import { highlight, spread } from "../text.ts";
 import { emphasis, theme } from "../theme.ts";
 
 /** One sidebar entry, and what opens when it's selected. */
-export type Section = { kind: "status"; status: Status } | { kind: "worker"; worker: Worker };
+export type Section =
+  | { kind: "status"; status: Status }
+  | { kind: "channel"; channel: Channel }
+  | { kind: "agent"; agent: Agent };
 
 export function sections(board: Board): Section[] {
   return [
     ...board.statuses.map((status) => ({ kind: "status" as const, status })),
-    ...board.workers.map((worker) => ({ kind: "worker" as const, worker })),
+    ...board.channels.map((channel) => ({ kind: "channel" as const, channel })),
+    ...board.agents.map((agent) => ({ kind: "agent" as const, agent })),
   ];
 }
 
-const GROUP_LABELS: Record<Section["kind"], string> = { status: "tasks", worker: "workers" };
+const GROUP_LABELS: Record<Section["kind"], string> = { status: "tasks", channel: "channels", agent: "agents" };
 
-/** Task statuses and workers, each group under a dim label and separated by a blank line. */
+/** Task statuses, channels and agents, each group under a dim label and separated by a blank line. */
 export function sidebarColumn(board: Board, sections: Section[], selected: number, focused: boolean): Column {
   const header = ({ kind }: Section, i: number): string[] => {
     if (sections[i - 1]?.kind === kind) return [];
@@ -41,10 +45,12 @@ export function sidebarColumn(board: Board, sections: Section[], selected: numbe
 
 /** A section's name and how many items it holds. */
 function label(board: Board, section: Section): [string, number] {
-  if (section.kind === "status") {
-    const { name } = section.status;
-    return [name, board.tasks.filter((task) => task.status === name).length];
+  switch (section.kind) {
+    case "status":
+      return [section.status.name, board.tasks.filter((task) => task.status === section.status.name).length];
+    case "channel":
+      return [`#${section.channel.name}`, board.threads.filter((t) => t.channel === section.channel.name).length];
+    case "agent":
+      return [section.agent.name, board.sessions.filter((session) => session.agent === section.agent.name).length];
   }
-  const { name } = section.worker;
-  return [name, board.sessions.filter((session) => session.worker === name).length];
 }

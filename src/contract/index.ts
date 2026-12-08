@@ -10,52 +10,104 @@ import * as z from "zod";
 
 export const Thinking = z.enum(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 
-/** A kind of agent, from `board.yaml`. */
-export const Worker = z.object({
+/** A hire, from `board.yaml`. */
+export const Agent = z.object({
   name: z.string(),
   role: z.string(),
   /** `provider/model`: `anthropic/claude-opus-5-5`. */
   model: z.string(),
   thinking: Thinking,
   instructions: z.string(),
+  /** Where its new sessions work when nothing else decides: a new worktree, or the board's `cwd`. */
+  workspace: z.enum(["worktree", "shared"]),
 });
-export type Worker = z.infer<typeof Worker>;
+export type Agent = z.infer<typeof Agent>;
 
 /** A task status, from `board.yaml`. */
 export const Status = z.object({ name: z.string(), description: z.string() });
 export type Status = z.infer<typeof Status>;
 
+/** A channel, from `board.yaml`. */
+export const Channel = z.object({ name: z.string(), description: z.string() });
+export type Channel = z.infer<typeof Channel>;
+
 export const Task = z.object({
-  /** `<prefix>-<n>`, like Linear: the board name's first three letters, `BOA-1` for `board`. */
+  /** `t-<n>`, board-wide: `t-1`. Numbers are never reused. */
   id: z.string(),
   title: z.string(),
   description: z.string(),
   status: z.string(),
-  /** The session working on it: `frontender-1`. */
-  assignee: z.string().optional(),
+  /** Sessions it was assigned to, in order: `frontender-1`. */
+  assignees: z.array(z.string()),
   /** Epoch ms. */
   createdAt: z.number(),
   updatedAt: z.number(),
 });
 export type Task = z.infer<typeof Task>;
 
-/** A running instance of a worker: one Pi Durable conversation. */
+/** A running instance of an agent: one Pi Durable conversation. */
 export const Session = z.object({
-  /** Worker name and instance number: `frontender-1`. Numbers are never reused. */
+  /** Agent name and instance number: `frontender-1`. Numbers are never reused. */
   id: z.string(),
-  worker: z.string(),
+  agent: z.string(),
   conversation: z.number(),
+  /** The workspace it works in, for good; none: the board's `cwd`. */
+  workspace: z.string().optional(),
   /** Epoch ms. */
   startedAt: z.number(),
 });
 export type Session = z.infer<typeof Session>;
 
+/** A git worktree on its own branch, shared by the sessions that work in it. */
+export const Workspace = z.object({
+  /** `ws-4`. Numbers are never reused. */
+  id: z.string(),
+  /** `board/ws-4`. */
+  branch: z.string(),
+  /** Absolute. */
+  path: z.string(),
+  /** The commit it started from. */
+  base: z.string(),
+  /** Epoch ms. */
+  createdAt: z.number(),
+});
+export type Workspace = z.infer<typeof Workspace>;
+
+/** A Slack-like thread: a Pi Durable conversation without a model, whose entries are its messages. */
+export const Thread = z.object({
+  /** Board-wide number; addressed as `<channel>/<id>`: `api/23`. */
+  id: z.number(),
+  channel: z.string(),
+  conversation: z.number(),
+  /** Sessions that get every new message as input, except their own. */
+  subscribers: z.array(z.string()),
+  /** The start of the first message, for lists. */
+  preview: z.string(),
+  messages: z.number(),
+  /** Epoch ms. */
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+export type Thread = z.infer<typeof Thread>;
+
+export const Message = z.object({
+  /** A session id, or `lead`. */
+  author: z.string(),
+  text: z.string(),
+  /** Epoch ms. */
+  at: z.number(),
+});
+export type Message = z.infer<typeof Message>;
+
 export const Board = z.object({
   name: z.string(),
   statuses: z.array(Status),
-  workers: z.array(Worker),
+  agents: z.array(Agent),
+  channels: z.array(Channel),
   tasks: z.array(Task),
   sessions: z.array(Session),
+  workspaces: z.array(Workspace),
+  threads: z.array(Thread),
   /** Ids of the sessions working on a run. */
   busy: z.array(z.string()),
 });
@@ -73,15 +125,54 @@ export const contract = {
   board: oc.output(asyncIteratorObject(Board)),
 
   task: {
+    /** `t-3`, `T-3` or `3`. */
+    show: oc.input(id).output(Task),
     create: oc.input(z.object({ title: z.string().min(1), description: z.string().default("") })).output(Task),
-    /** Assign to a session (`frontender-1`), or to a worker (`frontender`), which starts a new session. */
-    assign: oc.input(z.object({ id: z.string(), to: z.string() })).output(Task),
+    /**
+     * Assign to sessions (`frontender-1`) and agents (`frontender`), which start new sessions. New sessions work in
+     * `ws`, else in the workspace of the sessions named, else in a new one. `thread` (`api` for a new one, `api/23`)
+     * carries the assignment; one opens in `general` when two or more sessions share the workspace.
+     */
+    assign: oc
+      .input(
+        z.object({
+          id: z.string(),
+          to: z.array(z.string()).min(1),
+          ws: z.string().optional(),
+          thread: z.string().optional(),
+        }),
+      )
+      .output(z.object({ task: Task, sessions: z.array(Session), thread: z.string().optional() })),
     move: oc.input(z.object({ id: z.string(), status: z.string() })).output(Task),
   },
 
   session: {
     /** A session's conversation now, then again after every change. */
     watch: oc.input(id).output(asyncIteratorObject(View)),
+    /** Stops the current run; the session stays. */
+    stop: oc.input(id).output(z.void()),
+  },
+
+  thread: {
+    /** Post as the lead: `to` is a channel (`api`) for a new thread, or a thread (`api/23`, `23`). */
+    send: oc
+      .input(z.object({ to: z.string(), text: z.string().min(1), subscribe: z.array(z.string()).default([]) }))
+      .output(z.object({ thread: z.string() })),
+    /** A thread's newest messages now, then again after every change. */
+    watch: oc.input(id).output(asyncIteratorObject(z.array(Message))),
+    /** Makes a session follow a thread, or stop following it. */
+    subscribe: oc
+      .input(z.object({ thread: z.string(), session: z.string(), follow: z.boolean() }))
+      .output(z.object({ thread: z.string() })),
+  },
+
+  ws: {
+    /** What the workspace changed since its base, uncommitted work included. */
+    diff: oc.input(z.object({ id: z.string(), stat: z.boolean().default(false) })).output(z.string()),
+    /** Commits its pending work, then merges its branch into the branch checked out in `cwd`. */
+    merge: oc.input(z.object({ id: z.string(), message: z.string().optional() })).output(z.string()),
+    /** Removes the worktree and its branch; unmerged work needs `force`. */
+    rm: oc.input(z.object({ id: z.string(), force: z.boolean().default(false) })).output(z.void()),
   },
 };
 

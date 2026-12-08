@@ -1,6 +1,7 @@
 import { defineCommand } from "citty";
+import { taskLine } from "../../format.ts";
 import { client } from "../client.ts";
-import { json, print, taskLine } from "../output.ts";
+import { json, print } from "../output.ts";
 
 export default defineCommand({
   meta: { name: "move", description: "Move a task to another status" },

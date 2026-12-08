@@ -1,39 +1,39 @@
+import { join } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
-import {
-  type Conversation,
-  type ConversationId,
-  configure,
-  defineDoc,
-  type Harness,
-  type Tx,
-} from "@earendil-works/pi-durable";
-import type { Board as BoardState, Session, Task } from "../contract/index.ts";
+import { type Conversation, type ConversationId, configure, type Harness, type Tx } from "@earendil-works/pi-durable";
+import type {
+  Agent,
+  Board as BoardView,
+  ConversationView,
+  Message,
+  Session,
+  Task,
+  Thread,
+  Workspace,
+} from "../contract/index.ts";
+import { address } from "../format.ts";
+import { paths } from "../paths.ts";
 import { changes } from "./changes.ts";
 import type { Config } from "./config.ts";
+import { BoardError } from "./errors.ts";
+import { git, isDirty } from "./git.ts";
+import { copy, MessageEntry, type State, StateDoc } from "./state.ts";
 
-/** An error the caller made, as opposed to a bug: its message is shown as is. */
-export class BoardError extends Error {}
+/** The author of what the user's own coding agent posts. */
+export const LEAD = "lead";
 
-/** Everything the board keeps, in one Pi Durable document. */
-type State = {
-  tasks: Task[];
+export interface Assignment {
+  task: Task;
   sessions: Session[];
-  /** Instances started per worker, so session numbers are never reused. */
-  started: Record<string, number>;
-  /** The last task number used. */
-  lastTask: number;
-};
-
-const StateDoc = defineDoc<State>({
-  kind: "board.state",
-  version: 1,
-  scope: "session",
-  initial: () => ({ tasks: [], sessions: [], started: {}, lastTask: 0 }),
-  checkpointWhen: (_value, _ops, { deltasSinceBase }) => deltasSinceBase >= 100,
-});
+  /** The thread that carried the assignment, if any. */
+  thread?: string;
+}
 
 /** The board's operations, over one open Harness. */
 export class Board {
+  /** Operations that add or remove worktrees, one at a time: git work can't be part of a commit. */
+  private queue: Promise<unknown> = Promise.resolve();
+
   private constructor(
     private readonly harness: Harness,
     private readonly config: Config,
@@ -47,30 +47,41 @@ export class Board {
   }
 
   /** The board now, then again after every change. A session is busy while its conversation has live tasks. */
-  async *watch(signal?: AbortSignal): AsyncGenerator<BoardState> {
+  async *watch(signal?: AbortSignal): AsyncGenerator<BoardView> {
     const state = await this.harness.watchDoc(StateDoc, this.context);
     if (!state) return;
     const graph = await this.harness.watchTaskGraph(this.context);
-    const { name, statuses, workers } = this.config;
+    const { name, statuses, agents, channels } = this.config;
 
     for await (const _ of changes([state, graph], signal)) {
-      const { tasks, sessions } = state.value;
+      const { tasks, sessions, workspaces, threads } = state.value;
       const working = new Set(Object.values(graph.value.tasks).map((task) => task.conversationId as number));
       const busy = sessions.filter((session) => working.has(session.conversation)).map((session) => session.id);
-      yield { name, statuses, workers, tasks, sessions, busy };
+      yield { name, statuses, agents, channels, tasks, sessions, workspaces, threads, busy };
     }
+  }
+
+  /** Everything stored, as it is now. */
+  async state(): Promise<Readonly<State>> {
+    const state = await this.harness.snapshot(StateDoc, this.context);
+    if (!state) throw new Error("The board has no state.");
+    return state;
+  }
+
+  async task(id: string): Promise<Task> {
+    return findTask(await this.state(), this.taskId(id));
   }
 
   async createTask(title: string, description: string): Promise<Task> {
     return this.harness.commit(async (tx) => {
       const state = await tx.doc(StateDoc);
       const now = Date.now();
-      const status = this.config.statuses[0]?.name ?? "backlog";
       const task = {
-        id: `${this.config.taskPrefix}-${++state.lastTask}`,
+        id: `t-${++state.last.task}`,
         title,
         description,
-        status,
+        status: this.config.statuses[0]?.name ?? "backlog",
+        assignees: [],
         createdAt: now,
         updatedAt: now,
       };
@@ -81,74 +92,355 @@ export class Board {
 
   async moveTask(id: string, status: string): Promise<Task> {
     if (!this.config.statuses.some((known) => known.name === status)) throw new BoardError(`No status "${status}".`);
-    return this.updateTask(id, { status });
+    return this.harness.commit(async (tx) => {
+      const task = findTask(await tx.doc(StateDoc), this.taskId(id));
+      Object.assign(task, { status, updatedAt: Date.now() });
+      return copy(task);
+    }, this.context);
   }
 
   /**
-   * Assign to a session, or to a worker, which starts a new session; one commit does both. Then the task goes to the
-   * session as input: it starts a run, or steers the one under way.
+   * Assigns a task to sessions, and to agents, which start new sessions. New sessions work in `ws`, else where the named
+   * sessions work, else in a new workspace when one of their agents wants a worktree, else in the board's `cwd`. The
+   * assignment goes out in `thread` when given, or in a new `general` thread when two or more sessions share the
+   * workspace, subscribing them all; otherwise straight to each session.
    */
-  async assignTask(id: string, to: string): Promise<Task> {
-    const { task, session } = await this.harness.commit(async (tx) => {
-      const state = await tx.doc(StateDoc);
-      const task = state.tasks.find((task) => task.id === id);
-      if (!task) throw new BoardError(`No task "${id}".`);
-      const session = state.sessions.find((session) => session.id === to) ?? (await this.startSession(tx, state, to));
-      Object.assign(task, { assignee: session.id, updatedAt: Date.now() });
-      // Drafts are revoked when the commit ends: return copies.
-      return { task: { ...task }, session: { ...session } };
-    }, this.context);
+  async assignTask(id: string, to: string[], ws?: string, thread?: string): Promise<Assignment> {
+    const { task, sessions, team } = await this.serially(async () => {
+      const state = await this.state();
+      findTask(state, this.taskId(id));
+      if (thread !== undefined) this.locate(state, thread);
+      const targets = unique(to).map(
+        (name) => state.sessions.find((session) => session.id === name) ?? this.agent(name),
+      );
+      const existing = targets.filter((target) => "conversation" in target);
 
-    const conversation = await this.harness.conversation(session.conversation as ConversationId, this.context);
-    await conversation?.submit({ type: "input", content: prompt(task), whenBusy: "steer" }, this.context);
-    return task;
+      const home = ws ?? existing[0]?.workspace;
+      if (home !== undefined) findWorkspace(state, home);
+      const stray = existing.find((session) => session.workspace !== home);
+      if (stray) throw new BoardError(`${stray.id} works in ${place(stray.workspace)}, not ${place(home)}.`);
+      const fresh = home === undefined && existing.length === 0;
+      const wantsWorktree = targets.some((target) => "model" in target && target.workspace === "worktree");
+      const added = fresh && wantsWorktree ? await this.addWorktree(state.last.workspace + 1) : undefined;
+
+      try {
+        return await this.harness.commit(async (tx) => {
+          const state = await tx.doc(StateDoc);
+          if (added) {
+            state.workspaces.push(added);
+            state.last.workspace++;
+          }
+          const workspace = added ?? (home === undefined ? undefined : findWorkspace(state, home));
+          const sessions: Session[] = [];
+          for (const target of targets)
+            sessions.push("conversation" in target ? target : await this.startSession(tx, state, target, workspace));
+          const task = findTask(state, this.taskId(id));
+          task.assignees = unique([...task.assignees, ...sessions.map((session) => session.id)]);
+          task.updatedAt = Date.now();
+          // Everyone in the workspace, or only the assignees when they work in the board's cwd.
+          const neighbors = workspace ? state.sessions.filter((session) => session.workspace === workspace.id) : [];
+          const team = unique([...sessions, ...neighbors].map((session) => session.id));
+          return copy({ task, sessions, team });
+        }, this.context);
+      } catch (error) {
+        if (added) await this.removeWorktree(added);
+        throw error;
+      }
+    });
+
+    const text = assignment(task, sessions);
+    if (thread === undefined && team.length < 2) {
+      for (const session of sessions) await this.submit(session, text);
+      return { task, sessions };
+    }
+    return { task, sessions, thread: await this.send(LEAD, thread ?? "general", text, team) };
   }
 
-  /** A session's conversation. */
-  async conversation(sessionId: string): Promise<Conversation> {
-    const state = await this.harness.snapshot(StateDoc, this.context);
-    const session = state?.sessions.find((session) => session.id === sessionId);
-    if (!session) throw new BoardError(`No session "${sessionId}".`);
-    const conversation = await this.harness.conversation(session.conversation as ConversationId, this.context);
-    if (!conversation) throw new Error(`Session "${sessionId}" has no conversation.`);
+  /** Stops the session's current run. The session stays, ready for the next input. */
+  async stopSession(id: string): Promise<void> {
+    await (await this.open(findSession(await this.state(), id).conversation)).abort(this.context);
+  }
+
+  /** A session's transcript now, then again after every change. Checks the session before the stream starts. */
+  async watchSession(id: string, signal?: AbortSignal): Promise<AsyncGenerator<ConversationView>> {
+    const conversation = await this.open(findSession(await this.state(), id).conversation);
+    const watch = await conversation.watch(this.context);
+    return (async function* () {
+      for await (const _ of changes([watch], signal)) yield watch.value;
+    })();
+  }
+
+  /** The session that `conversation` belongs to. */
+  async sessionOf(conversation: number): Promise<Session> {
+    const session = (await this.state()).sessions.find((session) => session.conversation === conversation);
+    if (!session) throw new BoardError("This conversation is not a board session.");
+    return session;
+  }
+
+  /**
+   * Posts `text` to a thread (`api/23`, `23`) or to a new thread in a channel (`api`), and returns the thread's address.
+   * The `subscribe` sessions, and the author when it's a session, follow the thread from now on. Every subscriber but
+   * the author gets the message as input: it starts a run, or steers the one under way.
+   */
+  async send(author: string, to: string, text: string, subscribe: string[] = []): Promise<string> {
+    const { thread, recipients } = await this.harness.commit(async (tx) => {
+      const state = await tx.doc(StateDoc);
+      for (const id of subscribe) findSession(state, id);
+      const now = Date.now();
+      const found = this.locate(state, to);
+      if ("channel" in found) {
+        const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
+        state.threads.push({
+          id: ++state.last.thread,
+          channel: found.channel,
+          conversation: conversation.id,
+          subscribers: [],
+          preview: text.replace(/\s+/g, " ").trim().slice(0, 100),
+          messages: 0,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+      // The draft just pushed, not the plain object: only changes to drafts are recorded.
+      const thread = "thread" in found ? found.thread : (state.threads.at(-1) as Thread);
+      await tx.appendEntry(MessageEntry, thread.conversation as ConversationId, { data: { author, text, at: now } });
+      thread.messages++;
+      thread.updatedAt = now;
+      const authors = state.sessions.some((session) => session.id === author) ? [author] : [];
+      thread.subscribers = unique([...thread.subscribers, ...subscribe, ...authors]);
+      const recipients = state.sessions.filter((s) => s.id !== author && thread.subscribers.includes(s.id));
+      return copy({ thread, recipients });
+    }, this.context);
+
+    const where = address(thread);
+    const input = `[${where}] ${author}:\n${text}\n\n(Answer in ${where} with thread_send, or end your turn.)`;
+    for (const session of recipients) await this.submit(session, input);
+    return where;
+  }
+
+  /** Makes `session` follow a thread, or stop following it; returns the thread's address. */
+  async subscribe(to: string, session: string, follow: boolean): Promise<string> {
+    return this.harness.commit(async (tx) => {
+      const state = await tx.doc(StateDoc);
+      findSession(state, session);
+      const thread = this.thread(state, to);
+      const others = thread.subscribers.filter((id) => id !== session);
+      thread.subscribers = follow ? [...others, session] : others;
+      return address(thread);
+    }, this.context);
+  }
+
+  /** A thread's newest messages, oldest first. */
+  async messages(to: string, limit = 50): Promise<Message[]> {
+    const thread = this.thread(await this.state(), to);
+    const page = await (await this.open(thread.conversation)).entries({}, limit, undefined, this.context);
+    return page.items
+      .filter(MessageEntry.is)
+      .map((entry) => entry.data)
+      .reverse();
+  }
+
+  /** A thread's newest messages now, then again after every message. Checks the thread before the stream starts. */
+  async watchThread(to: string, signal?: AbortSignal): Promise<AsyncGenerator<Message[]>> {
+    const conversation = await this.open(this.thread(await this.state(), to).conversation);
+    const watch = await conversation.watch(this.context);
+    return (async function* () {
+      for await (const _ of changes([watch], signal)) {
+        yield watch.value.entries.filter(MessageEntry.is).map((entry) => entry.data);
+      }
+    })();
+  }
+
+  /** What a workspace changed since it started: commits, uncommitted work and new files. */
+  async diff(id: string, stat: boolean): Promise<string> {
+    const workspace = findWorkspace(await this.state(), id);
+    // Records new files as intended to be added, so the diff shows them; nothing is staged.
+    await git(workspace.path, "add", "--all", "--intent-to-add");
+    const diff = await git(workspace.path, "diff", ...(stat ? ["--stat"] : []), workspace.base);
+    return diff.trimEnd() || "No changes.";
+  }
+
+  /**
+   * Commits a workspace's pending work on its branch, then merges the branch into the branch checked out in `cwd`.
+   * Refuses while its sessions work and when `cwd` has changes; on a conflict, nothing changes in `cwd`.
+   */
+  async merge(id: string, message?: string): Promise<string> {
+    return this.serially(async () => {
+      const state = await this.state();
+      const workspace = findWorkspace(state, id);
+      await this.ensureIdle(state, workspace);
+      const { cwd } = this.config;
+      if (await isDirty(cwd)) throw new BoardError(`${cwd} has uncommitted changes. Commit or stash them first.`);
+      if (await isDirty(workspace.path)) {
+        await git(workspace.path, "add", "--all");
+        await git(workspace.path, "commit", "--message", message ?? `Work from ${workspace.id}`);
+      }
+      const into = (await git(cwd, "branch", "--show-current")).trim() || "HEAD";
+      try {
+        await git(cwd, "merge", "--no-ff", "--message", `Merge ${workspace.branch}`, workspace.branch);
+      } catch {
+        await git(cwd, "merge", "--abort").catch(() => {});
+        throw new BoardError(
+          `${workspace.branch} conflicts with ${into}; nothing changed. Merge ${into} into ${workspace.branch} in ${workspace.path} (or have its sessions do it), then merge again.`,
+        );
+      }
+      return `Merged ${workspace.branch} into ${into}.`;
+    });
+  }
+
+  /** Removes a workspace's worktree and branch. Refuses while its sessions work, and unmerged work unless `force`. */
+  async removeWorkspace(id: string, force: boolean): Promise<void> {
+    await this.serially(async () => {
+      const state = await this.state();
+      const workspace = findWorkspace(state, id);
+      await this.ensureIdle(state, workspace);
+      if (!force) {
+        if (await isDirty(workspace.path))
+          throw new BoardError(`${id} has uncommitted work. Merge it, or pass --force.`);
+        const merged = await git(this.config.cwd, "merge-base", "--is-ancestor", workspace.branch, "HEAD").then(
+          () => true,
+          () => false,
+        );
+        if (!merged) throw new BoardError(`${workspace.branch} isn't merged. Merge it, or pass --force.`);
+      }
+      await this.removeWorktree(workspace);
+      await this.harness.commit(async (tx) => {
+        const state = await tx.doc(StateDoc);
+        state.workspaces = state.workspaces.filter((known) => known.id !== id);
+      }, this.context);
+    });
+  }
+
+  /** `3`, `t-3` or `T-3`: `t-3`. */
+  private taskId(id: string): string {
+    return /^\d+$/.test(id) ? `t-${id}` : id.toLowerCase();
+  }
+
+  private agent(name: string): Agent {
+    const agent = this.config.agents.find((agent) => agent.name === name);
+    if (!agent) throw new BoardError(`No session or agent "${name}".`);
+    return agent;
+  }
+
+  /** `api/23`, `#api/23` or `23`: that thread; `api` or `#api`: a new thread in that channel. */
+  private locate(state: Pick<State, "threads">, to: string): { thread: Thread } | { channel: string } {
+    const name = to.replace(/^#/, "");
+    const [channel, number] = name.includes("/")
+      ? name.split("/", 2)
+      : /^\d+$/.test(name)
+        ? [undefined, name]
+        : [name, undefined];
+    if (number === undefined) {
+      if (!this.config.channels.some((known) => known.name === channel))
+        throw new BoardError(`No channel "${channel}".`);
+      return { channel: channel as string };
+    }
+    const thread = state.threads.find(
+      (t) => String(t.id) === number && (channel === undefined || t.channel === channel),
+    );
+    if (!thread) throw new BoardError(`No thread "${to}".`);
+    return { thread };
+  }
+
+  private thread(state: Pick<State, "threads">, to: string): Thread {
+    const found = this.locate(state, to);
+    if ("channel" in found) throw new BoardError(`"${to}" is a channel. Name a thread: ${found.channel}/23.`);
+    return found.thread;
+  }
+
+  private async open(id: number): Promise<Conversation> {
+    const conversation = await this.harness.conversation(id as ConversationId, this.context);
+    if (!conversation) throw new Error(`Conversation ${id} is missing.`);
     return conversation;
   }
 
-  /** Creates a conversation for a new session of `workerName`, inside the caller's commit. */
-  private async startSession(tx: Tx, state: State, workerName: string): Promise<Session> {
-    const worker = this.config.workers.find((worker) => worker.name === workerName);
-    if (!worker) throw new BoardError(`No session or worker "${workerName}".`);
-    const [provider = "", ...model] = worker.model.split("/");
+  /** Gives a session input: it starts a run, or steers the one under way. */
+  private async submit(session: Session, text: string): Promise<void> {
+    const conversation = await this.open(session.conversation);
+    await conversation.submit({ type: "input", content: text, whenBusy: "steer" }, this.context);
+  }
 
+  /** Creates a conversation for a new session of `agent` working in `workspace`, inside the caller's commit. */
+  private async startSession(tx: Tx, state: State, agent: Agent, workspace?: Workspace): Promise<Session> {
+    const [provider = "", ...model] = agent.model.split("/");
     const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
     await configure(tx, conversation.id, {
       model: { provider, modelId: model.join("/") },
-      thinkingLevel: worker.thinking,
-      instructions: worker.instructions,
-      cwd: this.config.cwd,
+      thinkingLevel: agent.thinking,
+      instructions: agent.instructions,
+      cwd: workspace?.path ?? this.config.cwd,
     });
-    const number = (state.started[worker.name] ?? 0) + 1;
-    state.started[worker.name] = number;
+    const number = (state.last.sessions[agent.name] ?? 0) + 1;
+    state.last.sessions[agent.name] = number;
     const session = {
-      id: `${worker.name}-${number}`,
-      worker: worker.name,
+      id: `${agent.name}-${number}`,
+      agent: agent.name,
       conversation: conversation.id,
+      ...(workspace && { workspace: workspace.id }),
       startedAt: Date.now(),
     };
     state.sessions.push(session);
     return session;
   }
 
-  private async updateTask(id: string, change: Partial<Task>): Promise<Task> {
-    return this.harness.commit(async (tx) => {
-      const task = (await tx.doc(StateDoc)).tasks.find((task) => task.id === id);
-      if (!task) throw new BoardError(`No task "${id}".`);
-      Object.assign(task, change, { updatedAt: Date.now() });
-      return { ...task };
-    }, this.context);
+  /** A new worktree on its own branch, from the commit checked out in `cwd`. */
+  private async addWorktree(number: number): Promise<Workspace> {
+    const id = `ws-${number}`;
+    const branch = `board/${id}`;
+    const path = join(paths(this.config.root).worktrees, id);
+    const base = (await git(this.config.cwd, "rev-parse", "HEAD")).trim();
+    await git(this.config.cwd, "worktree", "add", "-b", branch, path, base);
+    return { id, branch, path, base, createdAt: Date.now() };
+  }
+
+  private async removeWorktree(workspace: Workspace): Promise<void> {
+    await git(this.config.cwd, "worktree", "remove", "--force", workspace.path);
+    await git(this.config.cwd, "branch", "-D", workspace.branch);
+  }
+
+  private async ensureIdle(state: Readonly<State>, workspace: Workspace): Promise<void> {
+    const { tasks } = await this.harness.inspect(this.context);
+    const working = new Set(tasks.map((task) => task.record.conversationId as number));
+    const busy = state.sessions.filter((s) => s.workspace === workspace.id && working.has(s.conversation));
+    if (busy.length) throw new BoardError(`${busy.map((s) => s.id).join(", ")} still working in ${workspace.id}.`);
+  }
+
+  /** Runs `work` once the work queued before it is done. */
+  private serially<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(work);
+    this.queue = run.catch(() => {});
+    return run;
   }
 }
 
-function prompt(task: Task): string {
-  return [`You are assigned task ${task.id}: ${task.title}`, task.description].filter(Boolean).join("\n\n");
+function findTask(state: Pick<State, "tasks">, id: string): Task {
+  const task = state.tasks.find((task) => task.id === id);
+  if (!task) throw new BoardError(`No task "${id}".`);
+  return task;
+}
+
+function findSession(state: Pick<State, "sessions">, id: string): Session {
+  const session = state.sessions.find((session) => session.id === id);
+  if (!session) throw new BoardError(`No session "${id}".`);
+  return session;
+}
+
+function findWorkspace(state: Pick<State, "workspaces">, id: string): Workspace {
+  const workspace = state.workspaces.find((workspace) => workspace.id === id);
+  if (!workspace) throw new BoardError(`No workspace "${id}".`);
+  return workspace;
+}
+
+function place(workspace: string | undefined): string {
+  return workspace ?? "the board's cwd";
+}
+
+function unique<T>(values: T[]): T[] {
+  return [...new Set(values)];
+}
+
+/** The input that gives `sessions` a task. */
+function assignment(task: Task, sessions: Session[]): string {
+  const to = sessions.map((session) => session.id).join(", ");
+  return [`${task.id} is assigned to ${to}: ${task.title}`, task.description].filter(Boolean).join("\n\n");
 }
