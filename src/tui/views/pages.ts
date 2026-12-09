@@ -3,7 +3,7 @@ import type { Page } from "../../contract/index.ts";
 import { SKILLS } from "../../pages.ts";
 import { theme } from "../../theme.ts";
 import { type PageNode, pageNode, parentsOf } from "../data.ts";
-import { type Column, type Scroll, scrollArea } from "../frame.ts";
+import { type Column, detailColumn, type Scroll } from "../frame.ts";
 import { author, markdownTheme, textStyles } from "../style.ts";
 import { ago, spread } from "../text.ts";
 import { listColumn, rowText } from "./list.ts";
@@ -34,27 +34,17 @@ export function pageDetail(
   scroll: Scroll,
   focused: boolean,
 ): Column {
-  return {
-    width: 0,
-    render: () => [],
-    fill: (width, rows) => {
-      if (!node) return [];
-      const { page } = node;
-      const head = [header(node, pages, width)];
-      if (!page) return [...head, "", theme.dim(`No page here yet; ${node.below} under ${node.path}.`)];
-      const foot = ["", ...links(page, pages, width), "", ...meta(page, width)];
-      const body = scrollArea(
-        (w) => ["", ...markdown(text, pages, w)],
-        width,
-        rows - head.length - foot.length,
-        scroll.offset,
-        focused,
-      );
-      scroll.max = body.max;
-      const gap = Array<string>(Math.max(0, rows - head.length - body.lines.length - foot.length)).fill("");
-      return [...head, ...body.lines, ...gap, ...foot];
-    },
-  };
+  return detailColumn(scroll, focused, (width) => {
+    if (!node) return undefined;
+    const { page } = node;
+    const head = [header(node, pages, width)];
+    if (!page) return { head, body: () => ["", theme.dim(`No page here yet; ${node.below} under ${node.path}.`)] };
+    return {
+      head,
+      body: (w) => ["", ...markdown(text, pages, w)],
+      foot: ["", ...links(page, pages, width), "", ...meta(page, width)],
+    };
+  });
 }
 
 /**

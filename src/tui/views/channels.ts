@@ -2,7 +2,7 @@ import { Markdown, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { Channel, Message, Thread } from "../../contract/index.ts";
 import { address } from "../../format.ts";
 import { theme } from "../../theme.ts";
-import type { Column } from "../frame.ts";
+import { type Column, detailColumn, type Scroll } from "../frame.ts";
 import { author, MUTED_OPEN, messageTheme, spinner, textStyles } from "../style.ts";
 import { ago, clock, dayLabel, sameDay, spread } from "../text.ts";
 import { listColumn, rowText } from "./list.ts";
@@ -32,22 +32,22 @@ export function threadDetail(
   messages: Message[] | undefined,
   busy: Set<string>,
   unavailable: boolean,
+  scroll: Scroll,
+  focused: boolean,
 ): Column {
-  return {
-    width: 0,
-    scrollTo: "end",
-    pinned: thread ? 2 : 0,
-    render: (width) => {
-      if (!thread) return about(channel, width);
-      const lines = [spread(theme.strong(`# ${channel.name}`), theme.dim(address(thread)), width)];
-      lines.push(...(messages ? conversation(messages, width) : [""]));
-      const sessions = working(thread, busy);
-      if (sessions.length) lines.push("");
-      for (const session of sessions) lines.push(`  ${spinner()} ${author(session)} ${theme.dim("is working")}`);
-      if (unavailable) lines.push("", theme.dim("Thread disconnected. Reselect it to retry."));
-      return lines;
-    },
-  };
+  return detailColumn(scroll, focused, (width) => {
+    if (!thread) return { head: [], body: (w) => about(channel, w) };
+    const sessions = working(thread, busy);
+    return {
+      head: [spread(theme.strong(`# ${channel.name}`), theme.dim(address(thread)), width)],
+      body: (w) => [
+        ...(messages ? conversation(messages, w) : []),
+        ...(sessions.length ? [""] : []),
+        ...sessions.map((session) => `  ${spinner()} ${author(session)} ${theme.dim("is working")}`),
+        ...(unavailable ? ["", theme.dim("Thread disconnected. Reselect it to retry.")] : []),
+      ],
+    };
+  });
 }
 
 /** The thread's subscribers working on a run now. */

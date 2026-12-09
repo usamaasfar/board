@@ -1,7 +1,7 @@
 import { Markdown, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { StatusKind, Task } from "../../contract/index.ts";
 import { theme } from "../../theme.ts";
-import { type Column, type Scroll, scrollArea } from "../frame.ts";
+import { type Column, detailColumn, type Scroll } from "../frame.ts";
 import { author, markdownTheme, statusGlyph, textStyles } from "../style.ts";
 import { ago, spread } from "../text.ts";
 import { listColumn, rowText } from "./list.ts";
@@ -25,25 +25,16 @@ export function taskList(tasks: Task[], kind: StatusKind, selected: number, focu
  * fields on the bottom edge.
  */
 export function taskDetail(task: Task | undefined, kind: StatusKind, scroll: Scroll, focused: boolean): Column {
-  return {
-    width: 0,
-    render: () => [],
-    fill: (width, rows) => {
-      if (!task) return [];
-      const head = header(task, kind, width, focused);
-      const foot = ["", ...fields(task, width)];
-      const body = scrollArea(
-        (w) => ["", ...description(task, w)],
-        width,
-        rows - head.length - foot.length,
-        scroll.offset,
-        focused,
-      );
-      scroll.max = body.max;
-      const gap = Array<string>(Math.max(0, rows - head.length - body.lines.length - foot.length)).fill("");
-      return [...head, ...body.lines, ...gap, ...foot];
-    },
-  };
+  return detailColumn(
+    scroll,
+    focused,
+    (width) =>
+      task && {
+        head: header(task, kind, width, focused),
+        body: (w) => ["", ...description(task, w)],
+        foot: ["", ...fields(task, width)],
+      },
+  );
 }
 
 /** `t-12 · ◐ working    2m`, then the title in bold. */

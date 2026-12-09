@@ -4,7 +4,7 @@ import { contextWindow, splitModel } from "../../models.ts";
 import { theme } from "../../theme.ts";
 import { contextTokens, cost, transcript } from "../../transcript.ts";
 import type { SessionState } from "../data.ts";
-import type { Column } from "../frame.ts";
+import { type Column, detailColumn, type Scroll } from "../frame.ts";
 import { author, spinner } from "../style.ts";
 import { ago, field, spread } from "../text.ts";
 import { listColumn } from "./list.ts";
@@ -35,22 +35,26 @@ export interface SessionDetail {
   view?: ConversationView;
   unavailable: boolean;
   options: TranscriptOptions;
+  scroll: Scroll;
+  focused: boolean;
 }
 
-/** The selected session's transcript, live, under a pinned title; the agent's profile while it has no session. */
-export function sessionDetail({ agent, session, state, view, unavailable, options }: SessionDetail): Column {
-  return {
-    width: 0,
-    scrollTo: "end",
-    pinned: session ? 2 : 0,
-    render: (width) => {
-      if (!session) return profile(agent, width);
-      const lines = [title(agent, session, state?.tasks ?? [], view, width)];
-      if (view) lines.push("", ...transcriptLines(session.id, transcript(view), width, options));
-      if (unavailable) lines.push("", theme.dim("Transcript disconnected. Reselect the session to retry."));
-      return lines;
-    },
-  };
+/**
+ * The selected session's transcript, live, under its title; it follows the newest line until scrolled up. The
+ * agent's profile while it has no session.
+ */
+export function sessionDetail(detail: SessionDetail): Column {
+  const { agent, session, state, view, unavailable, options, scroll, focused } = detail;
+  return detailColumn(scroll, focused, (width) => {
+    if (!session) return { head: [], body: (w) => profile(agent, w) };
+    return {
+      head: [title(agent, session, state?.tasks ?? [], view, width), ""],
+      body: (w) => [
+        ...(view ? transcriptLines(session.id, transcript(view), w, options) : []),
+        ...(unavailable ? ["", theme.dim("Transcript disconnected. Reselect the session to retry.")] : []),
+      ],
+    };
+  });
 }
 
 /**
