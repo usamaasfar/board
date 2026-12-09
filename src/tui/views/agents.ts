@@ -5,12 +5,15 @@ import { theme } from "../../theme.ts";
 import { contextTokens, cost, transcript } from "../../transcript.ts";
 import type { SessionState } from "../data.ts";
 import { type Column, detailColumn, type Scroll } from "../frame.ts";
-import { author, spinner } from "../style.ts";
+import { author, icons } from "../style.ts";
 import { ago, field, spread } from "../text.ts";
 import { listColumn } from "./list.ts";
 import { type TranscriptOptions, transcriptLines } from "./transcript.ts";
 
-/** An agent's sessions: the name in the agent's color, running or idle, then its first open task and age. */
+/**
+ * An agent's sessions: `◆` while running, `◇` idle, in the agent's pastel like the sidebar; the name, running or idle,
+ * then its first open task and age. Design: no spinner; the diamond already says it's working.
+ */
 export function sessionList(
   sessions: Session[],
   state: (session: Session) => SessionState,
@@ -19,12 +22,13 @@ export function sessionList(
 ): Column {
   return listColumn(sessions, selected, focused, "No sessions", (session, width) => {
     const { busy, tasks } = state(session);
-    const status = busy ? `${spinner()} ${theme.text("Running")}` : theme.dim("· Idle");
+    const icon = author(session.id, busy ? icons.working : icons.resting);
+    const status = busy ? theme.text("Running") : theme.dim("Idle");
     const [first, ...more] = tasks;
     const open = first ? `${first}${more.length ? ` +${more.length}` : ""}` : "";
     const right = theme.dim(`${open}  ${ago(session.startedAt).padStart(3)}`);
     // Design: the name pads to 14 so `Running`/`Idle` line up down the list; Idle is dim, Running white.
-    return spread(`${author(session.id, session.id.padEnd(14))}${status}`, right, width);
+    return spread(`${icon} ${author(session.id, session.id.padEnd(14))}${status}`, right, width);
   });
 }
 

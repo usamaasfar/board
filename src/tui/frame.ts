@@ -64,25 +64,32 @@ function fitting(all: Column[], width: number, dropFirst: boolean): Column[] {
 
 function visibleLines(column: Column, width: number, rows: number): string[] {
   if ("fill" in column) return column.fill(width, rows);
-  const lines = column.render(width);
-  const start = Math.max(0, Math.min((column.scrollTo ?? 0) - rows + 1, lines.length - rows));
+  return inView(column.render(width), column.scrollTo ?? 0, rows);
+}
+
+/** `rows` of `lines`, starting where `line` is in view. */
+export function inView(lines: string[], line: number, rows: number): string[] {
+  const start = Math.max(0, Math.min(line - rows + 1, lines.length - rows));
   return lines.slice(start, start + rows);
 }
 
 /**
- * Where the detail column is scrolled: a line, or `end` to follow the newest one, as transcripts and threads do
- * until scrolled up. `max` is set on render, so keys stay in range.
+ * Where a part of a column is scrolled: a line, or `end` to follow the newest one, as transcripts, threads and
+ * comments do until scrolled up. `max` is set on render, so keys stay in range.
  */
 export interface Scroll {
   offset: number | "end";
   max: number;
 }
 
-/** Scrolls by `step` lines; back at the bottom it follows the newest line again. */
-export function scrollBy(scroll: Scroll, step: number): void {
+export const scrollTop = (): Scroll => ({ offset: 0, max: 0 });
+export const scrollEnd = (): Scroll => ({ offset: "end", max: 0 });
+
+/** Scrolls by `step` lines; one that followed the newest line follows it again once back at the bottom. */
+export function scrollBy(scroll: Scroll, step: number, follows: boolean): void {
   const from = scroll.offset === "end" ? scroll.max : scroll.offset;
   const to = Math.max(0, Math.min(scroll.max, from + step));
-  scroll.offset = to === scroll.max && step > 0 ? "end" : to;
+  scroll.offset = follows && to === scroll.max ? "end" : to;
 }
 
 /** What a detail column shows: `head` stays at the top, `foot` on the bottom edge, and `body` scrolls between. */
@@ -100,50 +107,41 @@ export function detailColumn(scroll: Scroll, focused: boolean, detail: (width: n
       const shown = detail(width);
       if (!shown) return [];
       const { head, body, foot = [] } = shown;
-      const area = scrollArea(body, width, rows - head.length - foot.length, scroll.offset, focused);
-      scroll.max = area.max;
-      const gap = Array<string>(Math.max(0, rows - head.length - area.lines.length - foot.length)).fill("");
-      return [...head, ...area.lines, ...gap, ...foot];
+      return [...head, ...scrollArea(body, width, rows - head.length - foot.length, scroll, focused), ...foot];
     },
   };
 }
 
-interface ScrollArea {
-  lines: string[];
-  /** The most it can scroll: lines that don't fit. */
-  max: number;
-}
-
 /**
- * `rows` lines of `render`'s output from `offset`. When they don't all fit, the text narrows by two columns
- * for a scrollbar on the right: a thumb on a faint track, brighter while the area has focus.
+ * Exactly `rows` lines of `render`'s output, from where `scroll` is. When they don't all fit, the text narrows by two
+ * columns for a scrollbar on the right: a thumb on a faint track, brighter while the area has focus.
  */
-function scrollArea(
+export function scrollArea(
   render: (width: number) => string[],
   width: number,
   rows: number,
-  offset: number | "end",
+  scroll: Scroll,
   focused: boolean,
-): ScrollArea {
-  if (rows <= 0) return { lines: [], max: 0 };
+): string[] {
+  if (rows <= 0) return [];
   const all = render(width);
-  if (all.length <= rows) return { lines: all, max: 0 };
+  if (all.length <= rows) {
+    scroll.max = 0;
+    return [...all, ...Array<string>(rows - all.length).fill("")];
+  }
   // Design: the scrollbar only appears when the text overflows, and the text rewraps two columns narrower for it.
-
   const lines = render(width - 2);
-  const max = lines.length - rows;
-  const start = offset === "end" ? max : Math.min(offset, max);
+  const max = Math.max(0, lines.length - rows);
+  scroll.max = max;
+  const start = scroll.offset === "end" ? max : Math.min(scroll.offset, max);
   const thumb = Math.max(1, Math.round((rows * rows) / lines.length));
-  const at = Math.round((start / max) * (rows - thumb));
+  const at = max ? Math.round((start / max) * (rows - thumb)) : 0;
   const bar = (row: number) =>
     row >= at && row < at + thumb ? (focused ? theme.text : theme.muted)("┃") : theme.line("│");
-  return {
-    lines: Array.from(
-      { length: rows },
-      (_, row) => `${truncateToWidth(lines[start + row] ?? "", width - 2, "…", true)} ${bar(row)}`,
-    ),
-    max,
-  };
+  return Array.from(
+    { length: rows },
+    (_, row) => `${truncateToWidth(lines[start + row] ?? "", width - 2, "…", true)} ${bar(row)}`,
+  );
 }
 
 /** A border with `text` laid over it, two columns in from one end. */

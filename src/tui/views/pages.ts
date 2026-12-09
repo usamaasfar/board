@@ -1,10 +1,9 @@
 import { Markdown, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { Page } from "../../contract/index.ts";
-import { SKILLS } from "../../pages.ts";
 import { theme } from "../../theme.ts";
-import { type PageNode, pageNode, parentsOf } from "../data.ts";
+import { isSkill, type PageNode, pageNode, parentsOf } from "../data.ts";
 import { type Column, detailColumn, type Scroll } from "../frame.ts";
-import { author, markdownTheme, textStyles } from "../style.ts";
+import { author, icons, markdownTheme, textStyles } from "../style.ts";
 import { ago, spread } from "../text.ts";
 import { listColumn, rowText } from "./list.ts";
 
@@ -15,11 +14,13 @@ import { listColumn, rowText } from "./list.ts";
  */
 export function pageList(nodes: PageNode[], selected: number, focused: boolean): Column {
   return listColumn(nodes, selected, focused, "No pages inside", (node, width) => {
+    // The icon (`§` skills, `¶` the others, dim, as in the sidebar), the title, then how many pages are inside.
     // Design: no `›` after the count (`4 ›` was tried): next to the selection `›` it read as a second arrow. Having
-    // a count at all is what says a page has pages inside. No spinner slot on the left: it pushed titles right.
-    // A path with no page of its own (only pages under it) is dim.
+    // a count at all is what says a page has pages inside. A path with no page of its own (only pages under it) is
+    // dim.
+    const icon = theme.dim(isSkill(node.path) ? icons.skill : icons.page);
     const title = node.page ? rowText(node.title) : theme.dim(node.title);
-    return spread(title, node.below ? theme.dim(String(node.below)) : "", width);
+    return spread(`${icon} ${title}`, node.below ? theme.dim(String(node.below)) : "", width);
   });
 }
 
@@ -53,7 +54,7 @@ export function pageDetail(
  */
 // Design: the breadcrumb lives only here, never as a row in the list; the list stays one row per page.
 function header(node: PageNode, pages: Page[], width: number): string {
-  const skill = node.path.startsWith(`${SKILLS}/`);
+  const skill = isSkill(node.path);
   const edited = node.page ? ago(node.page.editedAt) : "";
   const right = theme.dim([skill ? "skill" : "", edited].filter(Boolean).join(" · "));
   const title = theme.strong(node.title);

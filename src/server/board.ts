@@ -10,6 +10,7 @@ import type {
   Message,
   Page,
   Sandbox,
+  SandboxPath,
   Session,
   Task,
   Thread,
@@ -21,6 +22,7 @@ import { project } from "../paths.ts";
 import { changes } from "./changes.ts";
 import { BoardError } from "./errors.ts";
 import { mcpExtensionName } from "./extensions/mcp.ts";
+import { watchPath } from "./files.ts";
 import { clone, commitAll, git, isDirty, run } from "./git.ts";
 import type { Vms } from "./sandbox.ts";
 import { copy, MessageEntry, PageEntry, type State, StateDoc } from "./state.ts";
@@ -368,6 +370,11 @@ export class Board {
   async pageText(page: Page): Promise<string> {
     const versions = await (await this.open(page.conversation)).entries({}, 1, undefined, this.context);
     return versions.items.find(PageEntry.is)?.data.text ?? "";
+  }
+
+  /** A folder or file in a sandbox's clone now, then again after every change. */
+  async watchSandbox(id: string, path: string, signal?: AbortSignal): Promise<AsyncGenerator<SandboxPath>> {
+    return watchPath(findSandbox(await this.state(), id).path, path, signal);
   }
 
   /** What a sandbox changed since it started: commits, uncommitted work and new files. */
