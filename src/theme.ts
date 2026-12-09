@@ -3,6 +3,7 @@ import { getTerminalColorMode, parseColor, styleText, type TextStyle } from "@ea
 export const colorMode = getTerminalColorMode();
 export const paint = (style: TextStyle) => (text: string) => styleText(text, style, colorMode);
 
+// Design: no theme variants and no background colors; the terminal's background shows through everywhere.
 /** Neutrals for everything. Green and red only for outcomes; amber only for work under way. */
 export const palette = {
   white: parseColor("#ededed"),

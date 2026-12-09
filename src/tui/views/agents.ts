@@ -3,17 +3,12 @@ import type { Agent, ConversationView, Session } from "../../contract/index.ts";
 import { contextWindow, splitModel } from "../../models.ts";
 import { theme } from "../../theme.ts";
 import { contextTokens, cost, transcript } from "../../transcript.ts";
+import type { SessionState } from "../data.ts";
 import type { Column } from "../frame.ts";
 import { author, spinner } from "../style.ts";
 import { ago, field, spread } from "../text.ts";
 import { listColumn } from "./list.ts";
 import { type TranscriptOptions, transcriptLines } from "./transcript.ts";
-
-/** What the session list and title need besides the session: whether it runs, and its open tasks. */
-export interface SessionState {
-  busy: boolean;
-  tasks: string[];
-}
 
 /** An agent's sessions: the name in the agent's color, running or idle, then its first open task and age. */
 export function sessionList(
@@ -28,6 +23,7 @@ export function sessionList(
     const [first, ...more] = tasks;
     const open = first ? `${first}${more.length ? ` +${more.length}` : ""}` : "";
     const right = theme.dim(`${open}  ${ago(session.startedAt).padStart(3)}`);
+    // Design: the name pads to 14 so `Running`/`Idle` line up down the list; Idle is dim, Running white.
     return spread(`${author(session.id, session.id.padEnd(14))}${status}`, right, width);
   });
 }
@@ -46,7 +42,7 @@ export function sessionDetail({ agent, session, state, view, unavailable, option
   return {
     width: 0,
     scrollTo: "end",
-    pinned: session ? 1 : 0,
+    pinned: session ? 2 : 0,
     render: (width) => {
       if (!session) return profile(agent, width);
       const lines = [title(agent, session, state?.tasks ?? [], view, width)];
@@ -70,6 +66,7 @@ function title(agent: Agent, session: Session, tasks: string[], view: Conversati
   const window = contextWindow(agent.model);
   const share = used !== undefined && window ? Math.round((used / window) * 100) : undefined;
   // Context turns white once it's nearly full.
+  // Design: the only emphasis in the title is the 80% context; no red/amber, colors stay for tool outcomes.
   const context = [
     ...(share === undefined ? [] : [(share >= 80 ? theme.text : theme.dim)(`${share}%`)]),
     theme.dim(`$${cost(view).toFixed(2)}`),

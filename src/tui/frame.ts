@@ -22,7 +22,10 @@ export interface FrameOptions {
   dropFirst: boolean;
 }
 
-/** The narrowest the last column gets before a column is dropped. */
+/**
+ * The narrowest the last column gets before a column is dropped.
+ * Design: on narrow screens the sidebar goes first (unless it has focus), so the list and detail stay together.
+ */
 const MIN_LAST = 30;
 
 /**
@@ -71,6 +74,12 @@ function visibleLines(column: Column, width: number, rows: number): string[] {
   return [...pinned, ...rest.slice(start, start + room)];
 }
 
+/** Where a page on the right is scrolled; `max` is set on render, so keys stay in range. */
+export interface Scroll {
+  offset: number;
+  max: number;
+}
+
 export interface ScrollArea {
   lines: string[];
   /** The most it can scroll: lines that don't fit. */
@@ -91,6 +100,7 @@ export function scrollArea(
   if (rows <= 0) return { lines: [], max: 0 };
   const all = render(width);
   if (all.length <= rows) return { lines: all, max: 0 };
+  // Design: the scrollbar only appears when the text overflows, and the text rewraps two columns narrower for it.
 
   const lines = render(width - 2);
   const max = lines.length - rows;

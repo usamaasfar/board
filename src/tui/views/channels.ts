@@ -12,12 +12,13 @@ const GROUP_MS = 5 * 60_000;
 
 /** A channel's threads: a spinner while a subscriber works, the number, the first message, then the count and age. */
 export function threadList(threads: Thread[], busy: Set<string>, selected: number, focused: boolean): Column {
+  // Design: numbers pad to the widest (`#1 ` vs `#12`), so titles line up; the number is dim, the title white.
   const digits = Math.max(0, ...threads.map((thread) => String(thread.id).length)) + 1;
-  return listColumn(threads, selected, focused, "No threads", (thread, width, isSelected) => {
+  return listColumn(threads, selected, focused, "No threads", (thread, width) => {
     const mark = working(thread, busy).length ? spinner() : " ";
     const number = theme.dim(`#${thread.id}`.padEnd(digits + 1));
     const right = theme.dim(`${thread.messages}  ${ago(thread.updatedAt).padStart(3)}`);
-    return spread(`${mark} ${number}${rowText(thread.preview, isSelected)}`, right, width);
+    return spread(`${mark} ${number}${rowText(thread.preview)}`, right, width);
   });
 }
 
