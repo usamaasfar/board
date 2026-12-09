@@ -1,14 +1,19 @@
+import { homedir } from "node:os";
 import { type Component, type KeyId, matchesKey, type TUI, truncateToWidth } from "@earendil-works/pi-tui";
-import type { Board, BoardClient, ConversationView, Message } from "../contract/index.ts";
+import type { Board, BoardClient, ConversationView, Message, Session, StatusKind } from "../contract/index.ts";
 import { address } from "../format.ts";
-import { SPINNER_INTERVAL_MS } from "../theme.ts";
+import { theme } from "../theme.ts";
 import { type Column, renderFrame } from "./frame.ts";
-import { sessionDetail, sessionList } from "./views/agents.ts";
+import { colorAgents, SPINNER_INTERVAL_MS } from "./style.ts";
+import { clamp } from "./text.ts";
+import { type SessionState, sessionDetail, sessionList } from "./views/agents.ts";
+import { threadDetail, threadList } from "./views/channels.ts";
 import { type Section, sections, sidebarColumn } from "./views/sidebar.ts";
-import { taskDetail, taskList } from "./views/tasks.ts";
-import { threadDetail, threadList } from "./views/threads.ts";
+import { type TaskScroll, taskDetail, taskList } from "./views/tasks.ts";
+import type { TranscriptOptions } from "./views/transcript.ts";
 
-type Focus = "sidebar" | "list";
+/** The sidebar, the middle list, or the task page. */
+type Focus = "sidebar" | "list" | "task";
 
 /** What the detail column follows live: a session's transcript or a thread's messages. */
 type Target = { kind: "session"; id: string } | { kind: "thread"; id: string };
@@ -29,9 +34,11 @@ export class App implements Component {
   private focus: Focus = "sidebar";
   private section = 0;
   private item = 0;
+  private scroll: TaskScroll = { offset: 0, max: 0 };
+  private readonly options: TranscriptOptions = { expanded: false, thinking: false };
   private followed: Followed | undefined;
   private readonly connection = new AbortController();
-  private spinner?: ReturnType<typeof setInterval>;
+  private ticker?: ReturnType<typeof setInterval>;
   private disconnected = false;
 
   constructor(
@@ -42,61 +49,208 @@ export class App implements Component {
 
   start(): void {
     void this.followBoard();
-    this.spinner = setInterval(() => {
+    // Spinners turn only while something is busy.
+    this.ticker = setInterval(() => {
       if (!this.disconnected && this.board?.busy.length) this.tui.requestRender();
     }, SPINNER_INTERVAL_MS);
   }
 
   stop(): void {
-    clearInterval(this.spinner);
+    clearInterval(this.ticker);
     this.connection.abort();
     this.followed?.stop.abort();
   }
 
+  invalidate(): void {}
+
   render(width: number): string[] {
-    if (this.disconnected) return [truncateToWidth("Disconnected from the board server. Press q to quit.", width)];
-    if (!this.board) return [];
-    const all = sections(this.board);
-    const section = all[this.section];
-    if (!section) return [];
-    const sidebar = sidebarColumn(this.board, all, this.section, this.focus === "sidebar");
-    return renderFrame([sidebar, ...this.columnsFor(this.board, section)], width, this.tui.terminal.rows);
+    if (this.disconnected)
+      return [truncateToWidth("Disconnected from the board server. Reconnecting… (q to quit)", width)];
+    const board = this.board;
+    const section = board && sections(board)[this.section];
+    if (!board || !section) return [];
+    const sidebar = sidebarColumn(board, sections(board), this.section, this.focus === "sidebar");
+    const frame = renderFrame([sidebar, ...this.columns(board, section)], width, this.tui.terminal.rows - 1, {
+      title: `${theme.strong(board.name)} ${theme.dim("·")} ${theme.muted(board.cwd.replace(homedir(), "~"))}`,
+      status: theme.dim(
+        `Tasks ${board.tasks.length} · Sessions ${board.sessions.length} · Running ${board.busy.length}`,
+      ),
+      dropFirst: this.focus !== "sidebar",
+    });
+    return [...frame, ` ${this.keys(section)}`].map((line) => truncateToWidth(line, width, ""));
   }
 
   handleInput(data: string): void {
     const is = (...keys: KeyId[]) => keys.some((key) => matchesKey(data, key));
-
     if (is("q", "ctrl+c")) {
       this.quit();
       return;
     }
-    if (this.disconnected) return;
+    if (!this.board) return;
+    const task = this.selectedTask();
+
     if (is("up", "k")) this.move(-1);
     else if (is("down", "j")) this.move(1);
-    else if (is("right", "l", "enter")) this.focus = "list";
-    else if (is("left", "h", "escape")) this.focus = "sidebar";
-    else if (is("tab")) this.focus = this.focus === "sidebar" ? "list" : "sidebar";
+    else if (is("enter") && this.focus === "list" && task?.assignees.length) this.openSession(task.assignees[0]);
+    else if (is("right", "l", "enter")) this.focus = this.focus === "sidebar" ? "list" : task ? "task" : this.focus;
+    else if (is("left", "h", "escape")) this.focus = this.focus === "task" ? "list" : "sidebar";
+    else if (is("tab")) this.focus = this.nextFocus();
+    else if (is("e")) this.options.expanded = !this.options.expanded;
+    else if (is("t")) this.options.thinking = !this.options.thinking;
+    else return;
     this.followSelected();
   }
 
-  invalidate(): void {}
+  // ── columns ────────────────────────────────────────────────────────────────
 
+  /** The list and detail columns for the selected sidebar entry. */
+  private columns(board: Board, section: Section): Column[] {
+    const focused = this.focus === "list";
+    const busy = new Set(board.busy);
+    const followed = this.current();
+    switch (section.kind) {
+      case "channel": {
+        const threads = threadsOf(board, section.channel.name);
+        return [
+          threadList(threads, busy, this.item, focused),
+          threadDetail(
+            section.channel,
+            threads[this.item],
+            followed?.value as Message[] | undefined,
+            busy,
+            Boolean(followed?.unavailable),
+          ),
+        ];
+      }
+      case "status": {
+        const tasks = tasksOf(board, section.status.name);
+        const { kind } = section.status;
+        return [
+          taskList(tasks, kind, this.item, focused, section.status.name),
+          taskDetail(tasks[this.item], kind, this.scroll, this.focus === "task"),
+        ];
+      }
+      case "agent": {
+        const sessions = sessionsOf(board, section.agent.name);
+        const session = sessions[this.item];
+        const state = (s: Session) => sessionState(board, s);
+        return [
+          sessionList(sessions, state, this.item, focused),
+          sessionDetail({
+            agent: section.agent,
+            session,
+            state: session && state(session),
+            view: followed?.value as ConversationView | undefined,
+            unavailable: Boolean(followed?.unavailable),
+            options: this.options,
+          }),
+        ];
+      }
+    }
+  }
+
+  /** Only the keys that work where the focus is. */
+  private keys(section: Section): string {
+    const key = (k: string, label: string) => `${theme.muted(k)} ${theme.dim(label)}`;
+    const task = this.selectedTask();
+    const keys =
+      this.focus === "sidebar"
+        ? [key("↑↓", "Select"), key("→", "Open")]
+        : this.focus === "task"
+          ? [key("↑↓", "Scroll"), key("←", "Back")]
+          : [
+              key("↑↓", "Select"),
+              ...(task ? [key("→", "Read")] : []),
+              ...(task?.assignees.length ? [key("⏎", "Open session")] : []),
+              ...(section.kind === "agent"
+                ? [
+                    key("e", `${this.options.expanded ? "Collapse" : "Expand"} output`),
+                    key("t", `${this.options.thinking ? "Hide" : "Show"} thinking`),
+                  ]
+                : []),
+              key("←", "Back"),
+            ];
+    return [...keys, key("q", "Quit")].join(theme.dim(" · "));
+  }
+
+  // ── navigation ─────────────────────────────────────────────────────────────
+
+  private move(step: number): void {
+    if (this.focus === "task") {
+      this.scroll.offset = Math.max(0, Math.min(this.scroll.max, this.scroll.offset + step));
+      return;
+    }
+    if (this.focus === "sidebar" && this.board) {
+      this.section = clamp(this.section + step, sections(this.board).length);
+      this.item = 0;
+    } else this.item = clamp(this.item + step, this.items().length);
+    this.scroll = { offset: 0, max: 0 };
+  }
+
+  /** Tab goes round the columns, through the task page when a task is selected. */
+  private nextFocus(): Focus {
+    const order: Focus[] = this.selectedTask() ? ["sidebar", "list", "task"] : ["sidebar", "list"];
+    return order[(order.indexOf(this.focus) + 1) % order.length] ?? "sidebar";
+  }
+
+  /** From a task to its assignee's session. */
+  private openSession(id: string | undefined): void {
+    const board = this.board;
+    const session = board?.sessions.find((s) => s.id === id);
+    if (!board || !session) return;
+    this.section = sections(board).findIndex((s) => s.kind === "agent" && s.agent.name === session.agent);
+    this.item = sessionsOf(board, session.agent).indexOf(session);
+  }
+
+  private items(): unknown[] {
+    const section = this.board && sections(this.board)[this.section];
+    if (!this.board || !section) return [];
+    switch (section.kind) {
+      case "channel":
+        return threadsOf(this.board, section.channel.name);
+      case "status":
+        return tasksOf(this.board, section.status.name);
+      case "agent":
+        return sessionsOf(this.board, section.agent.name);
+    }
+  }
+
+  private selectedTask() {
+    const section = this.board && sections(this.board)[this.section];
+    return this.board && section?.kind === "status" ? tasksOf(this.board, section.status.name)[this.item] : undefined;
+  }
+
+  // ── live data ──────────────────────────────────────────────────────────────
+
+  /** Follows the board; when the server goes away, as on `board restart`, tries again every second until it's back. */
   private async followBoard(): Promise<void> {
     const { signal } = this.connection;
-    try {
-      for await (const board of await this.client.board(undefined, { signal })) {
-        if (signal.aborted) return;
-        this.board = board;
-        this.followSelected();
+    while (!signal.aborted) {
+      try {
+        for await (const board of await this.client.board(undefined, { signal })) {
+          this.board = board;
+          this.disconnected = false;
+          colorAgents(board.agents.map((agent) => agent.name));
+          // Sections and items come and go (`board.yaml` changes on restart); keep the selection on ones that exist.
+          this.section = clamp(this.section, sections(board).length);
+          this.item = clamp(this.item, this.items().length);
+          if (!this.selectedTask() && this.focus === "task") this.focus = "list";
+          this.followSelected();
+          this.tui.requestRender();
+        }
+      } catch {
+        // A failed stream is shown as disconnected, just like a closed stream.
+      }
+      if (signal.aborted) return;
+      if (!this.disconnected) {
+        this.disconnected = true;
+        // Follow the selection again once the board is back.
+        this.followed?.stop.abort();
+        this.followed = undefined;
         this.tui.requestRender();
       }
-    } catch {
-      // A failed stream is shown as disconnected, just like a closed stream.
+      await Bun.sleep(1000);
     }
-    if (signal.aborted) return;
-    this.disconnected = true;
-    this.followed?.stop.abort();
-    this.tui.requestRender();
   }
 
   /** Follows the selected session or thread, and stops following the one before. */
@@ -134,11 +288,11 @@ export class App implements Component {
     const section = this.board && sections(this.board)[this.section];
     if (!this.board || !section) return undefined;
     if (section.kind === "agent") {
-      const session = sessionsOf(this.board, section)[this.item];
+      const session = sessionsOf(this.board, section.agent.name)[this.item];
       return session && { kind: "session", id: session.id };
     }
     if (section.kind === "channel") {
-      const thread = threadsOf(this.board, section)[this.item];
+      const thread = threadsOf(this.board, section.channel.name)[this.item];
       return thread && { kind: "thread", id: address(thread) };
     }
     return undefined;
@@ -148,75 +302,33 @@ export class App implements Component {
   private current(): Followed | undefined {
     return same(this.target(), this.followed?.target) ? this.followed : undefined;
   }
-
-  /** The list and detail columns for the selected sidebar entry. */
-  private columnsFor(board: Board, section: Section): Column[] {
-    const focused = this.focus === "list";
-    switch (section.kind) {
-      case "status": {
-        const tasks = tasksOf(board, section);
-        return [taskList(tasks, this.item, focused), taskDetail(tasks[this.item])];
-      }
-      case "channel": {
-        const threads = threadsOf(board, section);
-        const followed = this.current();
-        return [
-          threadList(threads, this.item, focused),
-          threadDetail(section.channel, followed?.value as Message[] | undefined, followed?.unavailable),
-        ];
-      }
-      case "agent": {
-        const sessions = sessionsOf(board, section);
-        const followed = this.current();
-        return [
-          sessionList(sessions, new Set(board.busy), this.item, focused),
-          sessionDetail(section.agent, followed?.value as ConversationView | undefined, followed?.unavailable),
-        ];
-      }
-    }
-  }
-
-  private items(board: Board, section: Section) {
-    switch (section.kind) {
-      case "status":
-        return tasksOf(board, section);
-      case "channel":
-        return threadsOf(board, section);
-      case "agent":
-        return sessionsOf(board, section);
-    }
-  }
-
-  private move(step: number): void {
-    if (!this.board) return;
-    if (this.focus === "sidebar") {
-      this.section = clamp(this.section + step, sections(this.board).length);
-      this.item = 0;
-      return;
-    }
-    const section = sections(this.board)[this.section];
-    if (section) this.item = clamp(this.item + step, this.items(this.board, section).length);
-  }
 }
 
-function tasksOf(board: Board, section: Extract<Section, { kind: "status" }>) {
-  return board.tasks.filter((task) => task.status === section.status.name);
+function tasksOf(board: Board, status: string) {
+  return board.tasks.filter((task) => task.status === status);
 }
 
-function threadsOf(board: Board, section: Extract<Section, { kind: "channel" }>) {
-  return board.threads
-    .filter((thread) => thread.channel === section.channel.name)
-    .toSorted((a, b) => b.updatedAt - a.updatedAt);
+/** Newest activity first. */
+function threadsOf(board: Board, channel: string) {
+  return board.threads.filter((thread) => thread.channel === channel).toSorted((a, b) => b.updatedAt - a.updatedAt);
 }
 
-function sessionsOf(board: Board, section: Extract<Section, { kind: "agent" }>) {
-  return board.sessions.filter((session) => session.agent === section.agent.name);
+function sessionsOf(board: Board, agent: string) {
+  return board.sessions.filter((session) => session.agent === agent);
+}
+
+const CLOSED: ReadonlySet<StatusKind> = new Set(["completed", "canceled"]);
+
+/** Whether a session is running, and the open tasks it's on. */
+function sessionState(board: Board, session: Session): SessionState {
+  const kinds = new Map(board.statuses.map((status) => [status.name, status.kind]));
+  const open = board.tasks.filter((task) => {
+    const kind = kinds.get(task.status);
+    return task.assignees.includes(session.id) && !(kind && CLOSED.has(kind));
+  });
+  return { busy: board.busy.includes(session.id), tasks: open.map((task) => task.id) };
 }
 
 function same(a: Target | undefined, b: Target | undefined): boolean {
   return a?.kind === b?.kind && a?.id === b?.id;
-}
-
-function clamp(index: number, length: number): number {
-  return Math.max(0, Math.min(index, length - 1));
 }

@@ -13,7 +13,7 @@ import {
 } from "@earendil-works/pi-tui";
 import { theme } from "../theme.ts";
 
-const line = (text: string, detail?: string) => theme.text(text) + (detail ? `  ${theme.dim(detail)}` : "");
+const line = (text: string, detail?: string) => theme.muted(text) + (detail ? `  ${theme.dim(detail)}` : "");
 
 /** The user left with Esc or Ctrl+C. */
 export const cancelled = new Error("Cancelled.");
@@ -66,11 +66,11 @@ export class Screen {
   }
 
   ok(text: string, detail?: string): void {
-    this.write(`${theme.success("✓")} ${line(text, detail)}`);
+    this.write(`${theme.green("✓")} ${line(text, detail)}`);
   }
 
   fail(text: string, detail?: string): void {
-    this.write(`${theme.error("✗")} ${line(text, detail)}`);
+    this.write(`${theme.red("✗")} ${line(text, detail)}`);
   }
 
   note(text: string): void {
@@ -117,7 +117,7 @@ export class Screen {
     const tui = this.tui;
     if (!tui) throw new Error(`${question} Run this in a terminal to answer.`);
     signal.throwIfAborted();
-    const parts = [new Text(theme.text(question), 3, 0), field, new Text(theme.dim(hint), 3, 0)];
+    const parts = [new Text(theme.muted(question), 3, 0), field, new Text(theme.dim(hint), 3, 0)];
     const hide = this.show(...parts);
     tui.setFocus(field);
     const aborted = Promise.withResolvers<never>();

@@ -1,64 +1,99 @@
-import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { Agent, ConversationView, Session } from "../../contract/index.ts";
-import { activity, emphasis, theme } from "../../theme.ts";
-import { type Part, parts } from "../../transcript.ts";
+import { contextWindow, splitModel } from "../../models.ts";
+import { theme } from "../../theme.ts";
+import { contextTokens, cost, transcript } from "../../transcript.ts";
 import type { Column } from "../frame.ts";
+import { author, spinner } from "../style.ts";
 import { ago, field, spread } from "../text.ts";
 import { listColumn } from "./list.ts";
+import { type TranscriptOptions, transcriptLines } from "./transcript.ts";
 
-/** An agent's sessions; `busy` says which are working on a run. */
-export function sessionList(sessions: Session[], busy: Set<string>, selected: number, focused: boolean): Column {
-  return listColumn(sessions, selected, focused, (session, isSelected, width) => [
-    spread(
-      `${activity(busy.has(session.id))} ${emphasis(session.id, isSelected)}`,
-      theme.dim(ago(session.startedAt)),
-      width,
-    ),
-    theme.dim(`${busy.has(session.id) ? "working" : "idle"} · ${session.workspace ?? "cwd"}`),
-  ]);
+/** What the session list and title need besides the session: whether it runs, and its open tasks. */
+export interface SessionState {
+  busy: boolean;
+  tasks: string[];
 }
 
-/** The selected session's transcript, live, or the agent's profile while it has no session. */
-export function sessionDetail(agent: Agent, view: ConversationView | undefined, unavailable = false): Column {
+/** An agent's sessions: the name in the agent's color, running or idle, then its first open task and age. */
+export function sessionList(
+  sessions: Session[],
+  state: (session: Session) => SessionState,
+  selected: number,
+  focused: boolean,
+): Column {
+  return listColumn(sessions, selected, focused, "No sessions", (session, width) => {
+    const { busy, tasks } = state(session);
+    const status = busy ? `${spinner()} ${theme.text("Running")}` : theme.dim("· Idle");
+    const [first, ...more] = tasks;
+    const open = first ? `${first}${more.length ? ` +${more.length}` : ""}` : "";
+    const right = theme.dim(`${open}  ${ago(session.startedAt).padStart(3)}`);
+    return spread(`${author(session.id, session.id.padEnd(14))}${status}`, right, width);
+  });
+}
+
+export interface SessionDetail {
+  agent: Agent;
+  session?: Session;
+  state?: SessionState;
+  view?: ConversationView;
+  unavailable: boolean;
+  options: TranscriptOptions;
+}
+
+/** The selected session's transcript, live, under a pinned title; the agent's profile while it has no session. */
+export function sessionDetail({ agent, session, state, view, unavailable, options }: SessionDetail): Column {
   return {
-    width: 40,
+    width: 0,
     scrollTo: "end",
+    pinned: session ? 1 : 0,
     render: (width) => {
-      const lines = view ? parts(view).flatMap((part) => render(part, width)) : profile(agent, width);
-      if (unavailable) lines.push(theme.dim("Transcript disconnected. Reselect the session to retry."));
+      if (!session) return profile(agent, width);
+      const lines = [title(agent, session, state?.tasks ?? [], view, width)];
+      if (view) lines.push("", ...transcriptLines(session.id, transcript(view), width, options));
+      if (unavailable) lines.push("", theme.dim("Transcript disconnected. Reselect the session to retry."));
       return lines;
     },
   };
 }
 
-/** One part as lines: input the session got, its text and tool calls, and the last lines of tool output. */
-function render(part: Part, width: number): string[] {
-  const wrap = (text: string, style: (line: string) => string) => wrapTextWithAnsi(text, width).map(style);
-  switch (part.kind) {
-    case "input":
-      return ["", theme.dim("input"), ...wrap(part.text, theme.strong)];
-    case "text":
-      return ["", ...wrap(part.text, theme.text)];
-    case "call":
-      return ["", `${theme.dim(part.name.padEnd(5))} ${theme.text(part.summary)}`];
-    case "output": {
-      const style = part.error ? theme.error : theme.dim;
-      const lines = part.text.trimEnd().split("\n");
-      const shown = lines.slice(-4).map((line) => `      ${style(line)}`);
-      return lines.length > 4 ? [`      ${theme.dim(`… ${lines.length - 4} more lines`)}`, ...shown] : shown;
-    }
-  }
+/**
+ * `frontender-2 · t-12, t-14      claude-sonnet-5 · medium · 58% · $0.42`. On narrow columns the model gives way,
+ * then the thinking level; the name, the context and the cost stay.
+ */
+function title(agent: Agent, session: Session, tasks: string[], view: ConversationView | undefined, width: number) {
+  const name =
+    author(session.id, session.id, true) + (tasks.length ? ` ${theme.dim("·")} ${theme.muted(tasks.join(", "))}` : "");
+  if (!view) return name;
+  const sep = theme.dim(" · ");
+  const used = contextTokens(view);
+  const window = contextWindow(agent.model);
+  const share = used !== undefined && window ? Math.round((used / window) * 100) : undefined;
+  // Context turns white once it's nearly full.
+  const context = [
+    ...(share === undefined ? [] : [(share >= 80 ? theme.text : theme.dim)(`${share}%`)]),
+    theme.dim(`$${cost(view).toFixed(2)}`),
+  ].join(sep);
+  const options = [
+    theme.dim(`${splitModel(agent.model)[1]} · ${agent.thinking}`) + sep + context,
+    theme.dim(agent.thinking) + sep + context,
+    context,
+  ];
+  const right = options.find((option) => visibleWidth(name) + visibleWidth(option) + 2 <= width);
+  return right ? spread(name, right, width) : name;
 }
 
 function profile(agent: Agent, width: number): string[] {
   return [
-    theme.strong(agent.name),
+    author(agent.name, agent.name, true),
     "",
-    ...wrapTextWithAnsi(agent.role, width).map(theme.text),
+    ...wrapTextWithAnsi(agent.role, width).map(theme.muted),
     "",
     field("model", theme.text(agent.model)),
     field("thinking", theme.text(agent.thinking)),
     field("workspace", theme.text(agent.workspace ?? "cwd")),
     field("mcp", theme.text(agent.mcp.join(", ") || "none")),
+    "",
+    theme.dim("No sessions yet. Assign a task to start one."),
   ];
 }

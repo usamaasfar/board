@@ -1,50 +1,118 @@
-import { truncateToWidth } from "@earendil-works/pi-tui";
+import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { theme } from "../theme.ts";
 
 export interface Column {
-  render(width: number): string[];
   /** Interior width. Ignored for the last column, which fills the rest. */
   width: number;
-  /** The line to keep in view when the content is taller than the column. */
+  render(width: number): string[];
+  /** The line to keep in view when the content is taller than the column; `end` follows the bottom. */
   scrollTo?: number | "end";
+  /** Lines at the top that stay put while the rest scrolls, like a transcript's title. */
+  pinned?: number;
+  /** Lays out exactly `rows` lines itself, for columns that scroll on their own. */
+  fill?(width: number, rows: number): string[];
 }
 
-/** Renders columns side by side inside one box. Columns that don't fit are dropped from the right. */
-export function renderFrame(all: Column[], width: number, height: number): string[] {
-  const columns = fitting(all, width);
-  const fixed = sum(columns.slice(0, -1).map((column) => column.width));
-  const rows = Math.max(0, height - 2);
-  const cells = columns.map((column, i) => {
-    const w = i < columns.length - 1 ? column.width : width - (columns.length + 1) - fixed;
-    return { width: w, lines: visibleLines(column, w, rows) };
-  });
+export interface FrameOptions {
+  /** Laid over the top border, at its start. */
+  title: string;
+  /** Laid over the bottom border, at its end. */
+  status: string;
+  /** Whether the first column may be dropped before the others on a narrow screen. */
+  dropFirst: boolean;
+}
 
-  const bar = theme.border("│");
-  const rule = (left: string, join: string, right: string) =>
-    theme.border(left + cells.map((c) => "─".repeat(c.width)).join(join) + right);
+/** The narrowest the last column gets before a column is dropped. */
+const MIN_LAST = 30;
+
+/**
+ * Columns side by side in one rounded box, with thin dividers between them. The title sits in the top border,
+ * the status in the bottom one. Columns that don't fit are dropped: the first one when allowed, then from the right.
+ */
+export function renderFrame(all: Column[], width: number, height: number, options: FrameOptions): string[] {
+  const columns = fitting(all, width, options.dropFirst);
+  const fixed = sum(columns.slice(0, -1).map((column) => column.width + 3));
+  const widths = columns.map((column, i) => (i === columns.length - 1 ? width - 4 - fixed : column.width));
+  const rows = Math.max(0, height - 2);
+  const cells = columns.map((column, i) => visibleLines(column, widths[i] ?? 0, rows));
+
+  const rule = (join: string) => widths.map((w) => "─".repeat(w + 2)).join(join);
   const body = Array.from(
     { length: rows },
-    (_, row) => bar + cells.map((c) => cell(c.lines[row] ?? "", c.width)).join(bar) + bar,
+    (_, row) =>
+      theme.line("│ ") +
+      cells.map((lines, i) => truncateToWidth(lines[row] ?? "", widths[i] ?? 0, "…", true)).join(theme.line(" │ ")) +
+      theme.line(" │"),
   );
-
-  return [rule("┌", "┬", "┐"), ...body, rule("└", "┴", "┘")].map((line) => truncateToWidth(line, width, ""));
+  return [
+    overlay(`╭${rule("┬")}╮`, ` ${options.title} `, "start"),
+    ...body,
+    overlay(`╰${rule("┴")}╯`, ` ${options.status} `, "end"),
+  ];
 }
 
-function fitting(columns: Column[], width: number): Column[] {
-  let count = columns.length;
-  while (count > 1 && sum(columns.slice(0, count).map((column) => column.width)) + count + 1 > width) count--;
-  return columns.slice(0, count);
+/** Each column takes its width and a divider; the box adds a border on each side. */
+function fitting(all: Column[], width: number, dropFirst: boolean): Column[] {
+  const need = (columns: Column[]) => sum(columns.slice(0, -1).map((column) => column.width + 3)) + 4 + MIN_LAST;
+  let columns = all;
+  if (dropFirst && need(columns) > width) columns = columns.slice(1);
+  while (columns.length > 1 && need(columns) > width) columns = columns.slice(0, -1);
+  return columns;
 }
 
 function visibleLines(column: Column, width: number, rows: number): string[] {
-  const lines = column.render(Math.max(0, width - 2));
-  const target = column.scrollTo === "end" ? lines.length - 1 : (column.scrollTo ?? 0);
-  const start = Math.max(0, Math.min(target - rows + 1, lines.length - rows));
-  return lines.slice(start, start + rows);
+  if (column.fill) return column.fill(width, rows);
+  const lines = column.render(width);
+  const pinned = lines.slice(0, column.pinned ?? 0);
+  const rest = lines.slice(pinned.length);
+  const room = rows - pinned.length;
+  const target = column.scrollTo === "end" ? rest.length - 1 : (column.scrollTo ?? 0);
+  const start = Math.max(0, Math.min(target - room + 1, rest.length - room));
+  return [...pinned, ...rest.slice(start, start + room)];
 }
 
-function cell(line: string, width: number): string {
-  return ` ${truncateToWidth(line, width - 2, "…", true)} `;
+export interface ScrollArea {
+  lines: string[];
+  /** The most it can scroll: lines that don't fit. */
+  max: number;
+}
+
+/**
+ * `rows` lines of `render`'s output from `offset`. When they don't all fit, the text narrows by two columns
+ * for a scrollbar on the right: a thumb on a faint track, brighter while the area has focus.
+ */
+export function scrollArea(
+  render: (width: number) => string[],
+  width: number,
+  rows: number,
+  offset: number,
+  focused: boolean,
+): ScrollArea {
+  if (rows <= 0) return { lines: [], max: 0 };
+  const all = render(width);
+  if (all.length <= rows) return { lines: all, max: 0 };
+
+  const lines = render(width - 2);
+  const max = lines.length - rows;
+  const start = Math.min(offset, max);
+  const thumb = Math.max(1, Math.round((rows * rows) / lines.length));
+  const at = Math.round((start / max) * (rows - thumb));
+  const bar = (row: number) =>
+    row >= at && row < at + thumb ? (focused ? theme.text : theme.muted)("┃") : theme.line("│");
+  return {
+    lines: Array.from(
+      { length: rows },
+      (_, row) => `${truncateToWidth(lines[start + row] ?? "", width - 2, "…", true)} ${bar(row)}`,
+    ),
+    max,
+  };
+}
+
+/** A border with `text` laid over it, two columns in from one end. */
+function overlay(border: string, text: string, end: "start" | "end"): string {
+  const w = visibleWidth(text);
+  if (end === "start") return theme.line(border.slice(0, 2)) + text + theme.line(border.slice(2 + w));
+  return theme.line(border.slice(0, border.length - 2 - w)) + text + theme.line(border.slice(-2));
 }
 
 function sum(values: number[]): number {

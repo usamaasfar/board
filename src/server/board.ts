@@ -12,7 +12,7 @@ import type {
   Thread,
   Workspace,
 } from "../contract/index.ts";
-import { address } from "../format.ts";
+import { address, assignment, threadInput } from "../format.ts";
 import { splitModel } from "../models.ts";
 import { project } from "../paths.ts";
 import { changes } from "./changes.ts";
@@ -53,13 +53,13 @@ export class Board {
     const state = await this.harness.watchDoc(StateDoc, this.context);
     if (!state) return;
     const graph = await this.harness.watchTaskGraph(this.context);
-    const { name, statuses, agents, channels } = this.config;
+    const { name, cwd, statuses, agents, channels } = this.config;
 
     for await (const _ of changes([state, graph], signal)) {
       const { tasks, sessions, workspaces, threads } = state.value;
       const working = new Set(Object.values(graph.value.tasks).map((task) => task.conversationId as number));
       const busy = sessions.filter((session) => working.has(session.conversation)).map((session) => session.id);
-      yield { name, statuses, agents, channels, tasks, sessions, workspaces, threads, busy };
+      yield { name, cwd, statuses, agents, channels, tasks, sessions, workspaces, threads, busy };
     }
   }
 
@@ -214,10 +214,9 @@ export class Board {
       return copy({ thread, recipients });
     }, this.context);
 
-    const where = address(thread);
-    const input = `[${where}] ${author}:\n${text}\n\n(Answer in ${where} with thread_send, or end your turn.)`;
+    const input = threadInput(address(thread), author, text);
     for (const session of recipients) await this.submit(session, input);
-    return where;
+    return address(thread);
   }
 
   /** Makes `session` follow a thread, or stop following it; returns the thread's address. */
@@ -440,10 +439,4 @@ function place(workspace: string | undefined): string {
 
 function unique<T>(values: T[]): T[] {
   return [...new Set(values)];
-}
-
-/** The input that gives `sessions` a task. */
-function assignment(task: Task, sessions: Session[]): string {
-  const to = sessions.map((session) => session.id).join(", ");
-  return [`${task.id} is assigned to ${to}: ${task.title}`, task.description].filter(Boolean).join("\n\n");
 }
