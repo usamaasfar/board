@@ -1,5 +1,5 @@
 name: board
-cwd: . # the repo workers operate on, relative to this file
+cwd: . # the repo agents work on, relative to this file
 
 tasks:
   statuses: # in order; new tasks start in the first
@@ -14,11 +14,17 @@ channels: # general is always there
   general:
     description: Everything else; threads that assigning opens go here.
 
+mcp: # servers agents can use; sign-in happens on `board start`
+  context7:
+    url: https://mcp.context7.com/mcp/oauth
+  exa:
+    url: https://mcp.exa.ai/mcp?login
+
 agents:
   tester:
-    model: deepseek/deepseek-flash
+    model: opencode-go/glm-5.3
     thinking: low
-    workspace: shared # works in cwd; it changes nothing
+    mcp: [context7, exa]
     role: |
       Test agent for trying the board. Reads and runs harmless commands; never changes anything.
     instructions: |

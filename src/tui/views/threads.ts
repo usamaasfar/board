@@ -1,9 +1,9 @@
 import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { Channel, Message, Thread } from "../../contract/index.ts";
 import { address } from "../../format.ts";
+import { emphasis, theme } from "../../theme.ts";
 import type { Column } from "../frame.ts";
 import { ago, spread } from "../text.ts";
-import { emphasis, theme } from "../theme.ts";
 import { listColumn } from "./list.ts";
 
 /** A channel's threads, newest activity first. */

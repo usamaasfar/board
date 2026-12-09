@@ -4,38 +4,68 @@ import { createRegistry, Harness } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
+import type { McpClient } from "@earendil-works/pi-mcp";
 import { ORPCError } from "@orpc/server";
 import { RPCHandler } from "@orpc/server/fetch";
-import { paths } from "../paths.ts";
+import { loadConfig, loadEnv } from "../config.ts";
+import { connectMcp } from "../mcp.ts";
+import { loadModels, modelProblems } from "../models.ts";
+import { home, project } from "../paths.ts";
 import { Board } from "./board.ts";
-import { loadConfig } from "./config.ts";
 import { BoardError } from "./errors.ts";
 import { lock } from "./lock.ts";
-import { loadModels } from "./models.ts";
+import { isMcpExtension, mcpExtension } from "./mcp.ts";
 import { router } from "./router.ts";
 import { boardTools } from "./tools.ts";
 
-/** Runs the board server for the project at `root` until the process is told to stop. Only one runs per project. */
-export async function serve(root: string): Promise<void> {
+/**
+ * Runs the board of `file` until the process is told to stop. One server runs per machine. It never asks for anything:
+ * `board start` signs in first, and the server exits with every problem it finds instead.
+ */
+export async function serve(file: string): Promise<void> {
   const context = BACKGROUND_CONTEXT;
-  const { dir, config: configPath, database, socket, pid } = paths(root);
-  const config = await loadConfig(configPath);
-  await mkdir(dir, { recursive: true });
-  if (!(await lock(pid))) return console.error("A board server already runs for this project.");
-
+  const config = await loadConfig(file);
+  loadEnv(config);
+  const models = loadModels();
+  const problems = await modelProblems(models, config.agents);
   const registry = createRegistry();
+  const clients: McpClient[] = [];
+  for (const server of config.mcp) {
+    try {
+      const client = await connectMcp(server);
+      clients.push(client);
+      registry.install(await mcpExtension(server, client));
+    } catch (error) {
+      problems.push(`${server.name}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  if (problems.length) throw new Error(problems.join("\n"));
+
+  await mkdir(home.dir, { recursive: true, mode: 0o700 });
+  if (!(await lock(home.pid))) throw new Error("A board server already runs on this machine.");
+  await Bun.write(home.current, config.file);
+
+  const { dir, database } = project(config.root);
+  await mkdir(dir, { recursive: true });
   registry.install(createCodingTools());
   const harness = await Harness.open(
     await openNodeSqliteStorage(database),
     {
-      models: await loadModels(),
+      models,
       registry,
+      // Sessions get MCP tools only from the servers their agent lists (`Board.startSession`).
+      settings: () => ({
+        extensions: registry
+          .snapshot()
+          .installed()
+          .filter((extension) => !isMcpExtension(extension)),
+      }),
       env: ({ cwd }) => new NodeExecutionEnv({ cwd: cwd ?? config.cwd }),
       onReport: (report) => console.error(`[${report.kind}]`, report.error),
     },
     context,
   );
-  // A storage error ends the Harness; exit, and the next client starts a fresh server.
+  // A storage error ends the Harness; exit, and the next `board start` starts a fresh server.
   void harness.closed.then((end) => end.kind === "failed" && process.exit(1));
   const board = await Board.open(harness, config, context);
   registry.install(boardTools(board));
@@ -55,21 +85,23 @@ export async function serve(root: string): Promise<void> {
     ],
   });
 
-  await rm(socket, { force: true });
+  await rm(home.socket, { force: true });
   // Watches stay open for as long as the client follows them: `idleTimeout: 0`. Bun honors it on unix sockets too,
   // though its types allow it only with a port.
   // @ts-expect-error
   const server = Bun.serve({
-    unix: socket,
+    unix: home.socket,
     idleTimeout: 0,
     fetch: async (request) => (await handler.handle(request)).response ?? new Response("Not found", { status: 404 }),
   });
+  console.error(`Serving ${config.file}`);
 
   const stop = async () => {
     await server.stop(true);
     await harness.close(context);
-    await rm(socket, { force: true });
-    await rm(pid, { force: true });
+    await Promise.allSettled(clients.map((client) => client.close()));
+    await rm(home.socket, { force: true });
+    await rm(home.pid, { force: true });
     process.exit(0);
   };
   process.on("SIGINT", stop);

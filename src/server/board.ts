@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import { type Conversation, type ConversationId, configure, type Harness, type Tx } from "@earendil-works/pi-durable";
+import type { Config } from "../config.ts";
 import type {
   Agent,
   Board as BoardView,
@@ -12,11 +13,12 @@ import type {
   Workspace,
 } from "../contract/index.ts";
 import { address } from "../format.ts";
-import { paths } from "../paths.ts";
+import { splitModel } from "../models.ts";
+import { project } from "../paths.ts";
 import { changes } from "./changes.ts";
-import type { Config } from "./config.ts";
 import { BoardError } from "./errors.ts";
 import { git, isDirty } from "./git.ts";
+import { mcpExtensionName } from "./mcp.ts";
 import { copy, MessageEntry, type State, StateDoc } from "./state.ts";
 
 /** The author of what the user's own coding agent posts. */
@@ -362,10 +364,11 @@ export class Board {
 
   /** Creates a conversation for a new session of `agent` working in `workspace`, inside the caller's commit. */
   private async startSession(tx: Tx, state: State, agent: Agent, workspace?: Workspace): Promise<Session> {
-    const [provider = "", ...model] = agent.model.split("/");
+    const [provider, modelId] = splitModel(agent.model);
     const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
     await configure(tx, conversation.id, {
-      model: { provider, modelId: model.join("/") },
+      model: { provider, modelId },
+      extensions: { add: agent.mcp.map((server) => ({ name: mcpExtensionName(server) })) },
       thinkingLevel: agent.thinking,
       instructions: agent.instructions,
       cwd: workspace?.path ?? this.config.cwd,
@@ -387,7 +390,7 @@ export class Board {
   private async addWorktree(number: number): Promise<Workspace> {
     const id = `ws-${number}`;
     const branch = `board/${id}`;
-    const path = join(paths(this.config.root).worktrees, id);
+    const path = join(project(this.config.root).worktrees, id);
     const base = (await git(this.config.cwd, "rev-parse", "HEAD")).trim();
     await git(this.config.cwd, "worktree", "add", "-b", branch, path, base);
     return { id, branch, path, base, createdAt: Date.now() };

@@ -1,8 +1,8 @@
 import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { Task } from "../../contract/index.ts";
+import { emphasis, theme } from "../../theme.ts";
 import type { Column } from "../frame.ts";
 import { ago, field, spread } from "../text.ts";
-import { emphasis, theme } from "../theme.ts";
 import { listColumn } from "./list.ts";
 
 export function taskList(tasks: Task[], selected: number, focused: boolean): Column {

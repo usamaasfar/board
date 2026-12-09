@@ -1,31 +1,65 @@
-import { mkdir } from "node:fs/promises";
-import { paths } from "../paths.ts";
+import { mkdir, open } from "node:fs/promises";
+import { dirname } from "node:path";
+import { home } from "../paths.ts";
 
 /** Whether a server answers on the socket. */
-async function isRunning(root: string): Promise<boolean> {
+export async function isRunning(): Promise<boolean> {
   try {
-    await fetch("http://board", { unix: paths(root).socket });
+    await fetch("http://board", { unix: home.socket });
     return true;
   } catch {
     return false;
   }
 }
 
-/** Starts the server in the background unless it runs, and waits until it answers. */
-export async function ensureServer(root: string): Promise<void> {
-  if (await isRunning(root)) return;
-  const { dir, log } = paths(root);
-  await mkdir(dir, { recursive: true });
-  Bun.spawn([process.execPath, ...entry(), "serve"], {
-    cwd: root,
-    detached: true,
-    stdio: ["ignore", Bun.file(log), Bun.file(log)],
-  }).unref();
-  for (let tries = 0; tries < 100; tries++) {
-    await Bun.sleep(100);
-    if (await isRunning(root)) return;
+/** The `board.yaml` of the running board, if one runs. */
+export async function runningBoard(): Promise<string | undefined> {
+  return (await isRunning()) ? (await Bun.file(home.current).text()).trim() : undefined;
+}
+
+/** The `board.yaml` of the last board started, running or not. */
+export async function lastBoard(): Promise<string | undefined> {
+  const file = Bun.file(home.current);
+  return (await file.exists()) ? (await file.text()).trim() : undefined;
+}
+
+/**
+ * Starts the server for `file` in the background and waits until it answers. When it exits first, throws with what it
+ * logged on the way out: its `board.yaml`, a sign-in or an MCP server failed.
+ */
+export async function launch(file: string): Promise<void> {
+  await mkdir(home.dir, { recursive: true, mode: 0o700 });
+  const log = await open(home.log, "a");
+  const from = (await log.stat()).size;
+  try {
+    const server = Bun.spawn([process.execPath, ...entry(), "serve", file], {
+      cwd: dirname(file),
+      detached: true,
+      stdio: ["ignore", log.fd, log.fd],
+    });
+    server.unref();
+    for (let tries = 0; tries < 300 && server.exitCode === null; tries++) {
+      if (await isRunning()) return;
+      await Bun.sleep(100);
+    }
+    if (server.exitCode === null) server.kill();
+    const why = (await Bun.file(home.log).slice(from).text()).trim();
+    throw new Error(why || `The server didn't start. See ${home.log}.`);
+  } finally {
+    await log.close();
   }
-  throw new Error(`The board server did not start. See ${log}.`);
+}
+
+/** Stops the running server and waits for it to exit. False when none runs. */
+export async function stop(): Promise<boolean> {
+  if (!(await isRunning())) return false;
+  const pid = Number(await Bun.file(home.pid).text());
+  process.kill(pid, "SIGTERM");
+  for (let tries = 0; tries < 100; tries++) {
+    if (!isAlive(pid)) return true;
+    await Bun.sleep(100);
+  }
+  throw new Error("The board server didn't stop.");
 }
 
 function isAlive(pid: number): boolean {
@@ -39,18 +73,5 @@ function isAlive(pid: number): boolean {
 
 /** How to run this program again: the script when run by `bun`, nothing when compiled into one binary. */
 function entry(): string[] {
-  const script = Bun.main;
-  return script.endsWith(".ts") ? [script] : [];
-}
-
-/** Stops the server and waits for it to release the project lock. */
-export async function stopServer(root: string): Promise<void> {
-  if (!(await isRunning(root))) return;
-  const pid = Number(await Bun.file(paths(root).pid).text());
-  process.kill(pid, "SIGTERM");
-  for (let tries = 0; tries < 100; tries++) {
-    if (!isAlive(pid)) return;
-    await Bun.sleep(100);
-  }
-  throw new Error("The board server did not stop.");
+  return Bun.main.endsWith(".ts") ? [Bun.main] : [];
 }

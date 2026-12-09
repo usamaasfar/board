@@ -1,8 +1,8 @@
 import { type Component, type KeyId, matchesKey, type TUI, truncateToWidth } from "@earendil-works/pi-tui";
 import type { Board, BoardClient, ConversationView, Message } from "../contract/index.ts";
 import { address } from "../format.ts";
+import { SPINNER_INTERVAL_MS } from "../theme.ts";
 import { type Column, renderFrame } from "./frame.ts";
-import { SPINNER_INTERVAL_MS } from "./theme.ts";
 import { sessionDetail, sessionList } from "./views/agents.ts";
 import { type Section, sections, sidebarColumn } from "./views/sidebar.ts";
 import { taskDetail, taskList } from "./views/tasks.ts";

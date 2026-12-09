@@ -1,9 +1,9 @@
 import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { Agent, ConversationView, Session } from "../../contract/index.ts";
+import { activity, emphasis, theme } from "../../theme.ts";
 import { type Part, parts } from "../../transcript.ts";
 import type { Column } from "../frame.ts";
 import { ago, field, spread } from "../text.ts";
-import { activity, emphasis, theme } from "../theme.ts";
 import { listColumn } from "./list.ts";
 
 /** An agent's sessions; `busy` says which are working on a run. */
@@ -58,6 +58,7 @@ function profile(agent: Agent, width: number): string[] {
     "",
     field("model", theme.text(agent.model)),
     field("thinking", theme.text(agent.thinking)),
-    field("workspace", theme.text(agent.workspace)),
+    field("workspace", theme.text(agent.workspace ?? "cwd")),
+    field("mcp", theme.text(agent.mcp.join(", ") || "none")),
   ];
 }

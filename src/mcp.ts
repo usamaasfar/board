@@ -1,0 +1,83 @@
+import { McpClient, StreamableHttpTransport } from "@earendil-works/pi-mcp";
+import {
+  completeMcpSignIn,
+  createMcpAuthProvider,
+  listenForLoopbackSignIn,
+  McpOAuthAuthorizationRequiredError,
+  type OAuthChallenge,
+  startMcpSignIn,
+  waitForLoopbackSignIn,
+} from "@earendil-works/pi-mcp/oauth";
+import { mcpStore } from "./auth.ts";
+import type { McpServer } from "./config.ts";
+
+const CLIENT = { name: "board", version: "0" };
+
+/** Signals that `server` needs a browser sign-in before it can connect. */
+export class McpSignInRequired extends Error {
+  constructor(
+    readonly server: McpServer,
+    readonly challenge?: OAuthChallenge,
+  ) {
+    super(`${server.name} isn't signed in.`);
+  }
+}
+
+/** A connected client of `server`, with its saved sign-in when it has one. */
+export async function connectMcp(server: McpServer): Promise<McpClient> {
+  let challenge: OAuthChallenge | undefined;
+  const authProvider = createMcpAuthProvider({
+    serverUrl: server.url,
+    store: mcpStore(server.url),
+    settings: () => ({}),
+    clientName: CLIENT.name,
+    onChallenge: (value) => {
+      challenge = value;
+    },
+  });
+  const client = new McpClient(CLIENT);
+  try {
+    await client.connect(new StreamableHttpTransport({ url: server.url, authProvider }));
+    return client;
+  } catch (error) {
+    if (error instanceof McpOAuthAuthorizationRequiredError) throw new McpSignInRequired(server, challenge);
+    throw error;
+  }
+}
+
+/**
+ * Signs in to the server through the browser and saves its tokens. `open` shows the sign-in URL; `paste` asks for the
+ * redirect URL, for when the browser can't reach this machine.
+ */
+export async function signInMcp(
+  { server, challenge }: McpSignInRequired,
+  open: (url: string) => void,
+  paste: (signal: AbortSignal) => Promise<string | undefined>,
+  signal: AbortSignal,
+): Promise<void> {
+  const store = mcpStore(server.url);
+  const { callback, redirectUrl } = await listenForLoopbackSignIn({ serverUrl: server.url, store, settings: {} });
+  try {
+    const options = {
+      serverUrl: server.url,
+      store,
+      settings: {},
+      clientName: CLIENT.name,
+      redirectUrl,
+      challenge,
+      signal,
+    };
+    const started = await startMcpSignIn(options);
+    if (started.kind === "authorized") return;
+    open(started.authorizationUrl);
+    const response = await waitForLoopbackSignIn({
+      callback,
+      authorization: started,
+      promptForRedirectUrl: paste,
+      signal,
+    });
+    await completeMcpSignIn({ ...options, authorization: started, response });
+  } finally {
+    await callback.close();
+  }
+}

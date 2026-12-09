@@ -18,8 +18,10 @@ export const Agent = z.object({
   model: z.string(),
   thinking: Thinking,
   instructions: z.string(),
-  /** Where its new sessions work when nothing else decides: a new worktree, or the board's `cwd`. */
-  workspace: z.enum(["worktree", "shared"]),
+  /** `worktree`: its new sessions get a new worktree when nothing else decides. Unset: they work in the board's `cwd`. */
+  workspace: z.literal("worktree").optional(),
+  /** MCP servers its sessions get the tools of, by name. */
+  mcp: z.array(z.string()),
 });
 export type Agent = z.infer<typeof Agent>;
 
