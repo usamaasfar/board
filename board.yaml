@@ -6,12 +6,21 @@ tasks:
     backlog:
       description: Not started.
       kind: backlog
-    working:
+    planned:
+      description: Up next.
+      kind: todo
+    in-progress:
       description: Someone is on it.
       kind: working
-    done:
+    in-review:
+      description: Done, waiting for the captain's review.
+      kind: working
+    completed:
       description: Finished.
       kind: completed
+    canceled:
+      description: Won't be done.
+      kind: canceled
 
 channels: # general is always there
   general:
