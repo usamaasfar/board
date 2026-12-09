@@ -101,7 +101,7 @@ function markdown(text: string | undefined, width: number): string[] {
   if (parsed?.text !== text) {
     const source = text
       .replace(/^---\n[\s\S]*?\n---\n?/, "")
-      .replace(/^\s*#\s+.*\n?/, "")
+      .replace(/^\s*#[ \t]+.*\n?/, "")
       .replace(/\[\[([^\]\s]+)\]\]/g, "**$1**");
     parsed = { text, markdown: new Markdown(source.trim(), 0, 0, markdownTheme, textStyles.answer) };
   }

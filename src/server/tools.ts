@@ -1,6 +1,5 @@
 import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
 import { arr, bool, obj, opt, str } from "@earendil-works/pi-schema";
-import type { Session } from "../contract/index.ts";
 import { messageText, pageLine, taskCard, taskLine, threadLine } from "../format.ts";
 import { access, canRead, canWrite, instructionPages, PAGES_EXTENSION, SKILLS_EXTENSION, skillPath } from "../pages.ts";
 import type { Board } from "./board.ts";
@@ -188,14 +187,12 @@ export function pageTools(board: Board) {
         parameters: obj({ path: str(), old: str(), new: str() }),
         execute: async ({ path, old, new: replacement }, api) => {
           const session = await writable(api.conversationId, path);
-          const { text: body } = await readable(api.conversationId, path);
-          const count = body.split(old).length - 1;
-          if (count !== 1) throw new BoardError(`\`old\` appears ${count} times in ${path}; it must appear once.`);
-          await board.writePage(
-            session.id,
-            path,
-            body.replace(old, () => replacement),
-          );
+          await readable(api.conversationId, path);
+          await board.writePage(session.id, path, (body) => {
+            const count = body.split(old).length - 1;
+            if (count !== 1) throw new BoardError(`\`old\` appears ${count} times in ${path}; it must appear once.`);
+            return body.replace(old, () => replacement);
+          });
           return text(`Edited ${path}.`);
         },
       }),
@@ -206,7 +203,7 @@ export function pageTools(board: Board) {
 /** The skill tool, for agents with `skills`: their names and descriptions go in the prompt, the text on demand. */
 export function skillTools(board: Board) {
   const skillsOf = async (conversation: number) => {
-    const session: Session = await board.sessionOf(conversation);
+    const session = await board.sessionOf(conversation);
     return board.agentOf(session)?.skills ?? [];
   };
 

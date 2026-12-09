@@ -271,8 +271,11 @@ export class Board {
     })();
   }
 
-  /** Creates the page at `path`, or saves a new version of it, as `by` (a session id or the captain). */
-  async writePage(by: string, path: string, text: string): Promise<Page> {
+  /**
+   * Creates the page at `path`, or saves a new version of it, as `by` (a session id or the captain). `text` is the new
+   * text, or a change to the newest one, made in the same commit so a concurrent edit can't be lost.
+   */
+  async writePage(by: string, path: string, text: string | ((current: string) => string)): Promise<Page> {
     if (!PAGE_PATH.test(path))
       throw new BoardError(`"${path}" isn't a page path: lowercase letters, digits and dashes, joined by /.`);
     return this.harness.commit(async (tx) => {
@@ -295,8 +298,14 @@ export class Board {
         page = state.pages.at(-1) as Page;
         state.pages.sort((a, b) => a.path.localeCompare(b.path));
       }
-      await tx.appendEntry(PageEntry, page.conversation as ConversationId, { data: { text, by, at: now } });
-      const { description, ...meta } = pageMeta(path, text);
+      const conversationId = page.conversation as ConversationId;
+      let next = text;
+      if (typeof next === "function") {
+        const newest = (await tx.scanEntries({ conversationId }, 1)).items.find(PageEntry.is);
+        next = next(newest?.data.text ?? "");
+      }
+      await tx.appendEntry(PageEntry, conversationId, { data: { text: next, by, at: now } });
+      const { description, ...meta } = pageMeta(path, next);
       delete page.description;
       Object.assign(page, meta, description && { description }, { editedBy: by, editedAt: now });
       return copy(page);

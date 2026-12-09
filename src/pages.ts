@@ -39,7 +39,7 @@ export const canWrite = (agent: Pick<Agent, "pages"> | undefined, path: string) 
 export function pageMeta(path: string, text: string): Pick<Page, "title" | "description" | "links"> {
   const front = text.match(/^---\n([\s\S]*?)\n---(\n|$)/);
   const body = front ? text.slice(front[0].length) : text;
-  const title = body.match(/^#\s+(.+)$/m)?.[1]?.trim() || (path.split("/").at(-1) ?? path);
+  const title = body.match(/^#[ \t]+(.+)$/m)?.[1]?.trim() || (path.split("/").at(-1) ?? path);
   const links = [...body.matchAll(/\[\[([^\]\s]+)\]\]/g)].map((match) => match[1] ?? "");
   const description = front ? frontDescription(front[1] ?? "") : undefined;
   return { title, ...(description && { description }), links: [...new Set(links.filter((l) => PAGE_PATH.test(l)))] };

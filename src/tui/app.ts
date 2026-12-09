@@ -243,6 +243,7 @@ export class App implements Component {
     if (!board || !session) return;
     this.section = sections(board).findIndex((s) => s.kind === "agent" && s.agent.name === session.agent);
     this.item = sessionsOf(board, session.agent).indexOf(session);
+    this.inside = [];
   }
 
   private items(): unknown[] {
