@@ -7,6 +7,7 @@ import send from "./send.ts";
 import serve from "./serve.ts";
 import session from "./session/index.ts";
 import start from "./start.ts";
+import status from "./status.ts";
 import stop from "./stop.ts";
 import task from "./task/index.ts";
 import thread from "./thread/index.ts";
@@ -18,6 +19,7 @@ export const commands = {
   start,
   restart,
   stop,
+  status,
   task,
   session,
   wait,

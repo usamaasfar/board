@@ -15,6 +15,7 @@ bun board wait 1                                   # until its sessions are idle
 bun board session show frontender-1                # its last answer
 bun board thread show general/1                    # what they said
 bun board ws diff ws-1 && bun board ws merge ws-1  # review, then merge into your branch
+bun board status                                   # which board runs, and what's in it
 bun board --help                                   # every command
 ```
 
