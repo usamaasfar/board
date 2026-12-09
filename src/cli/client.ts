@@ -1,13 +1,15 @@
 import { ORPCError } from "@orpc/client";
 import { connect } from "../client.ts";
 import type { Board, BoardClient } from "../contract/index.ts";
-import { ensureServer } from "./server-process.ts";
+import { isRunning } from "./server-process.ts";
 
-/** A client of this project's board server, started if needed. A call that fails prints why and exits. */
+/** A client of the running board. Without one, or when a call fails, prints why and exits. */
 export async function client(): Promise<BoardClient> {
-  const root = process.cwd();
-  await ensureServer(root);
-  return connect(root, {
+  if (!(await isRunning())) {
+    console.error("No board runs. Start one with `board start [path]`.");
+    process.exit(1);
+  }
+  return connect({
     interceptors: [
       async ({ next }) => {
         try {

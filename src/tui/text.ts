@@ -1,5 +1,5 @@
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { theme } from "./theme.ts";
+import { theme } from "../theme.ts";
 
 /** A line of `width` columns with `left` at its start and `right` at its end. */
 export function spread(left: string, right: string, width: number): string {

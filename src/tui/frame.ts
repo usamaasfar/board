@@ -1,5 +1,5 @@
 import { truncateToWidth } from "@earendil-works/pi-tui";
-import { theme } from "./theme.ts";
+import { theme } from "../theme.ts";
 
 export interface Column {
   render(width: number): string[];

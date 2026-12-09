@@ -1,7 +1,7 @@
 import type { Agent, Board, Channel, Status } from "../../contract/index.ts";
+import { emphasis, theme } from "../../theme.ts";
 import type { Column } from "../frame.ts";
 import { highlight, spread } from "../text.ts";
-import { emphasis, theme } from "../theme.ts";
 
 /** One sidebar entry, and what opens when it's selected. */
 export type Section =

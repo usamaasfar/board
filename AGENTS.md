@@ -18,6 +18,8 @@ CLI.
 
 ## How work flows
 
+- `board start [path]` checks `board.yaml`, signs in to every model provider and MCP server the agents use (asking in a
+  terminal), and starts the one board this machine runs. Every other command talks to it, from any directory.
 - `board task assign` gives a task to sessions, or to agents, which start new sessions. New sessions share one workspace:
   `--ws` names it, otherwise it's the workspace of the sessions named, otherwise a new one.
 - When two or more sessions share a workspace, the assignment is posted in a new thread (in `general`, or `-t`) and they
@@ -28,8 +30,9 @@ CLI.
 
 ## Where it is
 
-**v0** has tasks, agents and sessions, workspaces, channels and threads, the lead's CLI and the TUI. Deferred: MCP,
-custom tools and skills, remote servers and sandboxes, agents picking their own tasks, limits.
+**v0** has tasks, agents and sessions, workspaces, channels and threads, MCP servers (HTTP) per agent, the lead's CLI
+and the TUI. Deferred: stdio MCP, custom tools and skills, remote servers and sandboxes, agents picking their own tasks,
+limits.
 
 ## Working on this repo
 

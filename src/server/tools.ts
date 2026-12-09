@@ -29,7 +29,7 @@ export function boardTools(board: Board) {
       defineTool({
         name: "thread_send",
         description:
-          "Post a message in a thread (`api/23`), or start a thread in a channel (`api`). You follow the thread from then on; `subscribe` adds sessions that should follow it too.",
+          "Post in a thread (`<channel>/<n>`, as your input names it), or start a thread in a channel (`<channel>`). Only post to threads that exist or channels you were told about. You follow the thread from then on; `subscribe` adds sessions that should follow it too.",
         parameters: obj({ to: str(), text: str(), subscribe: opt(arr(str(), { description: "Session ids" })) }),
         execute: async ({ to, text: message, subscribe }, api) => {
           const author = (await self(api.conversationId)).id;

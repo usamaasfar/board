@@ -1,0 +1,123 @@
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import * as z from "zod";
+import { type Agent, type Channel, Status, Thinking } from "./contract/index.ts";
+
+const Name = z.string().regex(/^[a-z][a-z0-9-]*$/, "Use lowercase letters, digits and dashes");
+
+const File = z.strictObject({
+  name: z.string(),
+  cwd: z.string().default("."),
+  tasks: z.strictObject({ statuses: z.record(Name, Status.omit({ name: true })).optional() }).default({}),
+  channels: z
+    .record(
+      Name,
+      z
+        .strictObject({ description: z.string().default("") })
+        .nullish()
+        .transform((channel) => channel ?? { description: "" }),
+    )
+    .default({}),
+  mcp: z.record(Name, z.strictObject({ url: z.url({ protocol: /^https?$/ }) })).default({}),
+  agents: z.record(
+    Name,
+    z.strictObject({
+      model: z.string().regex(/^[^/]+\/.+$/, "Use provider/model, like anthropic/claude-opus-5-5"),
+      thinking: Thinking,
+      role: z.string(),
+      instructions: z.string().default(""),
+      workspace: z.literal("worktree").optional(),
+      mcp: z.array(Name).default([]),
+    }),
+  ),
+});
+
+const DEFAULT_STATUSES: Status[] = [
+  { name: "backlog", description: "Not started." },
+  { name: "working", description: "Someone is on it." },
+  { name: "done", description: "Finished." },
+];
+
+const GENERAL: Channel = { name: "general", description: "Everything else; threads that assigning opens go here." };
+
+/** An MCP server agents can use, by name. */
+export interface McpServer {
+  name: string;
+  url: string;
+}
+
+export interface Config {
+  name: string;
+  /** Absolute: the `board.yaml` file. */
+  file: string;
+  /** Absolute: the directory of `board.yaml`. */
+  root: string;
+  /** Absolute: the repository agents work on. */
+  cwd: string;
+  statuses: Status[];
+  /** Always has `general`. */
+  channels: Channel[];
+  mcp: McpServer[];
+  agents: Agent[];
+}
+
+/** A `board.yaml` that can't be used: every problem, each with where it is. */
+export class ConfigError extends Error {
+  constructor(
+    readonly file: string,
+    readonly problems: string[],
+  ) {
+    super(`${file}:\n${problems.join("\n")}`);
+  }
+}
+
+/** Loads the `.env` next to `board.yaml` into the environment, where agents' API keys can live. Set variables win. */
+export function loadEnv({ root }: Config): void {
+  const file = join(root, ".env");
+  if (existsSync(file)) process.loadEnvFile(file);
+}
+
+/** Reads and checks `board.yaml` at `path`, or the `board.yaml` in the directory `path`. */
+export async function loadConfig(path: string): Promise<Config> {
+  const file = path.endsWith(".yaml") || path.endsWith(".yml") ? resolve(path) : resolve(path, "board.yaml");
+  const source = Bun.file(file);
+  if (!(await source.exists())) throw new ConfigError(file, ["No such file."]);
+
+  let data: unknown;
+  try {
+    data = Bun.YAML.parse(await source.text());
+  } catch (error) {
+    throw new ConfigError(file, [error instanceof Error ? error.message : String(error)]);
+  }
+  const parsed = File.safeParse(data);
+  if (!parsed.success) {
+    throw new ConfigError(
+      file,
+      // A bad record key reports its own reason in `issues`.
+      parsed.error.issues.map((issue) => {
+        const message = issue.code === "invalid_key" ? (issue.issues[0]?.message ?? issue.message) : issue.message;
+        return `${issue.path.join(".") || "board.yaml"}: ${message}`;
+      }),
+    );
+  }
+
+  const { name, cwd, tasks, channels, mcp, agents } = parsed.data;
+  const unknown = Object.entries(agents).flatMap(([agent, { mcp: servers }]) =>
+    servers.filter((server) => !(server in mcp)).map((server) => `agents.${agent}.mcp: no server "${server}" in mcp`),
+  );
+  if (unknown.length) throw new ConfigError(file, unknown);
+
+  const root = dirname(file);
+  const named = <T>(record: Record<string, T>) => Object.entries(record).map(([name, value]) => ({ name, ...value }));
+  const declared = named(channels);
+  return {
+    name,
+    file,
+    root,
+    cwd: resolve(root, cwd),
+    statuses: tasks.statuses ? named(tasks.statuses) : DEFAULT_STATUSES,
+    channels: declared.some((channel) => channel.name === GENERAL.name) ? declared : [GENERAL, ...declared],
+    mcp: named(mcp),
+    agents: named(agents),
+  };
+}
