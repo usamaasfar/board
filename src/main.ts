@@ -1,3 +1,4 @@
+#!/usr/bin/env bun
 import { runMain } from "citty";
 import board, { commands } from "./cli/index.ts";
 
