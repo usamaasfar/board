@@ -2,6 +2,7 @@ import { defineCommand } from "citty";
 import agents from "./agents.ts";
 import channels from "./channels.ts";
 import open from "./open.ts";
+import page from "./page/index.ts";
 import restart from "./restart.ts";
 import send from "./send.ts";
 import serve from "./serve.ts";
@@ -26,6 +27,7 @@ export const commands = {
   send,
   thread,
   channels,
+  page,
   ws,
   agents,
   serve,

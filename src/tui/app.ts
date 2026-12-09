@@ -8,19 +8,20 @@ import { colorAgents, SPINNER_INTERVAL_MS } from "./style.ts";
 import { clamp } from "./text.ts";
 import { type SessionState, sessionDetail, sessionList } from "./views/agents.ts";
 import { threadDetail, threadList } from "./views/channels.ts";
+import { type PageRow, pageDetail, pageList, pageRows } from "./views/pages.ts";
 import { type Section, sections, sidebarColumn } from "./views/sidebar.ts";
 import { type TaskScroll, taskDetail, taskList } from "./views/tasks.ts";
 import type { TranscriptOptions } from "./views/transcript.ts";
 
-/** The sidebar, the middle list, or the task page. */
-type Focus = "sidebar" | "list" | "task";
+/** The sidebar, the middle list, or the page on the right: a task's or a page's, which scroll. */
+type Focus = "sidebar" | "list" | "page";
 
-/** What the detail column follows live: a session's transcript or a thread's messages. */
-type Target = { kind: "session"; id: string } | { kind: "thread"; id: string };
+/** What the detail column follows live: a session's transcript, a thread's messages or a page's text. */
+type Target = { kind: "session" | "thread" | "page"; id: string };
 
 interface Followed {
   target: Target;
-  value?: ConversationView | Message[];
+  value?: ConversationView | Message[] | string;
   unavailable?: boolean;
   stop: AbortController;
 }
@@ -34,6 +35,8 @@ export class App implements Component {
   private focus: Focus = "sidebar";
   private section = 0;
   private item = 0;
+  /** In a page section: the page whose pages the list shows, and the rows chosen on the way down. */
+  private inside: { path: string; item: number }[] = [];
   private scroll: TaskScroll = { offset: 0, max: 0 };
   private readonly options: TranscriptOptions = { expanded: false, thinking: false };
   private followed: Followed | undefined;
@@ -92,8 +95,8 @@ export class App implements Component {
     if (is("up", "k")) this.move(-1);
     else if (is("down", "j")) this.move(1);
     else if (is("enter") && this.focus === "list" && task?.assignees.length) this.openSession(task.assignees[0]);
-    else if (is("right", "l", "enter")) this.focus = this.focus === "sidebar" ? "list" : task ? "task" : this.focus;
-    else if (is("left", "h", "escape")) this.focus = this.focus === "task" ? "list" : "sidebar";
+    else if (is("right", "l", "enter")) this.forward();
+    else if (is("left", "h", "escape")) this.back();
     else if (is("tab")) this.focus = this.nextFocus();
     else if (is("e")) this.options.expanded = !this.options.expanded;
     else if (is("t")) this.options.thinking = !this.options.thinking;
@@ -127,7 +130,15 @@ export class App implements Component {
         const { kind } = section.status;
         return [
           taskList(tasks, kind, this.item, focused, section.status.name),
-          taskDetail(tasks[this.item], kind, this.scroll, this.focus === "task"),
+          taskDetail(tasks[this.item], kind, this.scroll, this.focus === "page"),
+        ];
+      }
+      case "page": {
+        const rows = this.pageRows();
+        const row = rows[this.item];
+        return [
+          pageList(rows, this.insidePath(section.path), this.item, focused),
+          pageDetail(row, board.pages, followed?.value as string | undefined, this.scroll, this.focus === "page"),
         ];
       }
       case "agent": {
@@ -153,14 +164,16 @@ export class App implements Component {
   private keys(section: Section): string {
     const key = (k: string, label: string) => `${theme.muted(k)} ${theme.dim(label)}`;
     const task = this.selectedTask();
+    const row = this.selectedRow();
     const keys =
       this.focus === "sidebar"
         ? [key("↑↓", "Select"), key("→", "Open")]
-        : this.focus === "task"
+        : this.focus === "page"
           ? [key("↑↓", "Scroll"), key("←", "Back")]
           : [
               key("↑↓", "Select"),
-              ...(task ? [key("→", "Read")] : []),
+              ...(task || row?.page ? [key("→", "Read")] : []),
+              ...(row && !row.page ? [key("→", "Open")] : []),
               ...(task?.assignees.length ? [key("⏎", "Open session")] : []),
               ...(section.kind === "agent"
                 ? [
@@ -176,20 +189,50 @@ export class App implements Component {
   // ── navigation ─────────────────────────────────────────────────────────────
 
   private move(step: number): void {
-    if (this.focus === "task") {
+    if (this.focus === "page") {
       this.scroll.offset = Math.max(0, Math.min(this.scroll.max, this.scroll.offset + step));
       return;
     }
     if (this.focus === "sidebar" && this.board) {
       this.section = clamp(this.section + step, sections(this.board).length);
       this.item = 0;
+      this.inside = [];
     } else this.item = clamp(this.item + step, this.items().length);
     this.scroll = { offset: 0, max: 0 };
   }
 
-  /** Tab goes round the columns, through the task page when a task is selected. */
+  /**
+   * `→`: from the sidebar to the list; from a row to what it opens. A row with pages under it goes down a level, as
+   * does a path with no page of its own; a task or a page alone opens on the right, to scroll.
+   */
+  private forward(): void {
+    if (this.focus === "sidebar") this.focus = "list";
+    else if (this.focus !== "list") return;
+    else if (this.selectedTask()) this.focus = "page";
+    else {
+      const row = this.selectedRow();
+      const section = this.board && sections(this.board)[this.section];
+      if (!row || section?.kind !== "page") return;
+      if (row.below && row.path !== this.insidePath(section.path)) {
+        this.inside.push({ path: row.path, item: this.item });
+        this.item = 0;
+      } else if (row.page) this.focus = "page";
+    }
+    this.scroll = { offset: 0, max: 0 };
+  }
+
+  /** `←`: from the page on the right to the list, up a level of pages, else to the sidebar. */
+  private back(): void {
+    if (this.focus === "page") this.focus = "list";
+    else if (this.focus === "list" && this.inside.length) this.item = this.inside.pop()?.item ?? 0;
+    else this.focus = "sidebar";
+    this.scroll = { offset: 0, max: 0 };
+  }
+
+  /** Tab goes round the columns, through the page on the right when one is selected. */
   private nextFocus(): Focus {
-    const order: Focus[] = this.selectedTask() ? ["sidebar", "list", "task"] : ["sidebar", "list"];
+    const order: Focus[] =
+      this.selectedTask() || this.selectedRow()?.page ? ["sidebar", "list", "page"] : ["sidebar", "list"];
     return order[(order.indexOf(this.focus) + 1) % order.length] ?? "sidebar";
   }
 
@@ -200,6 +243,7 @@ export class App implements Component {
     if (!board || !session) return;
     this.section = sections(board).findIndex((s) => s.kind === "agent" && s.agent.name === session.agent);
     this.item = sessionsOf(board, session.agent).indexOf(session);
+    this.inside = [];
   }
 
   private items(): unknown[] {
@@ -212,7 +256,24 @@ export class App implements Component {
         return tasksOf(this.board, section.status.name);
       case "agent":
         return sessionsOf(this.board, section.agent.name);
+      case "page":
+        return this.pageRows();
     }
+  }
+
+  /** The page the list is inside: the section's own at first, then the ones `→` went down to. */
+  private insidePath(top: string): string {
+    return this.inside.at(-1)?.path ?? top;
+  }
+
+  private pageRows(): PageRow[] {
+    const section = this.board && sections(this.board)[this.section];
+    if (!this.board || section?.kind !== "page") return [];
+    return pageRows(this.board.pages, this.insidePath(section.path));
+  }
+
+  private selectedRow(): PageRow | undefined {
+    return this.pageRows()[this.item];
   }
 
   private selectedTask() {
@@ -233,8 +294,10 @@ export class App implements Component {
           colorAgents(board.agents.map((agent) => agent.name));
           // Sections and items come and go (`board.yaml` changes on restart); keep the selection on ones that exist.
           this.section = clamp(this.section, sections(board).length);
+          // A page the list was inside may be gone: go back up to one that still has pages.
+          while (this.inside.length && !this.pageRows().length) this.item = this.inside.pop()?.item ?? 0;
           this.item = clamp(this.item, this.items().length);
-          if (!this.selectedTask() && this.focus === "task") this.focus = "list";
+          if (!this.selectedTask() && !this.selectedRow()?.page && this.focus === "page") this.focus = "list";
           this.followSelected();
           this.tui.requestRender();
         }
@@ -269,7 +332,9 @@ export class App implements Component {
       const stream =
         target.kind === "session"
           ? await this.client.session.watch({ id: target.id }, options)
-          : await this.client.thread.watch({ id: target.id }, options);
+          : target.kind === "thread"
+            ? await this.client.thread.watch({ id: target.id }, options)
+            : await this.client.page.watch({ path: target.id }, options);
       for await (const value of stream) {
         if (stop.signal.aborted) return;
         followed.value = value;
@@ -283,7 +348,7 @@ export class App implements Component {
     this.tui.requestRender();
   }
 
-  /** The selected session or thread. */
+  /** The selected session, thread or page. */
   private target(): Target | undefined {
     const section = this.board && sections(this.board)[this.section];
     if (!this.board || !section) return undefined;
@@ -295,7 +360,8 @@ export class App implements Component {
       const thread = threadsOf(this.board, section.channel.name)[this.item];
       return thread && { kind: "thread", id: address(thread) };
     }
-    return undefined;
+    const page = this.selectedRow()?.page;
+    return page && { kind: "page", id: page.path };
   }
 
   /** The followed stream, while it's still the selected one. */

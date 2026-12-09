@@ -2,8 +2,10 @@ import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import * as z from "zod";
 import { type Agent, type Channel, type Status, StatusKind, Thinking } from "./contract/index.ts";
+import { PAGE_PATH, PAGE_SCOPE } from "./pages.ts";
 
 const Name = z.string().regex(/^[a-z][a-z0-9-]*$/, "Use lowercase letters, digits and dashes");
+const PAGE_PATH_HINT = "Use a page path: lowercase letters, digits and dashes, joined by /";
 
 const File = z.strictObject({
   name: z.string(),
@@ -31,9 +33,11 @@ const File = z.strictObject({
       model: z.string().regex(/^[^/]+\/.+$/, "Use provider/model, like anthropic/claude-opus-5-5"),
       thinking: Thinking,
       role: z.string(),
-      instructions: z.string().default(""),
+      instructions: z.union([z.string(), z.array(z.string().regex(PAGE_PATH, PAGE_PATH_HINT))]).default(""),
       workspace: z.literal("worktree").optional(),
       mcp: z.array(Name).default([]),
+      skills: z.array(Name).default([]),
+      pages: z.record(z.string().regex(PAGE_SCOPE, `${PAGE_PATH_HINT}, or *`), z.enum(["read", "write"])).default({}),
     }),
   ),
 });

@@ -7,6 +7,7 @@ import type {
   Board as BoardView,
   ConversationView,
   Message,
+  Page,
   Session,
   Task,
   Thread,
@@ -14,12 +15,13 @@ import type {
 } from "../contract/index.ts";
 import { address, assignment, threadInput } from "../format.ts";
 import { splitModel } from "../models.ts";
+import { PAGE_PATH, pageExtensions, pageMeta } from "../pages.ts";
 import { project } from "../paths.ts";
 import { changes } from "./changes.ts";
 import { BoardError } from "./errors.ts";
 import { git, isDirty } from "./git.ts";
 import { mcpExtensionName } from "./mcp.ts";
-import { copy, MessageEntry, type State, StateDoc } from "./state.ts";
+import { copy, MessageEntry, PageEntry, type State, StateDoc } from "./state.ts";
 
 /** The author of what the user's own coding agent posts. */
 export const CAPTAIN = "captain";
@@ -56,10 +58,10 @@ export class Board {
     const { name, cwd, statuses, agents, channels } = this.config;
 
     for await (const _ of changes([state, graph], signal)) {
-      const { tasks, sessions, workspaces, threads } = state.value;
+      const { tasks, sessions, workspaces, threads, pages } = state.value;
       const working = new Set(Object.values(graph.value.tasks).map((task) => task.conversationId as number));
       const busy = sessions.filter((session) => working.has(session.conversation)).map((session) => session.id);
-      yield { name, cwd, statuses, agents, channels, tasks, sessions, workspaces, threads, busy };
+      yield { name, cwd, statuses, agents, channels, tasks, sessions, workspaces, threads, pages, busy };
     }
   }
 
@@ -252,6 +254,79 @@ export class Board {
     })();
   }
 
+  /** A page and its text. */
+  async page(path: string): Promise<{ page: Page; text: string }> {
+    const page = findPage(await this.state(), path);
+    return { page, text: await this.pageText(page) };
+  }
+
+  /** A page's text now, then again after every edit. Checks the page before the stream starts. */
+  async watchPage(path: string, signal?: AbortSignal): Promise<AsyncGenerator<string>> {
+    const conversation = await this.open(findPage(await this.state(), path).conversation);
+    const watch = await conversation.watch(this.context);
+    return (async function* () {
+      for await (const _ of changes([watch], signal)) {
+        yield watch.value.entries.filter(PageEntry.is).at(-1)?.data.text ?? "";
+      }
+    })();
+  }
+
+  /**
+   * Creates the page at `path`, or saves a new version of it, as `by` (a session id or the captain). `text` is the new
+   * text, or a change to the newest one, made in the same commit so a concurrent edit can't be lost.
+   */
+  async writePage(by: string, path: string, text: string | ((current: string) => string)): Promise<Page> {
+    if (!PAGE_PATH.test(path))
+      throw new BoardError(`"${path}" isn't a page path: lowercase letters, digits and dashes, joined by /.`);
+    return this.harness.commit(async (tx) => {
+      const state = await tx.doc(StateDoc);
+      const now = Date.now();
+      let page = state.pages.find((known) => known.path === path);
+      if (!page) {
+        const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
+        state.pages.push({
+          path,
+          title: path,
+          links: [],
+          conversation: conversation.id,
+          createdBy: by,
+          editedBy: by,
+          createdAt: now,
+          editedAt: now,
+        });
+        // The draft just pushed: only changes to drafts are recorded.
+        page = state.pages.at(-1) as Page;
+        state.pages.sort((a, b) => a.path.localeCompare(b.path));
+      }
+      const conversationId = page.conversation as ConversationId;
+      let next = text;
+      if (typeof next === "function") {
+        const newest = (await tx.scanEntries({ conversationId }, 1)).items.find(PageEntry.is);
+        next = next(newest?.data.text ?? "");
+      }
+      await tx.appendEntry(PageEntry, conversationId, { data: { text: next, by, at: now } });
+      const { description, ...meta } = pageMeta(path, next);
+      delete page.description;
+      Object.assign(page, meta, description && { description }, { editedBy: by, editedAt: now });
+      return copy(page);
+    }, this.context);
+  }
+
+  /** Removes a page from the board; its versions stay in storage. The pages under it stay. */
+  async removePage(path: string): Promise<void> {
+    await this.harness.commit(async (tx) => {
+      const state = await tx.doc(StateDoc);
+      findPage(state, path);
+      state.pages = state.pages.filter((page) => page.path !== path);
+    }, this.context);
+  }
+
+  /** The newest version of a page. */
+  async pageText(page: Page): Promise<string> {
+    const versions = await (await this.open(page.conversation)).entries({}, 1, undefined, this.context);
+    return versions.items.find(PageEntry.is)?.data.text ?? "";
+  }
+
   /** What a workspace changed since it started: commits, uncommitted work and new files. */
   async diff(id: string, stat: boolean): Promise<string> {
     const workspace = findWorkspace(await this.state(), id);
@@ -317,6 +392,11 @@ export class Board {
     return /^\d+$/.test(id) ? `t-${id}` : id.toLowerCase();
   }
 
+  /** The agent of `session`, as `board.yaml` has it now. */
+  agentOf(session: Session): Agent | undefined {
+    return this.config.agents.find((agent) => agent.name === session.agent);
+  }
+
   private agent(name: string): Agent {
     const agent = this.config.agents.find((agent) => agent.name === name);
     if (!agent) throw new BoardError(`No session or agent "${name}".`);
@@ -367,9 +447,15 @@ export class Board {
     const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
     await configure(tx, conversation.id, {
       model: { provider, modelId },
-      extensions: { add: agent.mcp.map((server) => ({ name: mcpExtensionName(server) })) },
+      extensions: {
+        add: [
+          ...pageExtensions(agent).map((name) => ({ name })),
+          ...agent.mcp.map((server) => ({ name: mcpExtensionName(server) })),
+        ],
+      },
       thinkingLevel: agent.thinking,
-      instructions: agent.instructions,
+      // Instructions from pages are a prompt section instead, read again on every request.
+      ...(typeof agent.instructions === "string" && { instructions: agent.instructions }),
       cwd: workspace?.path ?? this.config.cwd,
     });
     const number = (state.last.sessions[agent.name] ?? 0) + 1;
@@ -425,6 +511,12 @@ function findSession(state: Pick<State, "sessions">, id: string): Session {
   const session = state.sessions.find((session) => session.id === id);
   if (!session) throw new BoardError(`No session "${id}".`);
   return session;
+}
+
+function findPage(state: Pick<State, "pages">, path: string): Page {
+  const page = state.pages.find((page) => page.path === path);
+  if (!page) throw new BoardError(`No page "${path}".`);
+  return page;
 }
 
 function findWorkspace(state: Pick<State, "workspaces">, id: string): Workspace {

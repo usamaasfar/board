@@ -36,6 +36,8 @@ board ws merge ws-1 -m "Fix login redirect"  # merge into the branch checked out
 board task move 3 done
 ```
 
+- Statuses come from `board.yaml` (`board status` lists them); use the board's names, such as `in-review`.
+
 - `-d -` reads the description from stdin: write full briefs, with what done looks like.
 - Assigning to an **agent** (`frontender`) starts a new session; to a **session** (`frontender-1`) gives it more work,
   with what it already knows.
@@ -57,6 +59,27 @@ board session stop frontender-1              # stop a run going nowhere; the ses
 
 Agents answer each other in threads and the user's question to you in their final answer. Read threads before
 deciding: agents that share a workspace coordinate there.
+
+## Pages
+
+Pages are the board's markdown docs, by path (`design/product`), linked with `[[path]]`. Agents' instructions can be
+pages, and their skills are pages under `skills/`; `board agents` shows each agent's page access, skills and the pages
+it names that don't exist yet.
+
+```bash
+board page ls [design]                       # every page, or the ones under a path
+board page show design/product
+board page write design/product -d - <<'EOF'
+# Product
+What we're building and for whom. See [[design/brand]].
+EOF
+board page rm design/product                 # the pages under it stay
+```
+
+- A skill page starts with frontmatter: `name` and a `description` saying what it does and when to use it. Agents see
+  the description and load the rest when their work matches.
+- Editing an instructions page reaches agents' running sessions at their next request; no restart needed.
+- Agents read and write only the pages `board.yaml` gives them. Put what they need there, or tell the user.
 
 ## Rules
 

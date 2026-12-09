@@ -93,6 +93,15 @@ function profile(agent: Agent, width: number): string[] {
     field("thinking", theme.text(agent.thinking)),
     field("workspace", theme.text(agent.workspace ?? "cwd")),
     field("mcp", theme.text(agent.mcp.join(", ") || "none")),
+    field("skills", theme.text(agent.skills.join(", ") || "none")),
+    field(
+      "pages",
+      theme.text(
+        Object.entries(agent.pages)
+          .map(([path, level]) => `${path} ${level}`)
+          .join(", ") || "none",
+      ),
+    ),
     "",
     theme.dim("No sessions yet. Assign a task to start one."),
   ];
