@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+      - name: Install dependencies
+        id: install
+        run: bun install --frozen-lockfile
+      - name: Check formatting and lint
+        run: bun run format:check
+      - name: Check types
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun run typecheck
+      - name: Check unused files, exports and dependencies
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun run knip
+      # No tests yet; `bun test` fails when it finds none. Turn this on with the first test.
+      # - name: Run unit tests
+      #   if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+      #   run: bun test

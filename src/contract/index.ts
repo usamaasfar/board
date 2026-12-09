@@ -25,8 +25,12 @@ export const Agent = z.object({
 });
 export type Agent = z.infer<typeof Agent>;
 
+/** What a status means to the board: its glyph and color, and whether its tasks are open or closed. */
+export const StatusKind = z.enum(["backlog", "todo", "working", "completed", "canceled"]);
+export type StatusKind = z.infer<typeof StatusKind>;
+
 /** A task status, from `board.yaml`. */
-export const Status = z.object({ name: z.string(), description: z.string() });
+export const Status = z.object({ name: z.string(), description: z.string(), kind: StatusKind });
 export type Status = z.infer<typeof Status>;
 
 /** A channel, from `board.yaml`. */
@@ -103,6 +107,8 @@ export type Message = z.infer<typeof Message>;
 
 export const Board = z.object({
   name: z.string(),
+  /** Absolute: the repository agents work on. */
+  cwd: z.string(),
   statuses: z.array(Status),
   agents: z.array(Agent),
   channels: z.array(Channel),

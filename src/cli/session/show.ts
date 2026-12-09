@@ -1,5 +1,5 @@
 import { defineCommand } from "citty";
-import { lastText, type Part, parts } from "../../transcript.ts";
+import { type Item, lastText, transcript } from "../../transcript.ts";
 import { client } from "../client.ts";
 import { json, print } from "../output.ts";
 
@@ -12,24 +12,29 @@ export default defineCommand({
   },
   run: async ({ args }) => {
     for await (const view of await (await client()).session.watch({ id: args.id })) {
-      const text = args.full ? parts(view).map(render).join("\n\n") : lastText(view);
+      const text = args.full ? transcript(view).items.flatMap(render).join("\n\n") : lastText(view);
       return print(view, text || "Nothing yet.", args.json);
     }
   },
 });
 
-function render(part: Part): string {
-  switch (part.kind) {
+function render(item: Item): string[] {
+  switch (item.kind) {
     case "input":
-      return `> ${part.text.replaceAll("\n", "\n> ")}`;
+      return [`> ${item.text.replaceAll("\n", "\n> ")}`];
+    case "thinking":
+      return [];
     case "text":
-      return part.text;
-    case "call":
-      return `$ ${part.name} ${part.summary}`;
-    case "output": {
-      const lines = part.text.trimEnd().split("\n");
+      return [item.text];
+    case "tool": {
+      const lines = item.output.trimEnd().split("\n").filter(Boolean);
       const shown = lines.length > 8 ? [`… ${lines.length - 8} more lines`, ...lines.slice(-8)] : lines;
-      return shown.map((line) => `  ${part.error ? "! " : ""}${line}`).join("\n");
+      const mark = item.status === "error" ? "! " : "";
+      return [[`$ ${item.name} ${item.summary}`, ...shown.map((line) => `  ${mark}${line}`)].join("\n")];
     }
+    case "error":
+      return [`! ${item.text}`];
+    case "compacted":
+      return ["(context compacted)"];
   }
 }

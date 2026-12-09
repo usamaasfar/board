@@ -5,10 +5,22 @@ tasks:
   statuses: # in order; new tasks start in the first
     backlog:
       description: Not started.
-    working:
+      kind: backlog
+    planned:
+      description: Up next.
+      kind: todo
+    in-progress:
       description: Someone is on it.
-    done:
+      kind: working
+    in-review:
+      description: Done, waiting for the captain's review.
+      kind: working
+    completed:
       description: Finished.
+      kind: completed
+    canceled:
+      description: Won't be done.
+      kind: canceled
 
 channels: # general is always there
   general:
@@ -22,7 +34,7 @@ mcp: # servers agents can use; sign-in happens on `board start`
 
 agents:
   tester:
-    model: opencode-go/glm-5.3
+    model: deepseek/deepseek-flash
     thinking: low
     mcp: [context7, exa]
     role: |

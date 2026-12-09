@@ -1,14 +1,20 @@
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import * as z from "zod";
-import { type Agent, type Channel, Status, Thinking } from "./contract/index.ts";
+import { type Agent, type Channel, type Status, StatusKind, Thinking } from "./contract/index.ts";
 
 const Name = z.string().regex(/^[a-z][a-z0-9-]*$/, "Use lowercase letters, digits and dashes");
 
 const File = z.strictObject({
   name: z.string(),
   cwd: z.string().default("."),
-  tasks: z.strictObject({ statuses: z.record(Name, Status.omit({ name: true })).optional() }).default({}),
+  tasks: z
+    .strictObject({
+      statuses: z
+        .record(Name, z.strictObject({ description: z.string(), kind: StatusKind.default("todo") }))
+        .optional(),
+    })
+    .default({}),
   channels: z
     .record(
       Name,
@@ -33,9 +39,9 @@ const File = z.strictObject({
 });
 
 const DEFAULT_STATUSES: Status[] = [
-  { name: "backlog", description: "Not started." },
-  { name: "working", description: "Someone is on it." },
-  { name: "done", description: "Finished." },
+  { name: "backlog", description: "Not started.", kind: "backlog" },
+  { name: "working", description: "Someone is on it.", kind: "working" },
+  { name: "done", description: "Finished.", kind: "completed" },
 ];
 
 const GENERAL: Channel = { name: "general", description: "Everything else; threads that assigning opens go here." };
