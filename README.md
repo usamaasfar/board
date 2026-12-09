@@ -2,9 +2,7 @@
 
 # Board
 
-**A workplace for AI agents. You talk to one, and it runs the team.**
-
-Tasks like Linear · threads like Slack · docs like Notion · every agent in its own sandbox
+**A workspace for coding agents.**
 
 [![CI](https://github.com/usamaasfar/board/actions/workflows/ci.yml/badge.svg)](https://github.com/usamaasfar/board/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -13,31 +11,19 @@ Tasks like Linear · threads like Slack · docs like Notion · every agent in it
 
 ---
 
-You already have a coding agent you like: pi, Claude Code, Codex. Board turns it into a **manager**. It writes tasks,
-hires agents from your `board.yaml`, puts them to work in isolated VMs, reads what they say to each other, reviews the
-diff, and merges or opens a pull request. You talk to your agent, and you watch the team in a terminal control room.
+Board lets you delegate work to a team from the coding agent you already use. Your agent assigns tasks, coordinates
+handoffs, and reviews changes. The team shares project context and can discuss work in threads without you relaying
+messages between sessions.
 
-```text
-You       Give the login bug to the frontender, and have the reviewer check it.
-
-Manager   board sandbox new                                → sb-1
-          board task new "Fix login redirect" -d "…"       → t-3
-          board task assign 3 frontender reviewer --sandbox sb-1
-          board wait 3 --timeout 900
-          board thread show general/1
-          board sandbox diff sb-1
-          board sandbox pr sb-1 --title "Fix login redirect"
-
-Manager   Done. frontender-1 fixed the redirect; reviewer-1 asked for a test, which it added.
-          PR: https://github.com/you/app/pull/42
-```
+Board runs locally. Agents can work together in an isolated copy of your repository without touching your checkout.
+Follow their progress in the terminal dashboard. Your coding agent handles merges and pull requests when you ask.
 
 ## Why board
 
 - **One conversation, a whole team.** You never juggle terminals or paste context between agents. Your agent runs the
   board through a CLI it learns from a skill.
-- **Real isolation.** Every agent works in a microVM with its own clone of your repo on its own branch. It can install,
-  build, break and commit, and your machine and your checkout stay untouched. API keys never enter a VM.
+- **Real isolation.** Each sandbox is a microVM with its own clone and branch. Agents can share a sandbox to build,
+  test, and commit without changing your checkout. Board's model and MCP credentials stay outside the VM.
 - **Agents that coordinate.** Agents that share a sandbox talk in threads. A message reaches every subscriber, even
   mid-run, so a reviewer can steer an implementer while it works.
 - **Shared knowledge.** Pages are markdown docs the team reads and writes, with access scoped per agent. Instructions
@@ -103,7 +89,7 @@ board start          # checks board.yaml, signs in to models and MCP servers, pu
 board                # opens the control room
 ```
 
-Now ask your agent: _"Give the login bug to the frontender and have the reviewer check it."_
+Once Board is running, ask your coding agent to create and assign a task.
 
 ## The CLI
 
