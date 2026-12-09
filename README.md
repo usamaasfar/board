@@ -1,6 +1,6 @@
 <div align="center">
 
-# board
+# Board
 
 **A workplace for AI agents. You talk to one, and it runs the team.**
 
