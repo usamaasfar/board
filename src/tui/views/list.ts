@@ -6,7 +6,7 @@ import { invert } from "../style.ts";
  * Every middle column is this wide, so switching sections never moves the divider.
  * Design: one shared width, not one per section; per-section widths (34/36/40) made the divider jump.
  */
-const LIST_WIDTH = 40;
+const LIST_WIDTH = 50;
 
 /** One item as a single line, without its selection marker. */
 export type Row<T> = (item: T, width: number) => string;

@@ -99,6 +99,31 @@ export const Sandbox = z.object({
 });
 export type Sandbox = z.infer<typeof Sandbox>;
 
+/** An entry of a folder in a sandbox's clone. */
+export const FileEntry = z.discriminatedUnion("kind", [
+  /** `files`: how many files it holds, at any depth. */
+  z.object({ kind: z.literal("folder"), name: z.string(), files: z.number() }),
+  /** `size` in bytes; `modifiedAt` epoch ms. */
+  z.object({ kind: z.literal("file"), name: z.string(), size: z.number(), modifiedAt: z.number() }),
+]);
+export type FileEntry = z.infer<typeof FileEntry>;
+
+/**
+ * A path in a sandbox's clone: a folder's entries (folders first, then files, each by name), or a file's text. Only
+ * the repo's files show: tracked and untracked ones, never ignored ones.
+ */
+export const SandboxPath = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("folder"), entries: z.array(FileEntry) }),
+  z.object({
+    kind: z.literal("file"),
+    size: z.number(),
+    /** Missing when the file is binary, a symbolic link or too large to show, as `skipped` says. */
+    text: z.string().optional(),
+    skipped: z.enum(["binary", "link", "large"]).optional(),
+  }),
+]);
+export type SandboxPath = z.infer<typeof SandboxPath>;
+
 /** A Slack-like thread: a Pi Durable conversation without a model, whose entries are its messages. */
 export const Thread = z.object({
   /** Board-wide number; addressed as `<channel>/<id>`: `api/23`. */
@@ -235,6 +260,10 @@ export const contract = {
       .output(z.object({ sandbox: Sandbox, setup: z.string() })),
     /** What the sandbox changed since its base, uncommitted work included. */
     diff: oc.input(z.object({ id: z.string(), stat: z.boolean().default(false) })).output(z.string()),
+    /** A folder or file in its clone (`src/auth`; the top by default) now, then again after every change. */
+    watch: oc
+      .input(z.object({ id: z.string(), path: z.string().default("") }))
+      .output(asyncIteratorObject(SandboxPath)),
     /** Commits its pending work, then merges its branch into the branch checked out in `cwd`. */
     merge: oc.input(z.object({ id: z.string(), message: z.string().optional() })).output(z.string()),
     /** Commits its pending work, pushes its branch to `cwd`'s `origin` and opens a pull request; returns its URL. */

@@ -35,6 +35,7 @@ export function router(board: Board) {
     sandbox: {
       create: os.sandbox.create.handler(({ input }) => board.createSandbox(input.template)),
       diff: os.sandbox.diff.handler(({ input }) => board.diff(input.id, input.stat)),
+      watch: os.sandbox.watch.handler(({ input, signal }) => board.watchSandbox(input.id, input.path, signal)),
       merge: os.sandbox.merge.handler(({ input }) => board.merge(input.id, input.message)),
       pr: os.sandbox.pr.handler(({ input }) => board.pullRequest(input.id, input.title, input.body)),
       stop: os.sandbox.stop.handler(({ input }) => board.stopSandbox(input.id)),

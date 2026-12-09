@@ -1,7 +1,6 @@
 /** What the views show, picked out of a board snapshot: the items of each section, and pages by path. */
 import type { Board, Page, Sandbox, Session, StatusKind } from "../contract/index.ts";
 import { SKILLS } from "../pages.ts";
-import type { SandboxState } from "./views/sandboxes.ts";
 
 export function tasksOf(board: Board, status: string) {
   return board.tasks.filter((task) => task.status === status);
@@ -16,7 +15,21 @@ export function sessionsOf(board: Board, agent: string) {
   return board.sessions.filter((session) => session.agent === agent);
 }
 
-/** What the sandbox views need: whether its VM runs, whether a session in it works, and its sessions. */
+/** A template's sandboxes, running first, then stopped, each newest first. */
+export function sandboxesOf(board: Board, template: string) {
+  const running = (sandbox: Sandbox) => board.runningSandboxes.includes(sandbox.id);
+  return board.sandboxes
+    .filter((sandbox) => sandbox.template === template)
+    .toSorted((a, b) => Number(running(b)) - Number(running(a)) || b.createdAt - a.createdAt);
+}
+
+/** What the sandbox views need besides the sandbox: whether its VM runs, whether a session in it works, and its sessions. */
+export interface SandboxState {
+  running: boolean;
+  busy: boolean;
+  sessions: Session[];
+}
+
 export function sandboxState(board: Board, sandbox: Sandbox): SandboxState {
   const sessions = board.sessions.filter((session) => session.sandbox === sandbox.id);
   return {
@@ -71,3 +84,6 @@ export function parentsOf(pages: Page[], path: string): PageNode[] {
   const segments = path.split("/");
   return segments.slice(1).map((_, i) => pageNode(pages, segments.slice(0, i + 1).join("/")));
 }
+
+/** Whether `path` is the skills page or a skill. */
+export const isSkill = (path: string) => path === SKILLS || path.startsWith(`${SKILLS}/`);
