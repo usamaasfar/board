@@ -19,8 +19,8 @@ import { PAGE_PATH, pageExtensions, pageMeta } from "../pages.ts";
 import { project } from "../paths.ts";
 import { changes } from "./changes.ts";
 import { BoardError } from "./errors.ts";
+import { mcpExtensionName } from "./extensions/mcp.ts";
 import { git, isDirty } from "./git.ts";
-import { mcpExtensionName } from "./mcp.ts";
 import { copy, MessageEntry, PageEntry, type State, StateDoc } from "./state.ts";
 
 /** The author of what the user's own coding agent posts. */

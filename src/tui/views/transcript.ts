@@ -65,6 +65,7 @@ function render(item: Item, width: number, options: TranscriptOptions): string[]
         (line, i) => `  ${i ? "  " : `${theme.red("✗")} `}${theme.red(line)}`,
       );
     case "compacted":
+      // Design: compacting is one spinner line while it runs and this one dim line after; no summary, no box.
       return [theme.dim("  · context compacted")];
   }
 }

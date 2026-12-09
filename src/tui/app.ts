@@ -1,20 +1,21 @@
 import { homedir } from "node:os";
 import { type Component, type KeyId, matchesKey, type TUI, truncateToWidth } from "@earendil-works/pi-tui";
-import type { Board, BoardClient, ConversationView, Message, Session, StatusKind } from "../contract/index.ts";
+import type { Board, BoardClient, ConversationView, Message, Session } from "../contract/index.ts";
 import { address } from "../format.ts";
 import { theme } from "../theme.ts";
-import { type Column, renderFrame } from "./frame.ts";
+import { type PageNode, pageNode, pagesUnder, sessionState, sessionsOf, tasksOf, threadsOf } from "./data.ts";
+import { type Column, renderFrame, type Scroll, scrollBy } from "./frame.ts";
 import { colorAgents, SPINNER_INTERVAL_MS } from "./style.ts";
 import { clamp } from "./text.ts";
-import { type SessionState, sessionDetail, sessionList } from "./views/agents.ts";
+import { sessionDetail, sessionList } from "./views/agents.ts";
 import { threadDetail, threadList } from "./views/channels.ts";
-import { type PageRow, pageDetail, pageList, pageRows } from "./views/pages.ts";
+import { pageDetail, pageList } from "./views/pages.ts";
 import { type Section, sections, sidebarColumn } from "./views/sidebar.ts";
-import { type TaskScroll, taskDetail, taskList } from "./views/tasks.ts";
+import { taskDetail, taskList } from "./views/tasks.ts";
 import type { TranscriptOptions } from "./views/transcript.ts";
 
-/** The sidebar, the middle list, or the page on the right: a task's or a page's, which scroll. */
-type Focus = "sidebar" | "list" | "page";
+/** The sidebar, the middle list, or the detail on the right, which scrolls. */
+type Focus = "sidebar" | "list" | "detail";
 
 /** What the detail column follows live: a session's transcript, a thread's messages or a page's text. */
 type Target = { kind: "session" | "thread" | "page"; id: string };
@@ -32,12 +33,13 @@ interface Followed {
  */
 export class App implements Component {
   private board: Board | undefined;
-  private focus: Focus = "sidebar";
-  private section = 0;
+  // Design: the TUI opens on the first agent's sessions with the list focused, so `↑↓` work at once.
+  private focus: Focus = "list";
+  private section = -1;
   private item = 0;
-  /** In a page section: the page whose pages the list shows, and the rows chosen on the way down. */
+  /** In a page section: the pages `→` went into below the top-level one, and the row each was on, for `←`. */
   private inside: { path: string; item: number }[] = [];
-  private scroll: TaskScroll = { offset: 0, max: 0 };
+  private scroll: Scroll = { offset: "end", max: 0 };
   private readonly options: TranscriptOptions = { expanded: false, thinking: false };
   private followed: Followed | undefined;
   private readonly connection = new AbortController();
@@ -122,6 +124,8 @@ export class App implements Component {
             followed?.value as Message[] | undefined,
             busy,
             Boolean(followed?.unavailable),
+            this.scroll,
+            this.focus === "detail",
           ),
         ];
       }
@@ -130,17 +134,20 @@ export class App implements Component {
         const { kind } = section.status;
         return [
           taskList(tasks, kind, this.item, focused, section.status.name),
-          taskDetail(tasks[this.item], kind, this.scroll, this.focus === "page"),
+          taskDetail(tasks[this.item], kind, this.scroll, this.focus === "detail"),
         ];
       }
-      case "page": {
-        const rows = this.pageRows();
-        const row = rows[this.item];
+      case "page":
         return [
-          pageList(rows, this.insidePath(section.path), this.item, focused),
-          pageDetail(row, board.pages, followed?.value as string | undefined, this.scroll, this.focus === "page"),
+          pageList(this.pageNodes(), this.item, focused),
+          pageDetail(
+            this.selectedPage(),
+            board.pages,
+            followed?.value as string | undefined,
+            this.scroll,
+            this.focus === "detail",
+          ),
         ];
-      }
       case "agent": {
         const sessions = sessionsOf(board, section.agent.name);
         const session = sessions[this.item];
@@ -154,6 +161,8 @@ export class App implements Component {
             view: followed?.value as ConversationView | undefined,
             unavailable: Boolean(followed?.unavailable),
             options: this.options,
+            scroll: this.scroll,
+            focused: this.focus === "detail",
           }),
         ];
       }
@@ -164,33 +173,34 @@ export class App implements Component {
   private keys(section: Section): string {
     const key = (k: string, label: string) => `${theme.muted(k)} ${theme.dim(label)}`;
     const task = this.selectedTask();
-    const row = this.selectedRow();
+    const page = section.kind === "page" ? this.selectedPage() : undefined;
     const keys =
       this.focus === "sidebar"
         ? [key("↑↓", "Select"), key("→", "Open")]
-        : this.focus === "page"
-          ? [key("↑↓", "Scroll"), key("←", "Back")]
-          : [
-              key("↑↓", "Select"),
-              ...(task || row?.page ? [key("→", "Read")] : []),
-              ...(row && !row.page ? [key("→", "Open")] : []),
-              ...(task?.assignees.length ? [key("⏎", "Open session")] : []),
-              ...(section.kind === "agent"
-                ? [
-                    key("e", `${this.options.expanded ? "Collapse" : "Expand"} output`),
-                    key("t", `${this.options.thinking ? "Hide" : "Show"} thinking`),
-                  ]
+        : [
+            key("↑↓", this.focus === "detail" ? "Scroll" : "Select"),
+            ...(this.focus === "list" && page?.below
+              ? [key("→", "Open")]
+              : this.focus === "list" && this.hasDetail()
+                ? [key("→", "Read")]
                 : []),
-              key("←", "Back"),
-            ];
+            ...(this.focus === "list" && task?.assignees.length ? [key("⏎", "Open session")] : []),
+            ...(section.kind === "agent" && this.target()
+              ? [
+                  key("e", `${this.options.expanded ? "Collapse" : "Expand"} output`),
+                  key("t", `${this.options.thinking ? "Hide" : "Show"} thinking`),
+                ]
+              : []),
+            key("←", this.focus === "list" && this.inside.length ? "Up" : "Back"),
+          ];
     return [...keys, key("q", "Quit")].join(theme.dim(" · "));
   }
 
   // ── navigation ─────────────────────────────────────────────────────────────
 
   private move(step: number): void {
-    if (this.focus === "page") {
-      this.scroll.offset = Math.max(0, Math.min(this.scroll.max, this.scroll.offset + step));
+    if (this.focus === "detail") {
+      scrollBy(this.scroll, step);
       return;
     }
     if (this.focus === "sidebar" && this.board) {
@@ -198,41 +208,38 @@ export class App implements Component {
       this.item = 0;
       this.inside = [];
     } else this.item = clamp(this.item + step, this.items().length);
-    this.scroll = { offset: 0, max: 0 };
+    this.resetScroll();
   }
 
   /**
-   * `→`: from the sidebar to the list; from a row to what it opens. A row with pages under it goes down a level, as
-   * does a path with no page of its own; a task or a page alone opens on the right, to scroll.
+   * `→`: from the sidebar to the list; from a row to what it opens. A page with pages under it goes down a level;
+   * anything else opens on the right, to scroll.
    */
   private forward(): void {
     if (this.focus === "sidebar") this.focus = "list";
     else if (this.focus !== "list") return;
-    else if (this.selectedTask()) this.focus = "page";
     else {
-      const row = this.selectedRow();
-      const section = this.board && sections(this.board)[this.section];
-      if (!row || section?.kind !== "page") return;
-      if (row.below && row.path !== this.insidePath(section.path)) {
-        this.inside.push({ path: row.path, item: this.item });
+      const node = this.pageNodes()[this.item];
+      if (node?.below) {
+        this.inside.push({ path: node.path, item: this.item });
         this.item = 0;
-      } else if (row.page) this.focus = "page";
+        this.resetScroll();
+      } else if (this.hasDetail()) this.focus = "detail";
     }
-    this.scroll = { offset: 0, max: 0 };
   }
 
-  /** `←`: from the page on the right to the list, up a level of pages, else to the sidebar. */
+  /** `←`: from the detail to the list, up a level of pages, else to the sidebar. */
   private back(): void {
-    if (this.focus === "page") this.focus = "list";
-    else if (this.focus === "list" && this.inside.length) this.item = this.inside.pop()?.item ?? 0;
-    else this.focus = "sidebar";
-    this.scroll = { offset: 0, max: 0 };
+    if (this.focus === "detail") this.focus = "list";
+    else if (this.focus === "list" && this.inside.length) {
+      this.item = this.inside.pop()?.item ?? 0;
+      this.resetScroll();
+    } else this.focus = "sidebar";
   }
 
-  /** Tab goes round the columns, through the page on the right when one is selected. */
+  /** Tab goes round the columns, through the detail when something is selected. */
   private nextFocus(): Focus {
-    const order: Focus[] =
-      this.selectedTask() || this.selectedRow()?.page ? ["sidebar", "list", "page"] : ["sidebar", "list"];
+    const order: Focus[] = this.hasDetail() ? ["sidebar", "list", "detail"] : ["sidebar", "list"];
     return order[(order.indexOf(this.focus) + 1) % order.length] ?? "sidebar";
   }
 
@@ -244,6 +251,21 @@ export class App implements Component {
     this.section = sections(board).findIndex((s) => s.kind === "agent" && s.agent.name === session.agent);
     this.item = sessionsOf(board, session.agent).indexOf(session);
     this.inside = [];
+    this.resetScroll();
+  }
+
+  /** Whether the detail on the right has something to scroll: a session, thread, task or page is selected. */
+  private hasDetail(): boolean {
+    return Boolean(this.selectedTask() || this.target());
+  }
+
+  /**
+   * A new selection starts at the top, or at the newest line for transcripts and threads, which follow it until
+   * scrolled up.
+   */
+  private resetScroll(): void {
+    const kind = this.board && sections(this.board)[this.section]?.kind;
+    this.scroll = { offset: kind === "agent" || kind === "channel" ? "end" : 0, max: 0 };
   }
 
   private items(): unknown[] {
@@ -257,23 +279,33 @@ export class App implements Component {
       case "agent":
         return sessionsOf(this.board, section.agent.name);
       case "page":
-        return this.pageRows();
+        return this.pageNodes();
     }
   }
 
-  /** The page the list is inside: the section's own at first, then the ones `→` went down to. */
-  private insidePath(top: string): string {
-    return this.inside.at(-1)?.path ?? top;
-  }
-
-  private pageRows(): PageRow[] {
+  /** In a page section, the path the list is inside: the top-level one at first, then the ones `→` went into. */
+  private insidePath(): string | undefined {
     const section = this.board && sections(this.board)[this.section];
-    if (!this.board || section?.kind !== "page") return [];
-    return pageRows(this.board.pages, this.insidePath(section.path));
+    return section?.kind === "page" ? (this.inside.at(-1)?.path ?? section.path) : undefined;
   }
 
-  private selectedRow(): PageRow | undefined {
-    return this.pageRows()[this.item];
+  /** The pages one level under the one the list is inside. */
+  private pageNodes(): PageNode[] {
+    const inside = this.insidePath();
+    return this.board && inside ? pagesUnder(this.board.pages, inside) : [];
+  }
+
+  /**
+   * The page on the right: the selected one, as in every other section; the page the list is inside when it has
+   * none under it.
+   * Design: landing on a top-level page selects its first page (with `›`), like threads or sessions; showing the
+   * top-level page itself with nothing selected was tried and read as broken.
+   */
+  private selectedPage(): PageNode | undefined {
+    const inside = this.insidePath();
+    if (!this.board || !inside) return undefined;
+    const nodes = this.pageNodes();
+    return nodes.length ? nodes[this.item] : pageNode(this.board.pages, inside);
   }
 
   private selectedTask() {
@@ -292,12 +324,17 @@ export class App implements Component {
           this.board = board;
           this.disconnected = false;
           colorAgents(board.agents.map((agent) => agent.name));
+          if (this.section < 0)
+            this.section = Math.max(
+              0,
+              sections(board).findIndex((s) => s.kind === "agent"),
+            );
           // Sections and items come and go (`board.yaml` changes on restart); keep the selection on ones that exist.
           this.section = clamp(this.section, sections(board).length);
           // A page the list was inside may be gone: go back up to one that still has pages.
-          while (this.inside.length && !this.pageRows().length) this.item = this.inside.pop()?.item ?? 0;
+          while (this.inside.length && !this.pageNodes().length) this.item = this.inside.pop()?.item ?? 0;
           this.item = clamp(this.item, this.items().length);
-          if (!this.selectedTask() && !this.selectedRow()?.page && this.focus === "page") this.focus = "list";
+          if (!this.hasDetail() && this.focus === "detail") this.focus = "list";
           this.followSelected();
           this.tui.requestRender();
         }
@@ -360,7 +397,7 @@ export class App implements Component {
       const thread = threadsOf(this.board, section.channel.name)[this.item];
       return thread && { kind: "thread", id: address(thread) };
     }
-    const page = this.selectedRow()?.page;
+    const page = this.selectedPage()?.page;
     return page && { kind: "page", id: page.path };
   }
 
@@ -368,31 +405,6 @@ export class App implements Component {
   private current(): Followed | undefined {
     return same(this.target(), this.followed?.target) ? this.followed : undefined;
   }
-}
-
-function tasksOf(board: Board, status: string) {
-  return board.tasks.filter((task) => task.status === status);
-}
-
-/** Newest activity first. */
-function threadsOf(board: Board, channel: string) {
-  return board.threads.filter((thread) => thread.channel === channel).toSorted((a, b) => b.updatedAt - a.updatedAt);
-}
-
-function sessionsOf(board: Board, agent: string) {
-  return board.sessions.filter((session) => session.agent === agent);
-}
-
-const CLOSED: ReadonlySet<StatusKind> = new Set(["completed", "canceled"]);
-
-/** Whether a session is running, and the open tasks it's on. */
-function sessionState(board: Board, session: Session): SessionState {
-  const kinds = new Map(board.statuses.map((status) => [status.name, status.kind]));
-  const open = board.tasks.filter((task) => {
-    const kind = kinds.get(task.status);
-    return task.assignees.includes(session.id) && !(kind && CLOSED.has(kind));
-  });
-  return { busy: board.busy.includes(session.id), tasks: open.map((task) => task.id) };
 }
 
 function same(a: Target | undefined, b: Target | undefined): boolean {

@@ -1,17 +1,16 @@
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { theme } from "../theme.ts";
 
-export interface Column {
-  /** Interior width. Ignored for the last column, which fills the rest. */
-  width: number;
-  render(width: number): string[];
-  /** The line to keep in view when the content is taller than the column; `end` follows the bottom. */
-  scrollTo?: number | "end";
-  /** Lines at the top that stay put while the rest scrolls, like a transcript's title. */
-  pinned?: number;
-  /** Lays out exactly `rows` lines itself, for columns that scroll on their own. */
-  fill?(width: number, rows: number): string[];
-}
+/** A column of the frame: lines to show, or `rows` lines it lays out itself (`fill`), like the detail column. */
+export type Column =
+  | {
+      /** Interior width. Ignored for the last column, which fills the rest. */
+      width: number;
+      render(width: number): string[];
+      /** The line to keep in view when the content is taller than the column, like the selected row. */
+      scrollTo?: number;
+    }
+  | { width: number; fill(width: number, rows: number): string[] };
 
 export interface FrameOptions {
   /** Laid over the top border, at its start. */
@@ -22,7 +21,10 @@ export interface FrameOptions {
   dropFirst: boolean;
 }
 
-/** The narrowest the last column gets before a column is dropped. */
+/**
+ * The narrowest the last column gets before a column is dropped.
+ * Design: on narrow screens the sidebar goes first (unless it has focus), so the list and detail stay together.
+ */
 const MIN_LAST = 30;
 
 /**
@@ -61,17 +63,52 @@ function fitting(all: Column[], width: number, dropFirst: boolean): Column[] {
 }
 
 function visibleLines(column: Column, width: number, rows: number): string[] {
-  if (column.fill) return column.fill(width, rows);
+  if ("fill" in column) return column.fill(width, rows);
   const lines = column.render(width);
-  const pinned = lines.slice(0, column.pinned ?? 0);
-  const rest = lines.slice(pinned.length);
-  const room = rows - pinned.length;
-  const target = column.scrollTo === "end" ? rest.length - 1 : (column.scrollTo ?? 0);
-  const start = Math.max(0, Math.min(target - room + 1, rest.length - room));
-  return [...pinned, ...rest.slice(start, start + room)];
+  const start = Math.max(0, Math.min((column.scrollTo ?? 0) - rows + 1, lines.length - rows));
+  return lines.slice(start, start + rows);
 }
 
-export interface ScrollArea {
+/**
+ * Where the detail column is scrolled: a line, or `end` to follow the newest one, as transcripts and threads do
+ * until scrolled up. `max` is set on render, so keys stay in range.
+ */
+export interface Scroll {
+  offset: number | "end";
+  max: number;
+}
+
+/** Scrolls by `step` lines; back at the bottom it follows the newest line again. */
+export function scrollBy(scroll: Scroll, step: number): void {
+  const from = scroll.offset === "end" ? scroll.max : scroll.offset;
+  const to = Math.max(0, Math.min(scroll.max, from + step));
+  scroll.offset = to === scroll.max && step > 0 ? "end" : to;
+}
+
+/** What a detail column shows: `head` stays at the top, `foot` on the bottom edge, and `body` scrolls between. */
+export interface Detail {
+  head: string[];
+  body: (width: number) => string[];
+  foot?: string[];
+}
+
+/** The column on the right: `detail` laid out in the rows there are, its body scrolled to `scroll`. */
+export function detailColumn(scroll: Scroll, focused: boolean, detail: (width: number) => Detail | undefined): Column {
+  return {
+    width: 0,
+    fill: (width, rows) => {
+      const shown = detail(width);
+      if (!shown) return [];
+      const { head, body, foot = [] } = shown;
+      const area = scrollArea(body, width, rows - head.length - foot.length, scroll.offset, focused);
+      scroll.max = area.max;
+      const gap = Array<string>(Math.max(0, rows - head.length - area.lines.length - foot.length)).fill("");
+      return [...head, ...area.lines, ...gap, ...foot];
+    },
+  };
+}
+
+interface ScrollArea {
   lines: string[];
   /** The most it can scroll: lines that don't fit. */
   max: number;
@@ -81,20 +118,21 @@ export interface ScrollArea {
  * `rows` lines of `render`'s output from `offset`. When they don't all fit, the text narrows by two columns
  * for a scrollbar on the right: a thumb on a faint track, brighter while the area has focus.
  */
-export function scrollArea(
+function scrollArea(
   render: (width: number) => string[],
   width: number,
   rows: number,
-  offset: number,
+  offset: number | "end",
   focused: boolean,
 ): ScrollArea {
   if (rows <= 0) return { lines: [], max: 0 };
   const all = render(width);
   if (all.length <= rows) return { lines: all, max: 0 };
+  // Design: the scrollbar only appears when the text overflows, and the text rewraps two columns narrower for it.
 
   const lines = render(width - 2);
   const max = lines.length - rows;
-  const start = Math.min(offset, max);
+  const start = offset === "end" ? max : Math.min(offset, max);
   const thumb = Math.max(1, Math.round((rows * rows) / lines.length));
   const at = Math.round((start / max) * (rows - thumb));
   const bar = (row: number) =>

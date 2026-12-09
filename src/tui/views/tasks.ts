@@ -1,15 +1,17 @@
 import { Markdown, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { StatusKind, Task } from "../../contract/index.ts";
 import { theme } from "../../theme.ts";
-import { type Column, scrollArea } from "../frame.ts";
+import { type Column, detailColumn, type Scroll } from "../frame.ts";
 import { author, markdownTheme, statusGlyph, textStyles } from "../style.ts";
 import { ago, spread } from "../text.ts";
 import { listColumn, rowText } from "./list.ts";
 
 /** Tasks with one status: the status glyph, id, title, then the assignees, or the age when nobody has it. */
 export function taskList(tasks: Task[], kind: StatusKind, selected: number, focused: boolean, status: string): Column {
-  return listColumn(tasks, selected, focused, `No ${status} tasks`, (task, width, isSelected) => {
-    const title = kind === "canceled" ? theme.dim(task.title) : rowText(task.title, isSelected);
+  return listColumn(tasks, selected, focused, `No ${status} tasks`, (task, width) => {
+    const title = kind === "canceled" ? theme.dim(task.title) : rowText(task.title);
+    // Design: the assignee in their pastel; an unassigned task shows its age instead, so the column is never empty.
+    // Tasks never show what the agent is doing; that lives in the session.
     const [first, ...more] = task.assignees;
     const right = first
       ? author(first) + (more.length ? theme.dim(` +${more.length}`) : "")
@@ -18,36 +20,21 @@ export function taskList(tasks: Task[], kind: StatusKind, selected: number, focu
   });
 }
 
-/** Where the task page's description is scrolled; `max` is set on render, so keys stay in range. */
-export interface TaskScroll {
-  offset: number;
-  max: number;
-}
-
 /**
  * A task as a page: `t-12 · ◐ working` and the title stay put, the description scrolls between them and the
  * fields on the bottom edge.
  */
-export function taskDetail(task: Task | undefined, kind: StatusKind, scroll: TaskScroll, focused: boolean): Column {
-  return {
-    width: 0,
-    render: () => [],
-    fill: (width, rows) => {
-      if (!task) return [];
-      const head = header(task, kind, width, focused);
-      const foot = ["", ...fields(task, width)];
-      const body = scrollArea(
-        (w) => ["", ...description(task, w)],
-        width,
-        rows - head.length - foot.length,
-        scroll.offset,
-        focused,
-      );
-      scroll.max = body.max;
-      const gap = Array<string>(Math.max(0, rows - head.length - body.lines.length - foot.length)).fill("");
-      return [...head, ...body.lines, ...gap, ...foot];
-    },
-  };
+export function taskDetail(task: Task | undefined, kind: StatusKind, scroll: Scroll, focused: boolean): Column {
+  return detailColumn(
+    scroll,
+    focused,
+    (width) =>
+      task && {
+        head: header(task, kind, width, focused),
+        body: (w) => ["", ...description(task, w)],
+        foot: ["", ...fields(task, width)],
+      },
+  );
 }
 
 /** `t-12 · ◐ working    2m`, then the title in bold. */

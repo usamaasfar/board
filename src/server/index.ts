@@ -14,10 +14,12 @@ import { PAGES_EXTENSION, SKILLS_EXTENSION } from "../pages.ts";
 import { home, project } from "../paths.ts";
 import { Board } from "./board.ts";
 import { BoardError } from "./errors.ts";
+import { boardTools } from "./extensions/board.ts";
+import { isMcpExtension, mcpExtension } from "./extensions/mcp.ts";
+import { pageTools } from "./extensions/pages.ts";
+import { skillTools } from "./extensions/skills.ts";
 import { lock } from "./lock.ts";
-import { isMcpExtension, mcpExtension } from "./mcp.ts";
 import { router } from "./router.ts";
-import { boardTools, pageTools, skillTools } from "./tools.ts";
 
 const PER_AGENT = new Set([PAGES_EXTENSION, SKILLS_EXTENSION]);
 

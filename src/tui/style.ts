@@ -23,7 +23,10 @@ export function statusGlyph(kind: StatusKind): string {
   return color(glyph);
 }
 
-/** The selected row in the focused column: inverted, without colors that would make it hard to read. */
+/**
+ * The selected row in the focused column: inverted, without colors that would make it hard to read.
+ * Design: only the focused column inverts; an unfocused column shows its selection with `›` alone.
+ */
 export function invert(line: string, width: number): string {
   return styleText(truncateToWidth(stripTerminalSequences(line), width, "…", true), { inverse: true }, colorMode);
 }
@@ -60,7 +63,10 @@ export const textStyles = {
 const SPINNER = ["|", "/", "-", "\\"];
 export const SPINNER_INTERVAL_MS = 150;
 
-/** The current frame, from the clock, so every spinner on screen turns in step. */
+/**
+ * The current frame, from the clock, so every spinner on screen turns in step.
+ * Design: ASCII `|/-\`, not braille dots, as in factory's dashboard; gray, never colored.
+ */
 export function spinner(): string {
   return theme.muted(SPINNER[Math.floor(Date.now() / SPINNER_INTERVAL_MS) % SPINNER.length] ?? "|");
 }

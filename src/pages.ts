@@ -70,15 +70,3 @@ export function pageExtensions(agent: Pick<Agent, "pages" | "skills">): string[]
     ...(agent.skills.length ? [SKILLS_EXTENSION] : []),
   ];
 }
-
-/** The paths one level under `parent` (the top level when undefined), pages or not, in order. */
-export function childrenOf(paths: string[], parent?: string): string[] {
-  const depth = parent ? parent.split("/").length + 1 : 1;
-  const under = parent ? paths.filter((path) => path.startsWith(`${parent}/`)) : paths;
-  return [...new Set(under.map((path) => path.split("/").slice(0, depth).join("/")))].toSorted();
-}
-
-/** How many pages sit anywhere under `parent`. */
-export function countUnder(paths: string[], parent: string): number {
-  return paths.filter((path) => path.startsWith(`${parent}/`)).length;
-}

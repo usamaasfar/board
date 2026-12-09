@@ -8,7 +8,7 @@ import {
   toMcpModelContent,
 } from "@earendil-works/pi-mcp";
 import type { Schema } from "@earendil-works/pi-schema";
-import type { McpServer } from "../config.ts";
+import type { McpServer } from "../../config.ts";
 
 /** The extension of an MCP server, named like its tools' prefix: `mcp__context7`. */
 export const mcpExtensionName = (server: string) => mcpNamespace(server);
