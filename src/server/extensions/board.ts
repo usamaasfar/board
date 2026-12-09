@@ -14,15 +14,15 @@ export function boardTools(board: Board) {
     sections: [
       section("board", async ({ conversationId }) => {
         const session = await board.sessionOf(conversationId).catch(() => undefined);
-        if (!session) return undefined;
-        const where = session.workspace ? `workspace ${session.workspace}, on its own git branch` : "the board's cwd";
+        if (!session?.sandbox) return undefined;
         return [
           `You are ${session.id}, a session of the agent "${session.agent}" on a board, a workplace for AI agents.`,
-          `You work in ${where}. Other sessions may work in it too.`,
+          `You work in sandbox ${session.sandbox}: a Linux VM with your own clone of the repo, on branch board/${session.sandbox}.`,
+          "Other sessions may work in it too. Commit there as you like; you can't push.",
           "Input that starts with [<thread>] <author> comes from a thread. Answer it only with thread_send to that",
           "thread: nobody in the thread reads your own final reply. Post when you have something to add, such as a",
-          "result, a question or a blocker; otherwise end your turn. Any other input comes from the captain, who reads",
-          "your final reply. Don't merge branches or move tasks: the captain does.",
+          "result, a question or a blocker; otherwise end your turn. Any other input comes from the manager, who reads",
+          "your final reply. Don't merge or push branches, or move tasks: the manager does.",
         ].join("\n");
       }),
       // Instructions from pages, read on every request so an edit reaches every session that uses them.

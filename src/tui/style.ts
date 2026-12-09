@@ -101,7 +101,7 @@ export function colorAgents(names: string[]): void {
   }
 }
 
-/** `text` in the color of `name`: an agent or one of its sessions in the agent's pastel, the captain in white. */
+/** `text` in the color of `name`: an agent or one of its sessions in the agent's pastel, the manager in white. */
 export function author(name: string, text = name, bold = false): string {
   const color = agentColors.get(name.replace(/-\d+$/, ""));
   if (color) return styleText(text, { fg: color, bold }, colorMode);

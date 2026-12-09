@@ -1,3 +1,4 @@
+import { mkdir, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import { type Conversation, type ConversationId, configure, type Harness, type Tx } from "@earendil-works/pi-durable";
@@ -8,10 +9,10 @@ import type {
   ConversationView,
   Message,
   Page,
+  Sandbox,
   Session,
   Task,
   Thread,
-  Workspace,
 } from "../contract/index.ts";
 import { address, assignment, threadInput } from "../format.ts";
 import { splitModel } from "../models.ts";
@@ -20,11 +21,12 @@ import { project } from "../paths.ts";
 import { changes } from "./changes.ts";
 import { BoardError } from "./errors.ts";
 import { mcpExtensionName } from "./extensions/mcp.ts";
-import { git, isDirty } from "./git.ts";
+import { clone, commitAll, git, isDirty, run } from "./git.ts";
+import type { Vms } from "./sandbox.ts";
 import { copy, MessageEntry, PageEntry, type State, StateDoc } from "./state.ts";
 
 /** The author of what the user's own coding agent posts. */
-export const CAPTAIN = "captain";
+export const MANAGER = "manager";
 
 export interface Assignment {
   task: Task;
@@ -35,19 +37,20 @@ export interface Assignment {
 
 /** The board's operations, over one open Harness. */
 export class Board {
-  /** Operations that add or remove worktrees, one at a time: git work can't be part of a commit. */
+  /** Operations that add or remove sandboxes, one at a time: git and VM work can't be part of a commit. */
   private queue: Promise<unknown> = Promise.resolve();
 
   private constructor(
     private readonly harness: Harness,
     private readonly config: Config,
+    private readonly vms: Vms,
     private readonly context: Context,
   ) {}
 
   /** Opens the board, creating its state on first use. */
-  static async open(harness: Harness, config: Config, context: Context): Promise<Board> {
+  static async open(harness: Harness, config: Config, vms: Vms, context: Context): Promise<Board> {
     await harness.commit((tx) => tx.doc(StateDoc), context);
-    return new Board(harness, config, context);
+    return new Board(harness, config, vms, context);
   }
 
   /** The board now, then again after every change. A session is busy while its conversation has live tasks. */
@@ -55,13 +58,17 @@ export class Board {
     const state = await this.harness.watchDoc(StateDoc, this.context);
     if (!state) return;
     const graph = await this.harness.watchTaskGraph(this.context);
-    const { name, cwd, statuses, agents, channels } = this.config;
+    const running = this.vms.watch();
+    const { name, cwd, statuses, agents, channels, templates } = this.config;
 
-    for await (const _ of changes([state, graph], signal)) {
-      const { tasks, sessions, workspaces, threads, pages } = state.value;
+    for await (const _ of changes([state, graph, running], signal)) {
+      const { tasks, sessions, sandboxes, threads, pages } = state.value;
       const working = new Set(Object.values(graph.value.tasks).map((task) => task.conversationId as number));
       const busy = sessions.filter((session) => working.has(session.conversation)).map((session) => session.id);
-      yield { name, cwd, statuses, agents, channels, tasks, sessions, workspaces, threads, pages, busy };
+      yield {
+        ...{ name, cwd, statuses, agents, channels, templates, tasks, sessions, sandboxes, threads, pages, busy },
+        runningSandboxes: running.value,
+      };
     }
   }
 
@@ -104,60 +111,96 @@ export class Board {
   }
 
   /**
-   * Assigns a task to sessions, and to agents, which start new sessions. New sessions work in `ws`, else where the named
-   * sessions work, else in a new workspace when one of their agents wants a worktree, else in the board's `cwd`. The
-   * assignment goes out in `thread` when given, or in a new `general` thread when two or more sessions share the
-   * workspace, subscribing them all; otherwise straight to each session.
+   * Assigns a task to sessions, and to agents, which start new sessions. New sessions work in `sandbox`, else where the
+   * named sessions work. The assignment goes out in `thread` when given, or in a new `general` thread when two or more
+   * sessions share the sandbox, subscribing them all; otherwise straight to each session.
    */
-  async assignTask(id: string, to: string[], ws?: string, thread?: string): Promise<Assignment> {
-    const { task, sessions, team } = await this.serially(async () => {
-      const state = await this.state();
-      findTask(state, this.taskId(id));
+  async assignTask(id: string, to: string[], sandbox?: string, thread?: string): Promise<Assignment> {
+    const { task, sessions, team } = await this.harness.commit(async (tx) => {
+      const state = await tx.doc(StateDoc);
+      const task = findTask(state, this.taskId(id));
       if (thread !== undefined) this.locate(state, thread);
       const targets = unique(to).map(
         (name) => state.sessions.find((session) => session.id === name) ?? this.agent(name),
       );
       const existing = targets.filter((target) => "conversation" in target);
+      const stray = existing.find((session) => !session.sandbox);
+      if (stray) throw new BoardError(`${stray.id} is from before sandboxes and can't work. Assign its agent instead.`);
 
-      const home = ws ?? existing[0]?.workspace;
-      if (home !== undefined) findWorkspace(state, home);
-      const stray = existing.find((session) => session.workspace !== home);
-      if (stray) throw new BoardError(`${stray.id} works in ${place(stray.workspace)}, not ${place(home)}.`);
-      const fresh = home === undefined && existing.length === 0;
-      const wantsWorktree = targets.some((target) => "model" in target && target.workspace === "worktree");
-      const added = fresh && wantsWorktree ? await this.addWorktree(state.last.workspace + 1) : undefined;
+      const home = sandbox ?? existing[0]?.sandbox;
+      const other = existing.find((session) => session.sandbox !== home);
+      if (other) throw new BoardError(`${other.id} works in ${other.sandbox}, not ${home}.`);
+      if (home === undefined)
+        throw new BoardError("Name a sandbox: --sandbox sb-4, or create one with `board sandbox new [template]`.");
+      const box = findSandbox(state, home);
 
-      try {
-        return await this.harness.commit(async (tx) => {
-          const state = await tx.doc(StateDoc);
-          if (added) {
-            state.workspaces.push(added);
-            state.last.workspace++;
-          }
-          const workspace = added ?? (home === undefined ? undefined : findWorkspace(state, home));
-          const sessions: Session[] = [];
-          for (const target of targets)
-            sessions.push("conversation" in target ? target : await this.startSession(tx, state, target, workspace));
-          const task = findTask(state, this.taskId(id));
-          task.assignees = unique([...task.assignees, ...sessions.map((session) => session.id)]);
-          task.updatedAt = Date.now();
-          // Everyone in the workspace, or only the assignees when they work in the board's cwd.
-          const neighbors = workspace ? state.sessions.filter((session) => session.workspace === workspace.id) : [];
-          const team = unique([...sessions, ...neighbors].map((session) => session.id));
-          return copy({ task, sessions, team });
-        }, this.context);
-      } catch (error) {
-        if (added) await this.removeWorktree(added);
-        throw error;
-      }
-    });
+      const sessions: Session[] = [];
+      for (const target of targets)
+        sessions.push("conversation" in target ? target : await this.startSession(tx, state, target, box));
+      task.assignees = unique([...task.assignees, ...sessions.map((session) => session.id)]);
+      task.updatedAt = Date.now();
+      const neighbors = state.sessions.filter((session) => session.sandbox === home);
+      const team = unique([...sessions, ...neighbors].map((session) => session.id));
+      return copy({ task, sessions, team });
+    }, this.context);
 
     const text = assignment(task, sessions);
     if (thread === undefined && team.length < 2) {
       for (const session of sessions) await this.submit(session, text);
       return { task, sessions };
     }
-    return { task, sessions, thread: await this.send(CAPTAIN, thread ?? "general", text, team) };
+    return { task, sessions, thread: await this.send(MANAGER, thread ?? "general", text, team) };
+  }
+
+  /**
+   * A new sandbox from `template` (the first by default): a clone of the commit checked out in `cwd` on its own branch,
+   * its VM, and the template's setup run once in it. When any step fails, all of it is removed again. Returns the
+   * sandbox and the setup's output.
+   */
+  async createSandbox(template?: string): Promise<{ sandbox: Sandbox; setup: string }> {
+    const { templates, cwd, root } = this.config;
+    const chosen = template === undefined ? templates[0] : templates.find((known) => known.name === template);
+    if (!chosen)
+      throw new BoardError(`No sandbox template "${template}". Templates: ${templates.map((t) => t.name).join(", ")}.`);
+    return this.serially(async () => {
+      const number = (await this.state()).last.sandbox + 1;
+      const id = `sb-${number}`;
+      const base = (await git(cwd, "rev-parse", "HEAD")).trim();
+      const dir = join(project(root).sandboxes, id);
+      // A folder left by a failed attempt goes; git clones only into an empty one.
+      await rm(dir, { recursive: true, force: true });
+      await mkdir(dir, { recursive: true });
+      // The VM mounts the real path: on macOS, /tmp is /private/tmp.
+      const sandbox = {
+        id,
+        template: chosen.name,
+        branch: `board/${id}`,
+        path: await realpath(dir),
+        base,
+        createdAt: Date.now(),
+      };
+      try {
+        await clone(cwd, sandbox.path, sandbox.branch, sandbox.base);
+        await this.vms.vm(sandbox);
+        let setup = "";
+        if (chosen.setup) {
+          const result = await this.vms.shell(sandbox, chosen.setup);
+          setup = result.output;
+          if (result.code !== 0)
+            throw new BoardError(`Setup failed (exit ${result.code}); ${id} was removed.\n${setup.trimEnd()}`);
+        }
+        await this.harness.commit(async (tx) => {
+          const state = await tx.doc(StateDoc);
+          state.sandboxes.push(sandbox);
+          state.last.sandbox = number;
+        }, this.context);
+        return { sandbox, setup };
+      } catch (error) {
+        await this.vms.remove(sandbox).catch(() => {});
+        await rm(sandbox.path, { recursive: true, force: true });
+        throw error;
+      }
+    });
   }
 
   /** Stops the session's current run. The session stays, ready for the next input. */
@@ -272,7 +315,7 @@ export class Board {
   }
 
   /**
-   * Creates the page at `path`, or saves a new version of it, as `by` (a session id or the captain). `text` is the new
+   * Creates the page at `path`, or saves a new version of it, as `by` (a session id or the manager). `text` is the new
    * text, or a change to the newest one, made in the same commit so a concurrent edit can't be lost.
    */
   async writePage(by: string, path: string, text: string | ((current: string) => string)): Promise<Page> {
@@ -327,64 +370,91 @@ export class Board {
     return versions.items.find(PageEntry.is)?.data.text ?? "";
   }
 
-  /** What a workspace changed since it started: commits, uncommitted work and new files. */
+  /** What a sandbox changed since it started: commits, uncommitted work and new files. */
   async diff(id: string, stat: boolean): Promise<string> {
-    const workspace = findWorkspace(await this.state(), id);
+    const sandbox = findSandbox(await this.state(), id);
     // Records new files as intended to be added, so the diff shows them; nothing is staged.
-    await git(workspace.path, "add", "--all", "--intent-to-add");
-    const diff = await git(workspace.path, "diff", ...(stat ? ["--stat"] : []), workspace.base);
+    await git(sandbox.path, "add", "--all", "--intent-to-add");
+    const diff = await git(sandbox.path, "diff", ...(stat ? ["--stat"] : []), sandbox.base);
     return diff.trimEnd() || "No changes.";
   }
 
   /**
-   * Commits a workspace's pending work on its branch, then merges the branch into the branch checked out in `cwd`.
+   * Commits a sandbox's pending work on its branch, then merges the branch into the branch checked out in `cwd`.
    * Refuses while its sessions work and when `cwd` has changes; on a conflict, nothing changes in `cwd`.
    */
   async merge(id: string, message?: string): Promise<string> {
     return this.serially(async () => {
-      const state = await this.state();
-      const workspace = findWorkspace(state, id);
-      await this.ensureIdle(state, workspace);
+      const sandbox = await this.idleSandbox(id);
       const { cwd } = this.config;
       if (await isDirty(cwd)) throw new BoardError(`${cwd} has uncommitted changes. Commit or stash them first.`);
-      if (await isDirty(workspace.path)) {
-        await git(workspace.path, "add", "--all");
-        await git(workspace.path, "commit", "--message", message ?? `Work from ${workspace.id}`);
-      }
+      await commitAll(sandbox.path, message ?? `Work from ${sandbox.id}`);
       const into = (await git(cwd, "branch", "--show-current")).trim() || "HEAD";
+      await git(cwd, "fetch", "--quiet", sandbox.path, `+${sandbox.branch}:${sandbox.branch}`);
       try {
-        await git(cwd, "merge", "--no-ff", "--message", `Merge ${workspace.branch}`, workspace.branch);
+        await git(cwd, "merge", "--no-ff", "--message", `Merge ${sandbox.branch}`, sandbox.branch);
       } catch {
         await git(cwd, "merge", "--abort").catch(() => {});
         throw new BoardError(
-          `${workspace.branch} conflicts with ${into}; nothing changed. Merge ${into} into ${workspace.branch} in ${workspace.path} (or have its sessions do it), then merge again.`,
+          `${sandbox.branch} conflicts with ${into}; nothing changed. Merge ${into} into ${sandbox.branch} in ${sandbox.id} (or have its sessions do it), then merge again.`,
         );
       }
-      return `Merged ${workspace.branch} into ${into}.`;
+      return `Merged ${sandbox.branch} into ${into}.`;
     });
   }
 
-  /** Removes a workspace's worktree and branch. Refuses while its sessions work, and unmerged work unless `force`. */
-  async removeWorkspace(id: string, force: boolean): Promise<void> {
+  /**
+   * Commits a sandbox's pending work, pushes its branch to `origin` of `cwd` with the user's credentials, and opens a
+   * pull request with `gh`. Returns its URL. Refuses while its sessions work.
+   */
+  async pullRequest(id: string, title?: string, body?: string): Promise<string> {
+    return this.serially(async () => {
+      const sandbox = await this.idleSandbox(id);
+      const { cwd } = this.config;
+      await commitAll(sandbox.path, title ?? `Work from ${sandbox.id}`);
+      const origin = (await git(cwd, "remote", "get-url", "origin")).trim();
+      await git(sandbox.path, "push", "--quiet", origin, `${sandbox.branch}:${sandbox.branch}`);
+      const text = title === undefined ? ["--fill"] : ["--title", title, "--body", body ?? ""];
+      return (await run(cwd, ["gh", "pr", "create", "--head", sandbox.branch, ...text])).trim();
+    });
+  }
+
+  /** Stops a sandbox's VM; the next command starts it again. */
+  async stopSandbox(id: string): Promise<void> {
+    await this.vms.stop(findSandbox(await this.state(), id));
+  }
+
+  /**
+   * Removes a sandbox: its VM, clone and branch in `cwd`. Refuses while its sessions work, and unmerged work unless
+   * `force`. Its sessions stay, without an environment.
+   */
+  async removeSandbox(id: string, force: boolean): Promise<void> {
     await this.serially(async () => {
-      const state = await this.state();
-      const workspace = findWorkspace(state, id);
-      await this.ensureIdle(state, workspace);
+      const sandbox = await this.idleSandbox(id);
       if (!force) {
-        if (await isDirty(workspace.path))
-          throw new BoardError(`${id} has uncommitted work. Merge it, or pass --force.`);
-        const merged = await git(this.config.cwd, "merge-base", "--is-ancestor", workspace.branch, "HEAD").then(
+        if (await isDirty(sandbox.path)) throw new BoardError(`${id} has uncommitted work. Merge it, or pass --force.`);
+        const head = (await git(sandbox.path, "rev-parse", "HEAD")).trim();
+        const merged = await git(this.config.cwd, "merge-base", "--is-ancestor", head, "HEAD").then(
           () => true,
           () => false,
         );
-        if (!merged) throw new BoardError(`${workspace.branch} isn't merged. Merge it, or pass --force.`);
+        if (!merged) throw new BoardError(`${sandbox.branch} isn't merged. Merge it, or pass --force.`);
       }
-      await this.removeWorktree(workspace);
+      await this.vms.remove(sandbox);
+      await rm(sandbox.path, { recursive: true, force: true });
+      await git(this.config.cwd, "branch", "-D", sandbox.branch).catch(() => {});
       await this.harness.commit(async (tx) => {
         const state = await tx.doc(StateDoc);
-        state.workspaces = state.workspaces.filter((known) => known.id !== id);
+        state.sandboxes = state.sandboxes.filter((known) => known.id !== id);
       }, this.context);
     });
+  }
+
+  /** The sandbox `conversation` works in, if any. */
+  async sandboxOf(conversation: number): Promise<Sandbox | undefined> {
+    const state = await this.state();
+    const session = state.sessions.find((session) => session.conversation === conversation);
+    return state.sandboxes.find((sandbox) => sandbox.id === session?.sandbox);
   }
 
   /** `3`, `t-3` or `T-3`: `t-3`. */
@@ -441,8 +511,8 @@ export class Board {
     await conversation.submit({ type: "input", content: text, whenBusy: "steer" }, this.context);
   }
 
-  /** Creates a conversation for a new session of `agent` working in `workspace`, inside the caller's commit. */
-  private async startSession(tx: Tx, state: State, agent: Agent, workspace?: Workspace): Promise<Session> {
+  /** Creates a conversation for a new session of `agent` working in `sandbox`, inside the caller's commit. */
+  private async startSession(tx: Tx, state: State, agent: Agent, sandbox: Sandbox): Promise<Session> {
     const [provider, modelId] = splitModel(agent.model);
     const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
     await configure(tx, conversation.id, {
@@ -456,7 +526,7 @@ export class Board {
       thinkingLevel: agent.thinking,
       // Instructions from pages are a prompt section instead, read again on every request.
       ...(typeof agent.instructions === "string" && { instructions: agent.instructions }),
-      cwd: workspace?.path ?? this.config.cwd,
+      cwd: sandbox.path,
     });
     const number = (state.last.sessions[agent.name] ?? 0) + 1;
     state.last.sessions[agent.name] = number;
@@ -464,33 +534,22 @@ export class Board {
       id: `${agent.name}-${number}`,
       agent: agent.name,
       conversation: conversation.id,
-      ...(workspace && { workspace: workspace.id }),
+      sandbox: sandbox.id,
       startedAt: Date.now(),
     };
     state.sessions.push(session);
     return session;
   }
 
-  /** A new worktree on its own branch, from the commit checked out in `cwd`. */
-  private async addWorktree(number: number): Promise<Workspace> {
-    const id = `ws-${number}`;
-    const branch = `board/${id}`;
-    const path = join(project(this.config.root).worktrees, id);
-    const base = (await git(this.config.cwd, "rev-parse", "HEAD")).trim();
-    await git(this.config.cwd, "worktree", "add", "-b", branch, path, base);
-    return { id, branch, path, base, createdAt: Date.now() };
-  }
-
-  private async removeWorktree(workspace: Workspace): Promise<void> {
-    await git(this.config.cwd, "worktree", "remove", "--force", workspace.path);
-    await git(this.config.cwd, "branch", "-D", workspace.branch);
-  }
-
-  private async ensureIdle(state: Readonly<State>, workspace: Workspace): Promise<void> {
+  /** The sandbox `id`, when none of its sessions works. */
+  private async idleSandbox(id: string): Promise<Sandbox> {
+    const state = await this.state();
+    const sandbox = findSandbox(state, id);
     const { tasks } = await this.harness.inspect(this.context);
     const working = new Set(tasks.map((task) => task.record.conversationId as number));
-    const busy = state.sessions.filter((s) => s.workspace === workspace.id && working.has(s.conversation));
-    if (busy.length) throw new BoardError(`${busy.map((s) => s.id).join(", ")} still working in ${workspace.id}.`);
+    const busy = state.sessions.filter((s) => s.sandbox === id && working.has(s.conversation));
+    if (busy.length) throw new BoardError(`${busy.map((s) => s.id).join(", ")} still working in ${id}.`);
+    return sandbox;
   }
 
   /** Runs `work` once the work queued before it is done. */
@@ -519,14 +578,10 @@ function findPage(state: Pick<State, "pages">, path: string): Page {
   return page;
 }
 
-function findWorkspace(state: Pick<State, "workspaces">, id: string): Workspace {
-  const workspace = state.workspaces.find((workspace) => workspace.id === id);
-  if (!workspace) throw new BoardError(`No workspace "${id}".`);
-  return workspace;
-}
-
-function place(workspace: string | undefined): string {
-  return workspace ?? "the board's cwd";
+function findSandbox(state: Pick<State, "sandboxes">, id: string): Sandbox {
+  const sandbox = state.sandboxes.find((sandbox) => sandbox.id === id);
+  if (!sandbox) throw new BoardError(`No sandbox "${id}".`);
+  return sandbox;
 }
 
 function unique<T>(values: T[]): T[] {

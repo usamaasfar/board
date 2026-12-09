@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import type { AuthInteraction, AuthType, Models } from "@earendil-works/pi-ai";
 import { type Config, ConfigError, loadConfig, loadEnv } from "../config.ts";
+import { isPulled, pull } from "../images.ts";
 import { connectMcp, McpSignInRequired, signInMcp } from "../mcp.ts";
 import { loadModels, providersOf, splitModel } from "../models.ts";
 import { home } from "../paths.ts";
@@ -30,6 +31,7 @@ export async function startBoard(path: string, { restart = false } = {}): Promis
       return true;
     }
     if (!(await signIn(screen, config))) return false;
+    if (!(await pullImages(screen, config))) return false;
     screen.section("Server");
     if (running) await stop();
     await launch(config.file);
@@ -55,6 +57,7 @@ async function check(screen: Screen, path: string): Promise<Config | undefined> 
       count(config.channels.length, "channel"),
       count(config.statuses.length, "status", "statuses"),
       count(config.mcp.length, "MCP server"),
+      count(config.templates.length, "sandbox template"),
     ];
     screen.ok(counts.join(" · "));
     return config;
@@ -96,6 +99,26 @@ async function signIn(screen: Screen, config: Config): Promise<boolean> {
     } catch (error) {
       if (error === cancelled) throw error;
       screen.fail(server.name, error instanceof Error ? error.message : String(error));
+      ok = false;
+    }
+  }
+  return ok;
+}
+
+/** Every template's image, pulled, which also shows that sandboxes run here. False when one couldn't be. */
+async function pullImages(screen: Screen, config: Config): Promise<boolean> {
+  screen.section("Sandboxes");
+  let ok = true;
+  for (const image of new Set(config.templates.map((template) => template.image))) {
+    const users = config.templates.filter((template) => template.image === image).map((template) => template.name);
+    try {
+      if (!(await isPulled(image))) {
+        screen.note(`Pulling ${image}…`);
+        await pull(image);
+      }
+      screen.ok(image, users.join(", "));
+    } catch (error) {
+      screen.fail(image, error instanceof Error ? error.message : String(error));
       ok = false;
     }
   }

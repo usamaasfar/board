@@ -1,15 +1,25 @@
 import { homedir } from "node:os";
 import { type Component, type KeyId, matchesKey, type TUI, truncateToWidth } from "@earendil-works/pi-tui";
-import type { Board, BoardClient, ConversationView, Message, Session } from "../contract/index.ts";
+import type { Board, BoardClient, ConversationView, Message, Sandbox, Session } from "../contract/index.ts";
 import { address } from "../format.ts";
 import { theme } from "../theme.ts";
-import { type PageNode, pageNode, pagesUnder, sessionState, sessionsOf, tasksOf, threadsOf } from "./data.ts";
+import {
+  type PageNode,
+  pageNode,
+  pagesUnder,
+  sandboxState,
+  sessionState,
+  sessionsOf,
+  tasksOf,
+  threadsOf,
+} from "./data.ts";
 import { type Column, renderFrame, type Scroll, scrollBy } from "./frame.ts";
 import { colorAgents, SPINNER_INTERVAL_MS } from "./style.ts";
 import { clamp } from "./text.ts";
 import { sessionDetail, sessionList } from "./views/agents.ts";
 import { threadDetail, threadList } from "./views/channels.ts";
 import { pageDetail, pageList } from "./views/pages.ts";
+import { sandboxDetail, sandboxList } from "./views/sandboxes.ts";
 import { type Section, sections, sidebarColumn } from "./views/sidebar.ts";
 import { taskDetail, taskList } from "./views/tasks.ts";
 import type { TranscriptOptions } from "./views/transcript.ts";
@@ -78,7 +88,7 @@ export class App implements Component {
     const frame = renderFrame([sidebar, ...this.columns(board, section)], width, this.tui.terminal.rows - 1, {
       title: `${theme.strong(board.name)} ${theme.dim("·")} ${theme.muted(board.cwd.replace(homedir(), "~"))}`,
       status: theme.dim(
-        `Tasks ${board.tasks.length} · Sessions ${board.sessions.length} · Running ${board.busy.length}`,
+        `Tasks ${board.tasks.length} · Sessions ${board.sessions.length} · Running ${board.busy.length} · Sandboxes ${board.runningSandboxes.length}/${board.sandboxes.length}`,
       ),
       dropFirst: this.focus !== "sidebar",
     });
@@ -135,6 +145,20 @@ export class App implements Component {
         return [
           taskList(tasks, kind, this.item, focused, section.status.name),
           taskDetail(tasks[this.item], kind, this.scroll, this.focus === "detail"),
+        ];
+      }
+      case "sandboxes": {
+        const sandbox = board.sandboxes[this.item];
+        const state = (s: Sandbox) => sandboxState(board, s);
+        return [
+          sandboxList(board.sandboxes, state, this.item, focused),
+          sandboxDetail(
+            sandbox,
+            board.templates.find((template) => template.name === sandbox?.template),
+            sandbox && state(sandbox),
+            this.scroll,
+            this.focus === "detail",
+          ),
         ];
       }
       case "page":
@@ -254,9 +278,10 @@ export class App implements Component {
     this.resetScroll();
   }
 
-  /** Whether the detail on the right has something to scroll: a session, thread, task or page is selected. */
+  /** Whether the detail on the right has something to scroll: a session, thread, task, sandbox or page is selected. */
   private hasDetail(): boolean {
-    return Boolean(this.selectedTask() || this.target());
+    const section = this.board && sections(this.board)[this.section];
+    return Boolean(this.selectedTask() || this.target() || (section?.kind === "sandboxes" && this.items().length));
   }
 
   /**
@@ -278,6 +303,8 @@ export class App implements Component {
         return tasksOf(this.board, section.status.name);
       case "agent":
         return sessionsOf(this.board, section.agent.name);
+      case "sandboxes":
+        return this.board.sandboxes;
       case "page":
         return this.pageNodes();
     }

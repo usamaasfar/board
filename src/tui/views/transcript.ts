@@ -70,7 +70,7 @@ function render(item: Item, width: number, options: TranscriptOptions): string[]
   }
 }
 
-/** `┃ captain · general/3    14:02`, then the message behind the bar. */
+/** `┃ manager · general/3    14:02`, then the message behind the bar. */
 function input(text: string, at: number, width: number): string[] {
   const origin = inputOrigin(text);
   const bar = theme.dim("┃ ");

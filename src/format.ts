@@ -44,10 +44,10 @@ export function threadInput(where: string, author: string, text: string): string
   return `[${where}] ${author}:\n${text}\n\n(Answer in ${where} with thread_send, or end your turn.)`;
 }
 
-/** Who sent an input and where from, read back from `threadInput` and `assignment`; the captain otherwise. */
+/** Who sent an input and where from, read back from `threadInput` and `assignment`; the manager otherwise. */
 export function inputOrigin(input: string): { author: string; where?: string; text: string } {
   const message = input.match(/^\[([^\]]+)\] ([^:\n]+):\n([\s\S]*)\n\n\(Answer in [^\n]+\)$/);
   if (message) return { author: message[2] ?? "", where: message[1], text: message[3] ?? "" };
   const assigned = input.match(/^(t-\d+) is assigned to /);
-  return { author: "captain", where: assigned?.[1], text: input };
+  return { author: "manager", where: assigned?.[1], text: input };
 }

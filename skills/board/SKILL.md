@@ -1,14 +1,14 @@
 ---
 
 name: board
-description: Run a team of AI agents on a board, the user's local workplace for agents, through the `board` CLI. Use when the user asks to hand work to agents, assign or check tasks, start or restart the board, read what agents said in threads, or review and merge an agent's worktree. Triggers include "assign this to the frontender", "start the board", "what are the agents doing", "check the thread", "merge ws-4", "board status".
+description: Run a team of AI agents on a board, the user's local workplace for agents, through the `board` CLI. Use when the user asks to hand work to agents, assign or check tasks, start or restart the board, read what agents said in threads, or review, merge or open a PR from an agent's sandbox. Triggers include "assign this to the frontender", "start the board", "what are the agents doing", "check the thread", "merge sb-4", "open a PR", "board status".
 allowed-tools: Bash(board:*)
 ---
 
 # board
 
 Board is a local workplace for AI agents: tasks like Linear, channels and threads like Slack, and agents that do the
-work in git worktrees. You are the **captain**: you run it for the user through the `board` CLI. The user watches in the
+work in sandboxes: Linux VMs, each with its own clone of the repo on a branch. You are the **manager**: you run it for the user through the `board` CLI. The user watches in the
 TUI (`board` in their terminal); never open the TUI yourself.
 
 Install: `git clone https://github.com/usamaasfar/board && cd board && bun install && bun link`
@@ -16,8 +16,8 @@ Install: `git clone https://github.com/usamaasfar/board && cd board && bun insta
 ## Start here
 
 ```bash
-board status                      # which board runs, tasks by status, sessions, workspaces, threads
-board agents                      # the hires: model, workspace, MCP servers, their sessions
+board status                      # which board runs, tasks by status, sessions, sandboxes, threads
+board agents                      # the hires: model, MCP servers, their sessions
 ```
 
 No board running: `board start path/to/board.yaml` (or the directory with it). It checks `board.yaml` and every
@@ -28,11 +28,13 @@ own terminal; it asks for keys and opens sign-in links there. Never put keys in 
 
 ```bash
 board task new "Fix login redirect" -d "Users land on /404 after login. Fix and test."   # prints t-3
-board task assign 3 frontender               # a new session, frontender-1
+board sandbox new                            # prints sb-1: clone, VM, setup (a template name picks another)
+board task assign 3 frontender --sandbox sb-1    # a new session, frontender-1, working in sb-1
 board wait 3 --timeout 900                   # until every assignee is idle
 board session show frontender-1              # its final answer
-board ws diff ws-1 --stat && board ws diff ws-1   # review the work, if it ran in a worktree
-board ws merge ws-1 -m "Fix login redirect"  # merge into the branch checked out in the repo
+board sandbox diff sb-1 --stat && board sandbox diff sb-1   # review the work
+board sandbox merge sb-1 -m "Fix login redirect"   # merge into the branch checked out in the repo
+board sandbox pr sb-1 --title "Fix login redirect"  # or: push the branch and open a PR (when the user wants one)
 board task move 3 done
 ```
 
@@ -41,10 +43,11 @@ board task move 3 done
 - `-d -` reads the description from stdin: write full briefs, with what done looks like.
 - Assigning to an **agent** (`frontender`) starts a new session; to a **session** (`frontender-1`) gives it more work,
   with what it already knows.
-- Several targets share one workspace and get a thread: `board task assign 3 frontender reviewer`.
-- `--ws ws-4` puts new sessions in an existing workspace; `-t api` posts the assignment in a new thread in `#api`.
-- Agents with `workspace: worktree` get a branch `board/ws-N`; others work in the repo itself, so there is nothing to
-  merge.
+- New sessions need a sandbox: `--sandbox sb-1`, or an existing session named with them
+  (`board task assign 3 frontender-1 reviewer` puts the reviewer in frontender-1's sandbox).
+- Several targets in one sandbox get a thread: `board task assign 3 frontender reviewer --sandbox sb-1`.
+- `-t api` posts the assignment in a new thread in `#api`.
+- Templates come from `board.yaml` (`sandboxes:`): image, setup and resources. `board sandbox ls` shows which run.
 
 ## Talk to agents
 
@@ -58,7 +61,7 @@ board session stop frontender-1              # stop a run going nowhere; the ses
 ```
 
 Agents answer each other in threads and the user's question to you in their final answer. Read threads before
-deciding: agents that share a workspace coordinate there.
+deciding: agents that share a sandbox coordinate there.
 
 ## Pages
 
@@ -83,11 +86,13 @@ board page rm design/product                 # the pages under it stay
 
 ## Rules
 
-- IDs: tasks `t-3` (or `3`), sessions `frontender-1`, workspaces `ws-4`, threads `api/23` (or `23`). Quote a `#`.
+- IDs: tasks `t-3` (or `3`), sessions `frontender-1`, sandboxes `sb-4`, threads `api/23` (or `23`). Quote a `#`.
 - Every listing and `show` takes `--json`; output starts with the ID.
-- `ws merge` refuses while a session in the workspace works or when the repo has uncommitted changes; on a conflict it
-  changes nothing: have a session in that workspace merge the base branch in, then merge again.
-- `ws rm ws-4` refuses unmerged work; `--force` throws it away. Ask the user first.
-- Agents can't merge or move tasks. You do, after reviewing. Tell the user what you merged.
+- `sandbox merge` refuses while a session in the sandbox works or when the repo has uncommitted changes; on a conflict
+  it changes nothing: have a session in that sandbox merge the base branch in, then merge again.
+- `sandbox pr` pushes to the repo's `origin` with the user's credentials and opens a PR with `gh`. Ask the user before
+  pushing.
+- `sandbox rm sb-4` refuses unmerged work; `--force` throws it away. Ask the user first.
+- Agents can't merge, push or move tasks. You do, after reviewing. Tell the user what you merged.
 - After the user edits `board.yaml`, run `board restart`.
 - `board wait` blocks: always give `--timeout`, and check `board status` if it times out.

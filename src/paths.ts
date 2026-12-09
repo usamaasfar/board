@@ -16,8 +16,8 @@ export const home = {
   device: join(dir, "device-id"),
 };
 
-/** Where a board keeps its state and worktrees: `.board/`, next to its `board.yaml`. */
+/** Where a board keeps its state and its sandboxes' clones: `.board/`, next to its `board.yaml`. */
 export function project(root: string) {
   const dir = join(root, ".board");
-  return { dir, database: join(dir, "board.sqlite"), worktrees: join(dir, "worktrees") };
+  return { dir, database: join(dir, "board.sqlite"), sandboxes: join(dir, "sandboxes") };
 }

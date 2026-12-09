@@ -92,7 +92,6 @@ function profile(agent: Agent, width: number): string[] {
     "",
     field("model", theme.text(agent.model)),
     field("thinking", theme.text(agent.thinking)),
-    field("workspace", theme.text(agent.workspace ?? "cwd")),
     field("mcp", theme.text(agent.mcp.join(", ") || "none")),
     field("skills", theme.text(agent.skills.join(", ") || "none")),
     field(

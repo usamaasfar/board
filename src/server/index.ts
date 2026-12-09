@@ -1,7 +1,6 @@
 import { mkdir, rm } from "node:fs/promises";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createRegistry, Harness } from "@earendil-works/pi-durable";
-import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import type { McpClient } from "@earendil-works/pi-mcp";
@@ -20,6 +19,8 @@ import { pageTools } from "./extensions/pages.ts";
 import { skillTools } from "./extensions/skills.ts";
 import { lock } from "./lock.ts";
 import { router } from "./router.ts";
+import { Vms } from "./sandbox.ts";
+import { SandboxEnv } from "./sandbox-env.ts";
 
 const PER_AGENT = new Set([PAGES_EXTENSION, SKILLS_EXTENSION]);
 
@@ -53,6 +54,9 @@ export async function serve(file: string): Promise<void> {
   const { dir, database } = project(config.root);
   await mkdir(dir, { recursive: true });
   registry.install(createCodingTools());
+  const vms = new Vms(config.root, config.templates);
+  // Set before the Harness resumes, which is before any run asks for an environment.
+  let board: Board | undefined;
   const harness = await Harness.open(
     await openNodeSqliteStorage(database),
     {
@@ -65,14 +69,18 @@ export async function serve(file: string): Promise<void> {
           .installed()
           .filter((extension) => !isMcpExtension(extension) && !PER_AGENT.has(extension.name)),
       }),
-      env: ({ cwd }) => new NodeExecutionEnv({ cwd: cwd ?? config.cwd }),
+      // A session's sandbox; none for sessions from before sandboxes, whose coding tools then fail.
+      env: async ({ conversationId }) => {
+        const sandbox = await board?.sandboxOf(conversationId);
+        return sandbox && new SandboxEnv(sandbox, () => vms.vm(sandbox));
+      },
       onReport: (report) => console.error(`[${report.kind}]`, report.error),
     },
     context,
   );
   // A storage error ends the Harness; exit, and the next `board start` starts a fresh server.
   void harness.closed.then((end) => end.kind === "failed" && process.exit(1));
-  const board = await Board.open(harness, config, context);
+  board = await Board.open(harness, config, vms, context);
   registry.install(boardTools(board));
   registry.install(pageTools(board));
   registry.install(skillTools(board));
