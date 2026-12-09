@@ -7,7 +7,7 @@ user talks to one coding agent, the **captain** (pi or Claude Code), and the cap
 CLI.
 
 - **Tasks, like Linear.** A task has a title, a description, a status from `board.yaml` (default `backlog`, `working`,
-  `done`) and assignees. Tasks own nothing: no thread, no workspace.
+  `done`; each has a `kind` such as `working` or `completed`) and assignees. Tasks own nothing: no thread, no workspace.
 - **Agents.** An agent is a hire defined in `board.yaml`: a role, a model, a thinking level and instructions. Each
   running instance is a **session** (`frontender-2`), a Pi Durable conversation.
 - **Workspaces.** A workspace (`ws-4`) is a git worktree on its own branch (`board/ws-4`); later a sandbox. Every session

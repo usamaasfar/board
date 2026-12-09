@@ -36,6 +36,8 @@ board ws merge ws-1 -m "Fix login redirect"  # merge into the branch checked out
 board task move 3 done
 ```
 
+- Statuses come from `board.yaml` (`board status` lists them); use the board's names, such as `in-review`.
+
 - `-d -` reads the description from stdin: write full briefs, with what done looks like.
 - Assigning to an **agent** (`frontender`) starts a new session; to a **session** (`frontender-1`) gives it more work,
   with what it already knows.
