@@ -10,13 +10,16 @@ import { RPCHandler } from "@orpc/server/fetch";
 import { loadConfig, loadEnv } from "../config.ts";
 import { connectMcp } from "../mcp.ts";
 import { loadModels, modelProblems } from "../models.ts";
+import { PAGES_EXTENSION, SKILLS_EXTENSION } from "../pages.ts";
 import { home, project } from "../paths.ts";
 import { Board } from "./board.ts";
 import { BoardError } from "./errors.ts";
 import { lock } from "./lock.ts";
 import { isMcpExtension, mcpExtension } from "./mcp.ts";
 import { router } from "./router.ts";
-import { boardTools } from "./tools.ts";
+import { boardTools, pageTools, skillTools } from "./tools.ts";
+
+const PER_AGENT = new Set([PAGES_EXTENSION, SKILLS_EXTENSION]);
 
 /**
  * Runs the board of `file` until the process is told to stop. One server runs per machine. It never asks for anything:
@@ -53,12 +56,12 @@ export async function serve(file: string): Promise<void> {
     {
       models,
       registry,
-      // Sessions get MCP tools only from the servers their agent lists (`Board.startSession`).
+      // Sessions get MCP, page and skill tools only as their agent lists them (`Board.startSession`).
       settings: () => ({
         extensions: registry
           .snapshot()
           .installed()
-          .filter((extension) => !isMcpExtension(extension)),
+          .filter((extension) => !isMcpExtension(extension) && !PER_AGENT.has(extension.name)),
       }),
       env: ({ cwd }) => new NodeExecutionEnv({ cwd: cwd ?? config.cwd }),
       onReport: (report) => console.error(`[${report.kind}]`, report.error),
@@ -69,6 +72,8 @@ export async function serve(file: string): Promise<void> {
   void harness.closed.then((end) => end.kind === "failed" && process.exit(1));
   const board = await Board.open(harness, config, context);
   registry.install(boardTools(board));
+  registry.install(pageTools(board));
+  registry.install(skillTools(board));
   harness.resume();
 
   const handler = new RPCHandler(router(board), {

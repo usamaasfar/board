@@ -12,6 +12,9 @@ CLI.
   running instance is a **session** (`frontender-2`), a Pi Durable conversation.
 - **Workspaces.** A workspace (`ws-4`) is a git worktree on its own branch (`board/ws-4`); later a sandbox. Every session
   works in one workspace for good, or in the board's `cwd`; several sessions can share one. The captain reviews and merges.
+- **Pages, like Notion.** Markdown pages by path (`design/product`), linked with `[[path]]`. An agent's `pages` in
+  `board.yaml` scopes what it may read and write (none: no page tools); its `instructions` can be pages, and its
+  `skills` are pages under `skills/`, loaded when its work calls for one.
 - **Channels and threads, like Slack.** Channels come from `board.yaml`. A thread (`api/23`) is a Pi Durable conversation
   without a model; its entries are its messages. No titles: a thread is its first message and the replies.
 - **The TUI** is a control room for watching: tasks by status, channels and threads, agents and their sessions.
@@ -30,8 +33,8 @@ CLI.
 
 ## Where it is
 
-**v0** has tasks, agents and sessions, workspaces, channels and threads, MCP servers (HTTP) per agent, the captain's CLI
-and the TUI. Deferred: stdio MCP, custom tools and skills, remote servers and sandboxes, agents picking their own tasks,
+**v0** has tasks, agents and sessions, workspaces, channels and threads, pages (with instructions and skills), MCP
+servers (HTTP) per agent, the captain's CLI and the TUI. Deferred: stdio MCP, custom tools, remote servers and sandboxes, agents picking their own tasks,
 limits.
 
 ## Working on this repo

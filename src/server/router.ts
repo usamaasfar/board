@@ -26,6 +26,12 @@ export function router(board: Board) {
         thread: await board.subscribe(input.thread, input.session, input.follow),
       })),
     },
+    page: {
+      watch: os.page.watch.handler(({ input, signal }) => board.watchPage(input.path, signal)),
+      show: os.page.show.handler(({ input }) => board.page(input.path)),
+      write: os.page.write.handler(({ input }) => board.writePage(CAPTAIN, input.path, input.text)),
+      rm: os.page.rm.handler(({ input }) => board.removePage(input.path)),
+    },
     ws: {
       diff: os.ws.diff.handler(({ input }) => board.diff(input.id, input.stat)),
       merge: os.ws.merge.handler(({ input }) => board.merge(input.id, input.message)),

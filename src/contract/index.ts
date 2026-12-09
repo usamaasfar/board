@@ -17,7 +17,12 @@ export const Agent = z.object({
   /** `provider/model`: `anthropic/claude-opus-5-5`. */
   model: z.string(),
   thinking: Thinking,
-  instructions: z.string(),
+  /** Written inline, or the paths of pages, put in its prompt in order and read again on every request. */
+  instructions: z.union([z.string(), z.array(z.string())]),
+  /** Skills it can load, by name: the pages under `skills/` (`react` is `skills/react`). */
+  skills: z.array(z.string()),
+  /** What it may do with pages, by path (`design`, `design/product`, `*`). None: no page tools at all. */
+  pages: z.record(z.string(), z.enum(["read", "write"])),
   /** `worktree`: its new sessions get a new worktree when nothing else decides. Unset: they work in the board's `cwd`. */
   workspace: z.literal("worktree").optional(),
   /** MCP servers its sessions get the tools of, by name. */
@@ -96,6 +101,26 @@ export const Thread = z.object({
 });
 export type Thread = z.infer<typeof Thread>;
 
+/** A markdown page, like Notion's: a Pi Durable conversation without a model, whose entries are its versions. */
+export const Page = z.object({
+  /** Lowercase segments joined by `/`: `design/product`. A page holds the pages under its path. */
+  path: z.string(),
+  /** Its first `# ` heading, else the last segment of its path. */
+  title: z.string(),
+  /** The `description` in its frontmatter: what a skill is for. */
+  description: z.string().optional(),
+  /** Pages it links to with `[[path]]`. */
+  links: z.array(z.string()),
+  conversation: z.number(),
+  /** A session id, or `captain`. */
+  createdBy: z.string(),
+  editedBy: z.string(),
+  /** Epoch ms. */
+  createdAt: z.number(),
+  editedAt: z.number(),
+});
+export type Page = z.infer<typeof Page>;
+
 export const Message = z.object({
   /** A session id, or `captain`. */
   author: z.string(),
@@ -116,6 +141,7 @@ export const Board = z.object({
   sessions: z.array(Session),
   workspaces: z.array(Workspace),
   threads: z.array(Thread),
+  pages: z.array(Page),
   /** Ids of the sessions working on a run. */
   busy: z.array(z.string()),
 });
@@ -172,6 +198,16 @@ export const contract = {
     subscribe: oc
       .input(z.object({ thread: z.string(), session: z.string(), follow: z.boolean() }))
       .output(z.object({ thread: z.string() })),
+  },
+
+  page: {
+    /** A page's text now, then again after every edit. */
+    watch: oc.input(z.object({ path: z.string() })).output(asyncIteratorObject(z.string())),
+    show: oc.input(z.object({ path: z.string() })).output(z.object({ page: Page, text: z.string() })),
+    /** Creates or replaces a page, as the captain. */
+    write: oc.input(z.object({ path: z.string(), text: z.string() })).output(Page),
+    /** Removes a page; the pages under it stay. */
+    rm: oc.input(z.object({ path: z.string() })).output(z.void()),
   },
 
   ws: {

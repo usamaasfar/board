@@ -3,24 +3,32 @@ import { theme } from "../../theme.ts";
 import type { Column } from "../frame.ts";
 import { author, invert, spinner, statusGlyph } from "../style.ts";
 import { spread } from "../text.ts";
+import { topLevel } from "./pages.ts";
 
 /** One sidebar entry, and what opens when it's selected. */
 export type Section =
   | { kind: "channel"; channel: Channel }
   | { kind: "status"; status: Status }
-  | { kind: "agent"; agent: Agent };
+  | { kind: "agent"; agent: Agent }
+  | { kind: "page"; path: string };
 
-const GROUPS: Record<Section["kind"], string> = { channel: "Channels", status: "Tasks", agent: "Agents" };
+const GROUPS: Record<Section["kind"], string> = {
+  channel: "Channels",
+  status: "Tasks",
+  agent: "Agents",
+  page: "Pages",
+};
 
 export function sections(board: Board): Section[] {
   return [
     ...board.channels.map((channel) => ({ kind: "channel" as const, channel })),
     ...board.statuses.map((status) => ({ kind: "status" as const, status })),
     ...board.agents.map((agent) => ({ kind: "agent" as const, agent })),
+    ...topLevel(board.pages).map((path) => ({ kind: "page" as const, path })),
   ];
 }
 
-/** Channels, task statuses and agents, each group under a bold label. A spinner marks an agent at work. */
+/** Channels, task statuses, agents and top-level pages, each group under a bold label. A spinner marks an agent at work. */
 export function sidebarColumn(board: Board, all: Section[], selected: number, focused: boolean): Column {
   const width = 24;
   const lines: string[] = [];
@@ -55,6 +63,11 @@ function describe(board: Board, section: Section): { label: string; mark: string
       const own = board.sessions.filter((session) => session.agent === section.agent.name);
       const busy = own.some((session) => board.busy.includes(session.id));
       return { label: author(section.agent.name), mark: busy ? spinner() : " ", count: own.length };
+    }
+    case "page": {
+      const { path } = section;
+      const own = board.pages.filter((page) => page.path === path || page.path.startsWith(`${path}/`));
+      return { label: theme.text(path), mark: " ", count: own.length };
     }
   }
 }

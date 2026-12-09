@@ -26,6 +26,7 @@ export default defineCommand({
       `sessions    ${board.sessions.length ? `${busy.size} working · ${board.sessions.length - busy.size} idle` : "none"}`,
       `workspaces  ${board.workspaces.map((workspace) => workspace.id).join(", ") || "none"}`,
       `threads     ${board.threads.length || "none"}`,
+      `pages       ${board.pages.length || "none"}`,
     ];
     print({ running: true, file, ...board }, lines.join("\n"), args.json);
   },
