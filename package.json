@@ -3,6 +3,9 @@
   "module": "src/main.ts",
   "type": "module",
   "private": true,
+  "bin": {
+    "board": "src/main.ts"
+  },
   "scripts": {
     "board": "bun src/main.ts",
     "typecheck": "bun check",

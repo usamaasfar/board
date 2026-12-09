@@ -20,8 +20,8 @@ export function boardTools(board: Board) {
           `You work in ${where}. Other sessions may work in it too.`,
           "Input that starts with [<thread>] <author> comes from a thread. Answer it only with thread_send to that",
           "thread: nobody in the thread reads your own final reply. Post when you have something to add, such as a",
-          "result, a question or a blocker; otherwise end your turn. Any other input comes from the lead, who reads",
-          "your final reply. Don't merge branches or move tasks: the lead does.",
+          "result, a question or a blocker; otherwise end your turn. Any other input comes from the captain, who reads",
+          "your final reply. Don't merge branches or move tasks: the captain does.",
         ].join("\n");
       }),
     ],

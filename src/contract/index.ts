@@ -93,7 +93,7 @@ export const Thread = z.object({
 export type Thread = z.infer<typeof Thread>;
 
 export const Message = z.object({
-  /** A session id, or `lead`. */
+  /** A session id, or `captain`. */
   author: z.string(),
   text: z.string(),
   /** Epoch ms. */
@@ -156,7 +156,7 @@ export const contract = {
   },
 
   thread: {
-    /** Post as the lead: `to` is a channel (`api`) for a new thread, or a thread (`api/23`, `23`). */
+    /** Post as the captain: `to` is a channel (`api`) for a new thread, or a thread (`api/23`, `23`). */
     send: oc
       .input(z.object({ to: z.string(), text: z.string().min(1), subscribe: z.array(z.string()).default([]) }))
       .output(z.object({ thread: z.string() })),

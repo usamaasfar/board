@@ -3,7 +3,7 @@ import { client } from "./client.ts";
 import { names, textOf } from "./output.ts";
 
 export default defineCommand({
-  meta: { name: "send", description: "Post as the lead: in a thread (api/23), or a new thread in a channel (api)" },
+  meta: { name: "send", description: "Post as the captain: in a thread (api/23), or a new thread in a channel (api)" },
   args: {
     to: { type: "positional", required: true, description: "Thread (api/23, 23) or channel (api)" },
     text: { type: "positional", required: true, description: "The message; - reads it from stdin" },

@@ -1,6 +1,6 @@
 import { implement } from "@orpc/server";
 import { contract } from "../contract/index.ts";
-import { type Board, LEAD } from "./board.ts";
+import { type Board, CAPTAIN } from "./board.ts";
 
 /** The contract, implemented by `board`. */
 export function router(board: Board) {
@@ -19,7 +19,7 @@ export function router(board: Board) {
     },
     thread: {
       send: os.thread.send.handler(async ({ input }) => ({
-        thread: await board.send(LEAD, input.to, input.text, input.subscribe),
+        thread: await board.send(CAPTAIN, input.to, input.text, input.subscribe),
       })),
       watch: os.thread.watch.handler(({ input, signal }) => board.watchThread(input.id, signal)),
       subscribe: os.thread.subscribe.handler(async ({ input }) => ({

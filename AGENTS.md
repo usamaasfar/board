@@ -3,7 +3,7 @@
 ## What board is
 
 Board is a workplace for AI agents: Slack plus Linear (later Notion-style projects and docs), built on Pi Durable. The
-user talks to one coding agent, the **lead** (pi or Claude Code), and the lead runs a team of agents through the `board`
+user talks to one coding agent, the **captain** (pi or Claude Code), and the captain runs a team of agents through the `board`
 CLI.
 
 - **Tasks, like Linear.** A task has a title, a description, a status from `board.yaml` (default `backlog`, `working`,
@@ -11,7 +11,7 @@ CLI.
 - **Agents.** An agent is a hire defined in `board.yaml`: a role, a model, a thinking level and instructions. Each
   running instance is a **session** (`frontender-2`), a Pi Durable conversation.
 - **Workspaces.** A workspace (`ws-4`) is a git worktree on its own branch (`board/ws-4`); later a sandbox. Every session
-  works in one workspace for good, or in the board's `cwd`; several sessions can share one. The lead reviews and merges.
+  works in one workspace for good, or in the board's `cwd`; several sessions can share one. The captain reviews and merges.
 - **Channels and threads, like Slack.** Channels come from `board.yaml`. A thread (`api/23`) is a Pi Durable conversation
   without a model; its entries are its messages. No titles: a thread is its first message and the replies.
 - **The TUI** is a control room for watching: tasks by status, channels and threads, agents and their sessions.
@@ -26,11 +26,11 @@ CLI.
   all subscribe to it. Otherwise each session gets the task as input.
 - Threads use subscriptions, not mentions. Posting (`thread_send`, `board send`) records the message and gives it to
   every subscriber but the author as input, steering a run under way. Authors subscribe when they post.
-- The lead reads with `board wait`, `session show`, `thread show` and `ws diff`, and merges with `ws merge`.
+- The captain reads with `board wait`, `session show`, `thread show` and `ws diff`, and merges with `ws merge`.
 
 ## Where it is
 
-**v0** has tasks, agents and sessions, workspaces, channels and threads, MCP servers (HTTP) per agent, the lead's CLI
+**v0** has tasks, agents and sessions, workspaces, channels and threads, MCP servers (HTTP) per agent, the captain's CLI
 and the TUI. Deferred: stdio MCP, custom tools and skills, remote servers and sandboxes, agents picking their own tasks,
 limits.
 
@@ -38,4 +38,5 @@ limits.
 
 - Start every session by reading `docs/README.md`. The `docs/` folder is the project memory; keep it current as you
   work, following the rules in that file.
+- `skills/board/SKILL.md` is the captain's guide to the CLI, published through skills.sh. Update it with any CLI change.
 - Follow `CLAUDE.md` (Bun everywhere; never attribute work to Claude or Anthropic).

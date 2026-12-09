@@ -22,7 +22,7 @@ import { mcpExtensionName } from "./mcp.ts";
 import { copy, MessageEntry, type State, StateDoc } from "./state.ts";
 
 /** The author of what the user's own coding agent posts. */
-export const LEAD = "lead";
+export const CAPTAIN = "captain";
 
 export interface Assignment {
   task: Task;
@@ -155,7 +155,7 @@ export class Board {
       for (const session of sessions) await this.submit(session, text);
       return { task, sessions };
     }
-    return { task, sessions, thread: await this.send(LEAD, thread ?? "general", text, team) };
+    return { task, sessions, thread: await this.send(CAPTAIN, thread ?? "general", text, team) };
   }
 
   /** Stops the session's current run. The session stays, ready for the next input. */
