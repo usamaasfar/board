@@ -1,11 +1,14 @@
-import type { WatchHandle } from "@earendil-works/chord/watch";
+import type { NativeWatchHandle, WatchHandle } from "@earendil-works/chord/watch";
 
 /**
  * Yields once now and once after each change of any of `watches`, until one ends or `signal` aborts; read their
  * `value` at each step. Changes that arrive faster than they are consumed collapse into one. Stops every watch at the
  * end.
  */
-export async function* changes(watches: WatchHandle<unknown>[], signal?: AbortSignal): AsyncGenerator<void> {
+export async function* changes(
+  watches: (WatchHandle<unknown> | NativeWatchHandle<unknown>)[],
+  signal?: AbortSignal,
+): AsyncGenerator<void> {
   let changed = false;
   let ended = false;
   let wake = () => {};

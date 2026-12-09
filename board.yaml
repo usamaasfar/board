@@ -1,5 +1,18 @@
-name: board
+name: Board
 cwd: . # the repo agents work on, relative to this file
+
+agents:
+  tester:
+    model: deepseek/deepseek-flash
+    thinking: low
+    mcp: [context7, exa]
+    skills: [review]
+    pages:
+      notes: write
+      notes/decisions: read
+    role: |
+      Test agent for trying the board. Reads and runs harmless commands; never changes anything.
+    instructions: [instructions/engineer, instructions/tester]
 
 tasks:
   statuses: # in order; new tasks start in the first
@@ -13,7 +26,7 @@ tasks:
       description: Someone is on it.
       kind: working
     in-review:
-      description: Done, waiting for the captain's review.
+      description: Done, waiting for the manager's review.
       kind: working
     completed:
       description: Finished.
@@ -32,15 +45,7 @@ mcp: # servers agents can use; sign-in happens on `board start`
   exa:
     url: https://mcp.exa.ai/mcp?login
 
-agents:
-  tester:
-    model: deepseek/deepseek-flash
-    thinking: low
-    mcp: [context7, exa]
-    skills: [review]
-    pages:
-      notes: write
-      notes/decisions: read
-    role: |
-      Test agent for trying the board. Reads and runs harmless commands; never changes anything.
-    instructions: [instructions/engineer, instructions/tester]
+sandboxes: # templates; `board sandbox new` makes a sandbox from the first unless named
+  default:
+    image: node:24
+    setup: npm i -g bun

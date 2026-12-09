@@ -1,11 +1,23 @@
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import * as z from "zod";
-import { type Agent, type Channel, type Status, StatusKind, Thinking } from "./contract/index.ts";
+import { type Agent, type Channel, type Status, StatusKind, type Template, Thinking } from "./contract/index.ts";
 import { PAGE_PATH, PAGE_SCOPE } from "./pages.ts";
 
 const Name = z.string().regex(/^[a-z][a-z0-9-]*$/, "Use lowercase letters, digits and dashes");
 const PAGE_PATH_HINT = "Use a page path: lowercase letters, digits and dashes, joined by /";
+
+/** `512MiB` or `2GiB`, in MiB. */
+const Size = z
+  .string()
+  .regex(/^\d+(MiB|GiB)$/, "Use MiB or GiB, like 2GiB")
+  .transform((size) => Number.parseInt(size, 10) * (size.endsWith("GiB") ? 1024 : 1));
+
+const Resources = z.strictObject({
+  cpus: z.int().positive().default(2),
+  memory: Size.prefault("2GiB"),
+  disk: Size.prefault("8GiB"),
+});
 
 const File = z.strictObject({
   name: z.string(),
@@ -27,6 +39,16 @@ const File = z.strictObject({
     )
     .default({}),
   mcp: z.record(Name, z.strictObject({ url: z.url({ protocol: /^https?$/ }) })).default({}),
+  sandboxes: z
+    .record(
+      Name,
+      z.strictObject({
+        image: z.string().min(1),
+        setup: z.string().optional(),
+        resources: Resources.prefault({}),
+      }),
+    )
+    .prefault({ default: { image: "node:24" } }),
   agents: z.record(
     Name,
     z.strictObject({
@@ -34,7 +56,6 @@ const File = z.strictObject({
       thinking: Thinking,
       role: z.string(),
       instructions: z.union([z.string(), z.array(z.string().regex(PAGE_PATH, PAGE_PATH_HINT))]).default(""),
-      workspace: z.literal("worktree").optional(),
       mcp: z.array(Name).default([]),
       skills: z.array(Name).default([]),
       pages: z.record(z.string().regex(PAGE_SCOPE, `${PAGE_PATH_HINT}, or *`), z.enum(["read", "write"])).default({}),
@@ -68,6 +89,8 @@ export interface Config {
   /** Always has `general`. */
   channels: Channel[];
   mcp: McpServer[];
+  /** Sandbox templates; the first is the default. Always at least one. */
+  templates: Template[];
   agents: Agent[];
 }
 
@@ -111,7 +134,7 @@ export async function loadConfig(path: string): Promise<Config> {
     );
   }
 
-  const { name, cwd, tasks, channels, mcp, agents } = parsed.data;
+  const { name, cwd, tasks, channels, mcp, sandboxes, agents } = parsed.data;
   const unknown = Object.entries(agents).flatMap(([agent, { mcp: servers }]) =>
     servers.filter((server) => !(server in mcp)).map((server) => `agents.${agent}.mcp: no server "${server}" in mcp`),
   );
@@ -120,6 +143,8 @@ export async function loadConfig(path: string): Promise<Config> {
   const root = dirname(file);
   const named = <T>(record: Record<string, T>) => Object.entries(record).map(([name, value]) => ({ name, ...value }));
   const declared = named(channels);
+  const templates = named(sandboxes).map(({ resources, ...template }) => ({ ...template, ...resources }));
+  if (!templates.length) throw new ConfigError(file, ["sandboxes: name at least one template, or leave it out"]);
   return {
     name,
     file,
@@ -128,6 +153,7 @@ export async function loadConfig(path: string): Promise<Config> {
     statuses: tasks.statuses ? named(tasks.statuses) : DEFAULT_STATUSES,
     channels: declared.some((channel) => channel.name === GENERAL.name) ? declared : [GENERAL, ...declared],
     mcp: named(mcp),
+    templates,
     agents: named(agents),
   };
 }

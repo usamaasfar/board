@@ -11,7 +11,7 @@ export default defineCommand({
     const exists = (path: string) => pages.some((page) => page.path === path);
     const lines = agents.flatMap((agent) => {
       const own = sessions.filter((session) => session.agent === agent.name).map((session) => session.id);
-      const facts = [agent.model, agent.thinking, agent.workspace ?? "cwd", ...agent.mcp];
+      const facts = [agent.model, agent.thinking, ...agent.mcp];
       // Pages an agent names but nobody has written yet are left out of its prompt; say so.
       const missing = [...instructionPages(agent), ...agent.skills.map(skillPath)].filter((path) => !exists(path));
       const scopes = Object.entries(agent.pages).map(([path, level]) => `${path} ${level}`);

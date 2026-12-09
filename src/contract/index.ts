@@ -23,12 +23,25 @@ export const Agent = z.object({
   skills: z.array(z.string()),
   /** What it may do with pages, by path (`design`, `design/product`, `*`). None: no page tools at all. */
   pages: z.record(z.string(), z.enum(["read", "write"])),
-  /** `worktree`: its new sessions get a new worktree when nothing else decides. Unset: they work in the board's `cwd`. */
-  workspace: z.literal("worktree").optional(),
   /** MCP servers its sessions get the tools of, by name. */
   mcp: z.array(z.string()),
 });
 export type Agent = z.infer<typeof Agent>;
+
+/** A sandbox template, from `board.yaml`: what each sandbox made from it runs. */
+export const Template = z.object({
+  name: z.string(),
+  /** An OCI image: `node:24`. */
+  image: z.string(),
+  /** Runs once in the repo clone when a sandbox is made, before any session starts. */
+  setup: z.string().optional(),
+  cpus: z.number(),
+  /** MiB. */
+  memory: z.number(),
+  /** MiB. */
+  disk: z.number(),
+});
+export type Template = z.infer<typeof Template>;
 
 /** What a status means to the board: its glyph and color, and whether its tasks are open or closed. */
 export const StatusKind = z.enum(["backlog", "todo", "working", "completed", "canceled"]);
@@ -62,27 +75,29 @@ export const Session = z.object({
   id: z.string(),
   agent: z.string(),
   conversation: z.number(),
-  /** The workspace it works in, for good; none: the board's `cwd`. */
-  workspace: z.string().optional(),
+  /** The sandbox it works in, for good. None only for sessions from before sandboxes, which have no tools. */
+  sandbox: z.string().optional(),
   /** Epoch ms. */
   startedAt: z.number(),
 });
 export type Session = z.infer<typeof Session>;
 
-/** A git worktree on its own branch, shared by the sessions that work in it. */
-export const Workspace = z.object({
-  /** `ws-4`. Numbers are never reused. */
+/** A microVM with its own clone of the repo on its own branch, shared by the sessions that work in it. */
+export const Sandbox = z.object({
+  /** `sb-4`. Numbers are never reused. */
   id: z.string(),
-  /** `board/ws-4`. */
+  /** The template it was made from. */
+  template: z.string(),
+  /** `board/sb-4`. */
   branch: z.string(),
-  /** Absolute. */
+  /** Absolute: the clone on the host, mounted at the same path in the VM, where its sessions work. */
   path: z.string(),
   /** The commit it started from. */
   base: z.string(),
   /** Epoch ms. */
   createdAt: z.number(),
 });
-export type Workspace = z.infer<typeof Workspace>;
+export type Sandbox = z.infer<typeof Sandbox>;
 
 /** A Slack-like thread: a Pi Durable conversation without a model, whose entries are its messages. */
 export const Thread = z.object({
@@ -112,7 +127,7 @@ export const Page = z.object({
   /** Pages it links to with `[[path]]`. */
   links: z.array(z.string()),
   conversation: z.number(),
-  /** A session id, or `captain`. */
+  /** A session id, or `manager`. */
   createdBy: z.string(),
   editedBy: z.string(),
   /** Epoch ms. */
@@ -122,7 +137,7 @@ export const Page = z.object({
 export type Page = z.infer<typeof Page>;
 
 export const Message = z.object({
-  /** A session id, or `captain`. */
+  /** A session id, or `manager`. */
   author: z.string(),
   text: z.string(),
   /** Epoch ms. */
@@ -137,13 +152,16 @@ export const Board = z.object({
   statuses: z.array(Status),
   agents: z.array(Agent),
   channels: z.array(Channel),
+  templates: z.array(Template),
   tasks: z.array(Task),
   sessions: z.array(Session),
-  workspaces: z.array(Workspace),
+  sandboxes: z.array(Sandbox),
   threads: z.array(Thread),
   pages: z.array(Page),
   /** Ids of the sessions working on a run. */
   busy: z.array(z.string()),
+  /** Ids of the sandboxes whose VM runs. */
+  runningSandboxes: z.array(z.string()),
 });
 export type Board = z.infer<typeof Board>;
 
@@ -164,15 +182,15 @@ export const contract = {
     create: oc.input(z.object({ title: z.string().min(1), description: z.string().default("") })).output(Task),
     /**
      * Assign to sessions (`frontender-1`) and agents (`frontender`), which start new sessions. New sessions work in
-     * `ws`, else in the workspace of the sessions named, else in a new one. `thread` (`api` for a new one, `api/23`)
-     * carries the assignment; one opens in `general` when two or more sessions share the workspace.
+     * `sandbox`, else in the sandbox of the sessions named. `thread` (`api` for a new one, `api/23`) carries the
+     * assignment; one opens in `general` when two or more sessions share the sandbox.
      */
     assign: oc
       .input(
         z.object({
           id: z.string(),
           to: z.array(z.string()).min(1),
-          ws: z.string().optional(),
+          sandbox: z.string().optional(),
           thread: z.string().optional(),
         }),
       )
@@ -188,7 +206,7 @@ export const contract = {
   },
 
   thread: {
-    /** Post as the captain: `to` is a channel (`api`) for a new thread, or a thread (`api/23`, `23`). */
+    /** Post as the manager: `to` is a channel (`api`) for a new thread, or a thread (`api/23`, `23`). */
     send: oc
       .input(z.object({ to: z.string(), text: z.string().min(1), subscribe: z.array(z.string()).default([]) }))
       .output(z.object({ thread: z.string() })),
@@ -204,18 +222,28 @@ export const contract = {
     /** A page's text now, then again after every edit. */
     watch: oc.input(z.object({ path: z.string() })).output(asyncIteratorObject(z.string())),
     show: oc.input(z.object({ path: z.string() })).output(z.object({ page: Page, text: z.string() })),
-    /** Creates or replaces a page, as the captain. */
+    /** Creates or replaces a page, as the manager. */
     write: oc.input(z.object({ path: z.string(), text: z.string() })).output(Page),
     /** Removes a page; the pages under it stay. */
     rm: oc.input(z.object({ path: z.string() })).output(z.void()),
   },
 
-  ws: {
-    /** What the workspace changed since its base, uncommitted work included. */
+  sandbox: {
+    /** Clones `cwd`, starts the VM and runs the template's setup; the first template by default. */
+    create: oc
+      .input(z.object({ template: z.string().optional() }))
+      .output(z.object({ sandbox: Sandbox, setup: z.string() })),
+    /** What the sandbox changed since its base, uncommitted work included. */
     diff: oc.input(z.object({ id: z.string(), stat: z.boolean().default(false) })).output(z.string()),
     /** Commits its pending work, then merges its branch into the branch checked out in `cwd`. */
     merge: oc.input(z.object({ id: z.string(), message: z.string().optional() })).output(z.string()),
-    /** Removes the worktree and its branch; unmerged work needs `force`. */
+    /** Commits its pending work, pushes its branch to `cwd`'s `origin` and opens a pull request; returns its URL. */
+    pr: oc
+      .input(z.object({ id: z.string(), title: z.string().optional(), body: z.string().optional() }))
+      .output(z.string()),
+    /** Stops the VM; the next command starts it again. */
+    stop: oc.input(id).output(z.void()),
+    /** Removes the VM, the clone and the branch; unmerged work needs `force`. */
     rm: oc.input(z.object({ id: z.string(), force: z.boolean().default(false) })).output(z.void()),
   },
 };

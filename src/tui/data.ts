@@ -1,6 +1,7 @@
 /** What the views show, picked out of a board snapshot: the items of each section, and pages by path. */
-import type { Board, Page, Session, StatusKind } from "../contract/index.ts";
+import type { Board, Page, Sandbox, Session, StatusKind } from "../contract/index.ts";
 import { SKILLS } from "../pages.ts";
+import type { SandboxState } from "./views/sandboxes.ts";
 
 export function tasksOf(board: Board, status: string) {
   return board.tasks.filter((task) => task.status === status);
@@ -13,6 +14,16 @@ export function threadsOf(board: Board, channel: string) {
 
 export function sessionsOf(board: Board, agent: string) {
   return board.sessions.filter((session) => session.agent === agent);
+}
+
+/** What the sandbox views need: whether its VM runs, whether a session in it works, and its sessions. */
+export function sandboxState(board: Board, sandbox: Sandbox): SandboxState {
+  const sessions = board.sessions.filter((session) => session.sandbox === sandbox.id);
+  return {
+    running: board.runningSandboxes.includes(sandbox.id),
+    busy: sessions.some((session) => board.busy.includes(session.id)),
+    sessions,
+  };
 }
 
 /** What the session list and title need besides the session: whether it runs, and its open tasks. */

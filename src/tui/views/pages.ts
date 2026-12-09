@@ -80,7 +80,7 @@ function links(page: Page, pages: Page[], width: number): string[] {
   return [row("Links", titles(page.links)), row("Linked by", titles(linkedBy))];
 }
 
-/** `edited 5m by tester-2  ·  created 3d by captain`, split in two when it doesn't fit. */
+/** `edited 5m by tester-2  ·  created 3d by manager`, split in two when it doesn't fit. */
 function meta(page: Page, width: number): string[] {
   const by = (verb: string, at: number, who: string) =>
     `${theme.dim(verb)} ${theme.muted(ago(at))} ${theme.dim("by")} ${author(who)}`;

@@ -24,7 +24,7 @@ export default defineCommand({
       `${board.name}  ${short(file)}`,
       `tasks       ${board.tasks.length ? statuses.join(" · ") : "none"}`,
       `sessions    ${board.sessions.length ? `${busy.size} working · ${board.sessions.length - busy.size} idle` : "none"}`,
-      `workspaces  ${board.workspaces.map((workspace) => workspace.id).join(", ") || "none"}`,
+      `sandboxes   ${board.sandboxes.length ? `${board.runningSandboxes.length} running · ${board.sandboxes.length - board.runningSandboxes.length} stopped` : "none"}`,
       `threads     ${board.threads.length || "none"}`,
       `pages       ${board.pages.length || "none"}`,
     ];

@@ -1,30 +1,49 @@
 import { defineDoc, defineEntry } from "@earendil-works/pi-durable";
-import type { Message, Page, Session, Task, Thread, Workspace } from "../contract/index.ts";
+import type { Message, Page, Sandbox, Session, Task, Thread } from "../contract/index.ts";
 
 /** Everything the board keeps besides transcripts and messages, in one Pi Durable document. */
 export type State = {
   tasks: Task[];
   sessions: Session[];
-  workspaces: Workspace[];
+  sandboxes: Sandbox[];
   threads: Thread[];
   pages: Page[];
   /** The last numbers used, so ids are never reused; sessions count per agent. */
-  last: { task: number; workspace: number; thread: number; sessions: Record<string, number> };
+  last: { task: number; sandbox: number; thread: number; sessions: Record<string, number> };
+};
+
+/** The state as versions 1 and 2 stored it: workspaces, no sandboxes; version 1 had no pages. */
+type Old = Omit<State, "sessions" | "sandboxes" | "pages" | "last"> & {
+  sessions: (Session & { workspace?: string })[];
+  pages?: Page[];
+  last: Omit<State["last"], "sandbox"> & { workspace?: number };
+  workspaces?: unknown;
 };
 
 export const StateDoc = defineDoc<State>({
   kind: "board.state",
-  version: 2,
+  version: 3,
   scope: "session",
-  // 2 adds pages.
-  migrate: (value) => ({ pages: [], ...value }) as unknown as State,
+  // 2 adds pages. 3 replaces workspaces with sandboxes: old workspaces are dropped, and their sessions keep their
+  // transcripts but get no environment.
+  migrate: (value) => {
+    const { sessions, pages = [], last, workspaces: _, ...rest } = value as unknown as Old;
+    const { workspace: __, ...counters } = last;
+    return {
+      ...rest,
+      sessions: sessions.map(({ workspace: ___, ...session }) => session),
+      sandboxes: [],
+      pages,
+      last: { ...counters, sandbox: 0 },
+    };
+  },
   initial: () => ({
     tasks: [],
     sessions: [],
-    workspaces: [],
+    sandboxes: [],
     threads: [],
     pages: [],
-    last: { task: 0, workspace: 0, thread: 0, sessions: {} },
+    last: { task: 0, sandbox: 0, thread: 0, sessions: {} },
   }),
   checkpointWhen: (_value, _ops, { deltasSinceBase }) => deltasSinceBase >= 100,
 });
