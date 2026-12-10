@@ -18,14 +18,19 @@ Install: `git clone https://github.com/usamaasfar/board && cd board && bun insta
 ## Start here
 
 ```bash
-board status          # running or stopped, and which board.yaml
+board status          # running or stopped: the board's name and its board.yaml
 board agent           # the hires: model, thinking, sessions
 board task            # tasks per status; the board's status names
 board session list    # sessions: working or idle, sandbox, tasks
 board channel         # channels and their threads
 ```
 
+- Check that the board is the one for the repo you're working on: `board status` names it and its `board.yaml`.
+- Starting another board stops the running one: its sessions pause, and their work in progress stops. Ask the user
+  before you start a board while another runs.
 - No board running: `board start path/to/board.yaml` (or its directory). It checks `board.yaml` and every sign-in.
+- Each board's data lives in `~/.board/boards/<name>/`, by the `name` in `board.yaml`, never in the repo. Two repos
+  can't share a name: `start` refuses and says which `board.yaml` has it. Don't rename either without the user.
 - When something is missing (a model login, an MCP sign-in), ask the user to run `board start` in their own terminal:
   it asks for keys and opens sign-in links there, never in your shell.
 - When a key stops working (401s in a transcript) or the user wants another login, ask them to run `board login` in

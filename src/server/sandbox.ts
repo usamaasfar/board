@@ -20,11 +20,12 @@ export class Vms {
 
   /** `templates` is read at each start, so a VM starts from the template as `board.yaml` has it now. */
   constructor(
-    root: string,
+    /** The board's data folder: it tells boards apart, in any home. */
+    data: string,
     private readonly templates: () => Template[],
   ) {
-    // VM names are global to the machine: tell boards apart by where they live.
-    this.prefix = `board-${createHash("sha256").update(root).digest("hex").slice(0, 8)}`;
+    // VM names are global to the machine: tell boards apart by where their data lives.
+    this.prefix = `board-${createHash("sha256").update(data).digest("hex").slice(0, 8)}`;
   }
 
   /** Ids of the sandboxes whose VM runs, now and after every change. */

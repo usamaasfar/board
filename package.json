@@ -7,7 +7,7 @@
     "board": "src/main.ts"
   },
   "scripts": {
-    "board": "bun src/main.ts",
+    "board": "BOARD_HOME=${BOARD_HOME:-.board} bun src/main.ts",
     "typecheck": "bun check",
     "format": "biome check --write --files-ignore-unknown=true .",
     "format:check": "biome check --files-ignore-unknown=true .",
