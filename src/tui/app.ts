@@ -124,16 +124,20 @@ export class App implements Component {
         const sessions = sessionsOf(board, section.agent.name);
         const session = sessions[this.item];
         const state = (s: Session) => sessionState(board, s);
+        const profile = this.focus === "sidebar" || !session;
         return [
           sessionList(sessions, state, this.item, listFocused),
           sessionDetail({
             agent: section.agent,
+            sessions: { all: sessions.length, running: sessions.filter((s) => board.busy.includes(s.id)).length },
+            profile,
             session,
             state: session && state(session),
             view: followed?.value as ConversationView | undefined,
             unavailable,
             options: this.options,
-            scroll: this.scroll,
+            // The profile reads from its top; the transcript keeps its own scroll.
+            scroll: profile ? scrollTop() : this.scroll,
             focused,
           }),
         ];
