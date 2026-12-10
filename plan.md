@@ -783,7 +783,7 @@ the board. `docs/` updated in the same step; `SKILL.md` in step 9.
    scoped to what the session owns; thread search and paging; `page_edit` with several edits.
 8. ✅ **Events.** (done with steps 2, 3 and 6) `board.event` entries; every event with its drafted text; "off" events don't wake an idle session;
    TUI and `session show` render from the data.
-9. **Manager skill.** `skills/board/SKILL.md` rewritten for the new commands, checked against `docs/cli.md`.
+9. ✅ **Manager skill.** (done; README too) `skills/board/SKILL.md` rewritten for the new commands, checked against `docs/cli.md`.
 10. **Inbox** (to discuss first): `@manager` mentions, `board inbox`, `--wait`.
 
 Steps 2 to 8 each touch the TUI where it shows what changed (task page, thread members, page links, transcripts).
