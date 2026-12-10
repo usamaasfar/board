@@ -25,8 +25,8 @@ import { type Section, sections, sidebarColumn } from "./views/sidebar.ts";
 import { taskDetail, taskList } from "./views/tasks.ts";
 import type { TranscriptOptions } from "./views/transcript.ts";
 
-/** The sidebar, the middle list, the detail on the right, or the comments under a task. */
-type Focus = "sidebar" | "list" | "detail" | "comments";
+/** The sidebar, the middle list, or the detail on the right. */
+type Focus = "sidebar" | "list" | "detail";
 
 /** What the detail column follows live: a session's transcript, a thread's messages, a page's text or a sandbox's files. */
 type Target = { kind: "session" | "thread" | "page"; id: string } | { kind: "sandbox"; id: string; path: string };
@@ -50,9 +50,8 @@ export class App implements Component {
   private item = 0;
   /** In a page section: the pages `→` went into below the top-level one, and the row each was on, for `←`. */
   private inside: { path: string; item: number }[] = [];
-  /** The detail's scrolling part; on a task page, its top half. */
+  /** The detail's scrolling part. */
   private scroll: Scroll = scrollEnd();
-  private comments: Scroll = scrollEnd();
   private files: Explorer = explorer();
   private readonly options: TranscriptOptions = { expanded: false, thinking: false };
   private followed: Followed | undefined;
@@ -153,14 +152,7 @@ export class App implements Component {
         const { kind } = section.status;
         return [
           taskList(tasks, kind, this.item, listFocused, section.status.name),
-          taskDetail({
-            task: tasks[this.item],
-            kind,
-            // Comments come with the `board_comment` tool; until then every task has none.
-            comments: [],
-            scroll: { task: this.scroll, comments: this.comments },
-            focus: focused ? "task" : this.focus === "comments" ? "comments" : undefined,
-          }),
+          taskDetail({ task: tasks[this.item], kind, scroll: this.scroll, focused }),
         ];
       }
       case "channel": {
@@ -221,15 +213,13 @@ export class App implements Component {
       if (this.hasDetail()) keys.push(key("→", open));
       if (this.selectedTask()?.assignees.length) keys.push(key("⏎", "Open session"));
       keys.push(...toggles, key("←", this.inside.length ? "Up" : "Back"));
-    } else if (this.focus === "comments") keys.push(key("↑↓", "Scroll"), key("tab", "Sidebar"), key("←", "Back"));
-    else if (section.kind === "template" && !this.files.open) {
+    } else if (section.kind === "template" && !this.files.open) {
       const entry = this.entries()[this.files.item];
       keys.push(key("↑↓", "Select"));
       if (entry) keys.push(key("→", entry.kind === "folder" ? "Open" : "Read"));
       keys.push(key("←", this.files.folders.length ? "Up" : "Back"));
     } else {
       keys.push(key("↑↓", "Scroll"));
-      if (section.kind === "status") keys.push(key("tab", "Comments"));
       keys.push(...toggles, key("←", this.files.open ? "Close" : "Back"));
     }
     return [...keys, key("q", "Quit")].join(theme.dim(" · "));
@@ -239,8 +229,7 @@ export class App implements Component {
 
   private move(step: number): void {
     const kind = this.current()?.kind;
-    if (this.focus === "comments") scrollBy(this.comments, step, true);
-    else if (this.focus === "detail" && kind === "template" && !this.files.open)
+    if (this.focus === "detail" && kind === "template" && !this.files.open)
       this.files.item = clamp(this.files.item + step, this.entries().length);
     else if (this.focus === "detail")
       scrollBy(this.files.open ? this.files.scroll : this.scroll, step, kind === "agent" || kind === "channel");
@@ -286,18 +275,17 @@ export class App implements Component {
     else if (this.focus === "detail" && ex.folders.length) {
       ex.folders.pop();
       ex.item = ex.cameFrom.pop() ?? 0;
-    } else if (this.focus === "detail" || this.focus === "comments") this.focus = "list";
+    } else if (this.focus === "detail") this.focus = "list";
     else if (this.focus === "list" && this.inside.length) {
       this.item = this.inside.pop()?.item ?? 0;
       this.resetDetail();
     } else this.focus = "sidebar";
   }
 
-  /** Tab goes round the columns, through the detail when something is selected, and both halves of a task page. */
+  /** Tab goes round the columns, through the detail when something is selected. */
   private nextFocus(): Focus {
     const order: Focus[] = ["sidebar", "list"];
     if (this.hasDetail()) order.push("detail");
-    if (this.selectedTask()) order.push("comments");
     return order[(order.indexOf(this.focus) + 1) % order.length] ?? "sidebar";
   }
 
@@ -319,12 +307,11 @@ export class App implements Component {
 
   /**
    * A new selection starts at the top, or at the newest line for transcripts and threads, which follow it until
-   * scrolled up; comments always start at the newest. A sandbox's files start at its top folder.
+   * scrolled up. A sandbox's files start at its top folder.
    */
   private resetDetail(): void {
     const kind = this.current()?.kind;
     this.scroll = kind === "agent" || kind === "channel" ? scrollEnd() : scrollTop();
-    this.comments = scrollEnd();
     this.files = explorer();
   }
 

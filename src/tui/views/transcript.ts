@@ -3,7 +3,6 @@
  * reply, tool calls as one row each, answers as markdown.
  */
 import { Markdown, truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { inputOrigin } from "../../format.ts";
 import { theme } from "../../theme.ts";
 import type { Item, ToolCall, Transcript } from "../../transcript.ts";
 import { author, markdownTheme, spinner, textStyles } from "../style.ts";
@@ -53,7 +52,7 @@ export function transcriptLines(
 function render(item: Item, width: number, options: TranscriptOptions): string[] {
   switch (item.kind) {
     case "input":
-      return input(item.text, item.at, width);
+      return input(item, width);
     case "thinking":
       return [`  ${thoughtLabel(item)}`, ...(options.thinking ? markdown(item, "thinking", width) : [])];
     case "text":
@@ -71,13 +70,12 @@ function render(item: Item, width: number, options: TranscriptOptions): string[]
 }
 
 /** `┃ manager · general/3    14:02`, then the message behind the bar. */
-function input(text: string, at: number, width: number): string[] {
-  const origin = inputOrigin(text);
+function input({ by, where, text, at }: Extract<Item, { kind: "input" }>, width: number): string[] {
   const bar = theme.dim("┃ ");
-  const from = `${bar}${author(origin.author, origin.author, true)}${origin.where ? ` ${theme.dim("·")} ${theme.muted(origin.where)}` : ""}`;
+  const from = `${bar}${author(by, by, true)}${where ? ` ${theme.dim("·")} ${theme.muted(where)}` : ""}`;
   return [
     spread(from, theme.dim(clock(at)), width),
-    ...wrapTextWithAnsi(origin.text, width - 2).map((line) => bar + theme.text(line)),
+    ...wrapTextWithAnsi(text, width - 2).map((line) => bar + theme.text(line)),
   ];
 }
 

@@ -21,7 +21,7 @@ export default defineCommand({
 function render(item: Item): string[] {
   switch (item.kind) {
     case "input":
-      return [`> ${item.text.replaceAll("\n", "\n> ")}`];
+      return [`> ${[item.by, item.where].filter(Boolean).join(" · ")}\n> ${item.text.replaceAll("\n", "\n> ")}`];
     case "thinking":
       return [];
     case "text":

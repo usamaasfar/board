@@ -206,11 +206,26 @@ export const contract = {
   task: {
     /** `t-3`, `T-3` or `3`. */
     show: oc.input(id).output(Task),
-    create: oc.input(z.object({ title: z.string().min(1), description: z.string().default("") })).output(Task),
+    /** In the first status unless `status` names one. */
+    create: oc
+      .input(z.object({ title: z.string().min(1), description: z.string().default(""), status: z.string().optional() }))
+      .output(Task),
+    /** Changes what's given; the assignees hear what changed. */
+    update: oc
+      .input(
+        z.object({
+          id: z.string(),
+          title: z.string().min(1).optional(),
+          description: z.string().optional(),
+          status: z.string().optional(),
+        }),
+      )
+      .output(Task),
+    /** For good; the assignees hear of it. */
+    delete: oc.input(z.object({ ids: z.array(z.string()).min(1) })).output(z.array(Task)),
     /**
      * Assign to sessions (`frontender-1`) and agents (`frontender`), which start new sessions. New sessions work in
-     * `sandbox`, else in the sandbox of the sessions named. `thread` (`api` for a new one, `api/23`) carries the
-     * assignment; one opens in `general` when two or more sessions share the sandbox.
+     * `sandbox`, else in the sandbox of the sessions named. `thread` (`api/23`) has the context: they join it.
      */
     assign: oc
       .input(
@@ -221,8 +236,9 @@ export const contract = {
           thread: z.string().optional(),
         }),
       )
-      .output(z.object({ task: Task, sessions: z.array(Session), thread: z.string().optional() })),
-    move: oc.input(z.object({ id: z.string(), status: z.string() })).output(Task),
+      .output(z.object({ task: Task, sessions: z.array(Session) })),
+    /** Takes sessions off the task; they stay, and hear of it. */
+    unassign: oc.input(z.object({ id: z.string(), from: z.array(z.string()).min(1) })).output(Task),
   },
 
   session: {

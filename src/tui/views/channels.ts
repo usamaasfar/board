@@ -69,10 +69,10 @@ function about(channel: Channel, width: number): string[] {
 }
 
 /**
- * Messages like Slack, for threads and task comments: every author as `◆ name  time`, a few minutes of one author
+ * Messages like Slack, for threads: every author as `◆ name  time`, a few minutes of one author
  * under one header, and a divider between days.
  */
-export function conversation(messages: Message[], width: number): string[] {
+function conversation(messages: Message[], width: number): string[] {
   const lines: string[] = [];
   const first = messages[0];
   const spansDays = messages.some((message) => first && !sameDay(message.at, first.at));

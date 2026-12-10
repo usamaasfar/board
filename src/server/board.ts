@@ -1,7 +1,14 @@
 import { mkdir, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
-import { type Conversation, type ConversationId, configure, type Harness, type Tx } from "@earendil-works/pi-durable";
+import {
+  type Conversation,
+  type ConversationId,
+  ConversationIdle,
+  configure,
+  type Harness,
+  type Tx,
+} from "@earendil-works/pi-durable";
 import type { Config } from "../config.ts";
 import type {
   Agent,
@@ -15,7 +22,8 @@ import type {
   Task,
   Thread,
 } from "../contract/index.ts";
-import { address, assignment, threadInput } from "../format.ts";
+import { assigned, changed, deleted, type Event, EventEntry, eventInput, unassigned } from "../events.ts";
+import { address } from "../format.ts";
 import { splitModel } from "../models.ts";
 import { PAGE_PATH, pageExtensions, pageMeta } from "../pages.ts";
 import { project } from "../paths.ts";
@@ -28,14 +36,9 @@ import type { Live } from "./live.ts";
 import type { Vms } from "./sandbox.ts";
 import { copy, MessageEntry, PageEntry, type State, StateDoc } from "./state.ts";
 
-/** The author of what the user's own coding agent posts. */
-export const MANAGER = "manager";
-
 export interface Assignment {
   task: Task;
   sessions: Session[];
-  /** The thread that carried the assignment, if any. */
-  thread?: string;
 }
 
 /** The board's operations, over one open Harness. */
@@ -91,7 +94,7 @@ export class Board {
     return findTask(await this.state(), this.taskId(id));
   }
 
-  async createTask(title: string, description: string): Promise<Task> {
+  async createTask(title: string, description: string, status?: string): Promise<Task> {
     return this.harness.commit(async (tx) => {
       const state = await tx.doc(StateDoc);
       const now = Date.now();
@@ -99,7 +102,7 @@ export class Board {
         id: `t-${++state.last.task}`,
         title,
         description,
-        status: this.config.statuses[0]?.name ?? "backlog",
+        status: status === undefined ? (this.config.statuses[0]?.name ?? "backlog") : this.status(status),
         assignees: [],
         createdAt: now,
         updatedAt: now,
@@ -109,25 +112,43 @@ export class Board {
     }, this.context);
   }
 
-  async moveTask(id: string, status: string): Promise<Task> {
-    if (!this.config.statuses.some((known) => known.name === status)) throw new BoardError(`No status "${status}".`);
-    return this.harness.commit(async (tx) => {
+  /** Changes a task's title, description or status; its assignees hear what changed. */
+  async updateTask(id: string, change: Partial<Pick<Task, "title" | "description" | "status">>): Promise<Task> {
+    if (change.status !== undefined) this.status(change.status);
+    const { task, event } = await this.harness.commit(async (tx) => {
       const task = findTask(await tx.doc(StateDoc), this.taskId(id));
-      Object.assign(task, { status, updatedAt: Date.now() });
-      return copy(task);
+      const before = copy(task);
+      Object.assign(task, change);
+      const event = changed(before, task);
+      if (event) task.updatedAt = Date.now();
+      return { task: copy(task), event };
     }, this.context);
+    if (event) await this.notify(task.assignees, event);
+    return task;
+  }
+
+  /** Deletes tasks for good; their ids aren't reused. Their assignees hear of it. */
+  async deleteTasks(ids: string[]): Promise<Task[]> {
+    const tasks = await this.harness.commit(async (tx) => {
+      const state = await tx.doc(StateDoc);
+      const tasks = ids.map((id) => copy(findTask(state, this.taskId(id))));
+      state.tasks = state.tasks.filter((task) => !tasks.some((gone) => gone.id === task.id));
+      return tasks;
+    }, this.context);
+    for (const task of tasks) await this.notify(task.assignees, deleted(task), { wake: false });
+    return tasks;
   }
 
   /**
    * Assigns a task to sessions, and to agents, which start new sessions. New sessions work in `sandbox`, else where the
-   * named sessions work. The assignment goes out in `thread` when given, or in a new `general` thread when two or more
-   * sessions share the sandbox, subscribing them all; otherwise straight to each session.
+   * named sessions work. Each session named gets the task in full, with `thread` when it has the context; they become
+   * members of it.
    */
   async assignTask(id: string, to: string[], sandbox?: string, thread?: string): Promise<Assignment> {
-    const { task, sessions, team } = await this.harness.commit(async (tx) => {
+    const { task, sessions, where } = await this.harness.commit(async (tx) => {
       const state = await tx.doc(StateDoc);
       const task = findTask(state, this.taskId(id));
-      if (thread !== undefined) this.locate(state, thread);
+      const context = thread === undefined ? undefined : this.thread(state, thread);
       const targets = unique(to).map(
         (name) => state.sessions.find((session) => session.id === name) ?? this.agent(name),
       );
@@ -145,19 +166,31 @@ export class Board {
       const sessions: Session[] = [];
       for (const target of targets)
         sessions.push("conversation" in target ? target : await this.startSession(tx, state, target, box));
-      task.assignees = unique([...task.assignees, ...sessions.map((session) => session.id)]);
+      const ids = sessions.map((session) => session.id);
+      task.assignees = unique([...task.assignees, ...ids]);
       task.updatedAt = Date.now();
-      const neighbors = state.sessions.filter((session) => session.sandbox === home);
-      const team = unique([...sessions, ...neighbors].map((session) => session.id));
-      return copy({ task, sessions, team });
+      if (context) context.subscribers = unique([...context.subscribers, ...ids]);
+      return copy({ task, sessions, where: context && address(context) });
     }, this.context);
+    await this.notify(
+      sessions.map((session) => session.id),
+      assigned(task, where),
+    );
+    return { task, sessions };
+  }
 
-    const text = assignment(task, sessions);
-    if (thread === undefined && team.length < 2) {
-      for (const session of sessions) await this.submit(session, text);
-      return { task, sessions };
-    }
-    return { task, sessions, thread: await this.send(MANAGER, thread ?? "general", text, team) };
+  /** Takes sessions off a task; the sessions stay, and hear of it. */
+  async unassignTask(id: string, from: string[]): Promise<Task> {
+    const task = await this.harness.commit(async (tx) => {
+      const state = await tx.doc(StateDoc);
+      const task = findTask(state, this.taskId(id));
+      for (const session of from) findSession(state, session);
+      task.assignees = task.assignees.filter((session) => !from.includes(session));
+      task.updatedAt = Date.now();
+      return copy(task);
+    }, this.context);
+    await this.notify(from, unassigned(task), { wake: false });
+    return task;
   }
 
   /**
@@ -267,9 +300,12 @@ export class Board {
       return copy({ thread, recipients });
     }, this.context);
 
-    const input = threadInput(address(thread), author, text);
-    for (const session of recipients) await this.submit(session, input);
-    return address(thread);
+    const where = address(thread);
+    await this.notify(
+      recipients.map((session) => session.id),
+      { type: "message", by: author, where, text },
+    );
+    return where;
   }
 
   /** Makes `session` follow a thread, or stop following it; returns the thread's address. */
@@ -518,10 +554,30 @@ export class Board {
     return conversation;
   }
 
-  /** Gives a session input: it starts a run, or steers the one under way. */
-  private async submit(session: Session, text: string): Promise<void> {
-    const conversation = await this.open(session.conversation);
-    await conversation.submit({ type: "input", content: text, whenBusy: "steer" }, this.context);
+  /**
+   * Gives each session the event as input: it steers a run under way, or starts one. Without `wake`, an idle session
+   * isn't woken: the event waits in its transcript for its next run. Sent after the change is stored, so a crash between
+   * the two loses the event, not the change.
+   */
+  private async notify(sessions: string[], event: Event, { wake = true } = {}): Promise<void> {
+    const state = await this.state();
+    const draft = { type: "input", content: eventInput(event), entry: { kind: EventEntry.kind, data: event } } as const;
+    for (const id of sessions) {
+      const conversation = await this.open(findSession(state, id).conversation);
+      try {
+        await conversation.submit({ ...draft, whenBusy: "steer", ...(!wake && { whenIdle: "reject" }) }, this.context);
+      } catch (error) {
+        if (!(error instanceof ConversationIdle)) throw error;
+        const message = { role: "user", content: draft.content, timestamp: Date.now() } as const;
+        await conversation.submit({ type: "write", entry: { ...draft.entry, model: [message] } }, this.context);
+      }
+    }
+  }
+
+  /** `status`, when `board.yaml` has it. */
+  private status(status: string): string {
+    if (!this.config.statuses.some((known) => known.name === status)) throw new BoardError(`No status "${status}".`);
+    return status;
   }
 
   /** Creates a conversation for a new session of `agent` working in `sandbox`, inside the caller's commit. */

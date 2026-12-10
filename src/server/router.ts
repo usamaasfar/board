@@ -1,6 +1,7 @@
 import { implement } from "@orpc/server";
 import { contract } from "../contract/index.ts";
-import { type Board, MANAGER } from "./board.ts";
+import { MANAGER } from "../events.ts";
+import type { Board } from "./board.ts";
 
 /** The contract, implemented by `board`; `update` applies `board.yaml` again and returns the board's name. */
 export function router(board: Board, update: () => Promise<string>) {
@@ -10,9 +11,11 @@ export function router(board: Board, update: () => Promise<string>) {
     update: os.update.handler(async () => ({ name: await update() })),
     task: {
       show: os.task.show.handler(({ input }) => board.task(input.id)),
-      create: os.task.create.handler(({ input }) => board.createTask(input.title, input.description)),
+      create: os.task.create.handler(({ input }) => board.createTask(input.title, input.description, input.status)),
+      update: os.task.update.handler(({ input: { id, ...change } }) => board.updateTask(id, change)),
+      delete: os.task.delete.handler(({ input }) => board.deleteTasks(input.ids)),
       assign: os.task.assign.handler(({ input }) => board.assignTask(input.id, input.to, input.sandbox, input.thread)),
-      move: os.task.move.handler(({ input }) => board.moveTask(input.id, input.status)),
+      unassign: os.task.unassign.handler(({ input }) => board.unassignTask(input.id, input.from)),
     },
     session: {
       watch: os.session.watch.handler(({ input, signal }) => board.watchSession(input.id, signal)),

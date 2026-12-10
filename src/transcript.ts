@@ -9,6 +9,7 @@ import {
   UserEntry,
 } from "@earendil-works/pi-durable";
 import type { ConversationView } from "./contract/index.ts";
+import { EventEntry, MANAGER } from "./events.ts";
 
 export interface ToolCall {
   kind: "tool";
@@ -23,8 +24,8 @@ export interface ToolCall {
 }
 
 export type Item =
-  /** What the session was sent; `at` is epoch ms. */
-  | { kind: "input"; text: string; at: number }
+  /** What the session was sent: by whom, about what (`t-7`, `api/23`), and when, in epoch ms. */
+  | { kind: "input"; by: string; where?: string; text: string; at: number }
   /** `since` (epoch ms) is set while the model is still thinking. */
   | { kind: "thinking"; text: string; since?: number }
   | { kind: "text"; text: string }
@@ -82,8 +83,11 @@ export function transcript(view: ConversationView): Transcript {
   for (const entry of view.entries) {
     const message = entry.model?.[0] as Message | undefined;
     if (CompactionEntry.is(entry)) items.push({ kind: "compacted" });
-    else if (UserEntry.is(entry) && message?.role === "user")
-      items.push({ kind: "input", text: textOf(message.content), at: message.timestamp });
+    else if (EventEntry.is(entry) && message?.role === "user") {
+      const { by, where, text } = entry.data;
+      items.push({ kind: "input", by, where, text, at: message.timestamp });
+    } else if (UserEntry.is(entry) && message?.role === "user")
+      items.push({ kind: "input", by: MANAGER, text: textOf(message.content), at: message.timestamp });
     else if (AssistantEntry.is(entry) && message?.role === "assistant") assistant(message, false);
     else if (ToolResultEntry.is(entry) && message?.role === "toolResult") result(message);
   }
