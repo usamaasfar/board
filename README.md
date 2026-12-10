@@ -161,7 +161,7 @@ servers, custom tools, budgets and limits, or agents picking their own tasks.
 
 ```bash
 bun install        # needs Bun 1.4.5 or later
-bun board start    # the board from source, beside an installed `board`: its data stays in the repo's .board/
+bun board start    # board-dev.yaml from source, beside an installed `board`: its data stays in the repo's .board/
 bun typecheck
 bun format
 bun knip           # unused files, exports and dependencies

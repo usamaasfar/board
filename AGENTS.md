@@ -70,8 +70,9 @@ docs/               project memory (gitignored): vision, architecture, config, c
 - **Write idiomatic, minimal code.** Change the part that owns the behavior. Don't add parallel paths or
   abstractions for one caller. Replace what a change makes obsolete instead of keeping both.
 - **Test for real** against a running board (`bun board restart` after server changes; the log is
-  `.board/server.log`). `bun board` runs in its own home, the repo's `.board`, beside the installed `board`. Use a scratch
-  repo for anything that merges or pushes.
+  `.board/server.log`). `bun board` runs `board-dev.yaml` (cheap models, small sandboxes) in its own home, the repo's
+  `.board`, beside the installed `board` running `board.yaml`, the team that builds board. Use a scratch repo for
+  anything that merges or pushes.
 - **Write blunt code** (`.agents/skills/blunt-code`): do the obvious thing, let git, Pi Durable and the VM refuse
   what they refuse, and refuse only what can't mean anything. The manager checks before it acts.
 - **TUI choices marked `// Design:`** were settled with the user. Keep those comments next to the code, and don't change

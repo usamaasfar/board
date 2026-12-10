@@ -10,9 +10,12 @@ import { home, nameTakenBy, taken } from "../paths.ts";
 import { cancelled, Screen } from "./screen.ts";
 import { launch, runningBoard, stop } from "./server-process.ts";
 
-/** The board a command means: the path given, else the running board, else the `board.yaml` here. */
+/**
+ * The board a command means: the path given, else the running board, else `BOARD_FILE` (`bun board` sets it to
+ * `board-dev.yaml`), else the `board.yaml` here.
+ */
 export async function boardPath(path: string | undefined): Promise<string> {
-  return path ?? (await runningBoard())?.file ?? ".";
+  return path ?? (await runningBoard())?.file ?? process.env.BOARD_FILE ?? ".";
 }
 
 /**

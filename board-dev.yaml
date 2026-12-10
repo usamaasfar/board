@@ -1,0 +1,41 @@
+name: board-dev
+cwd: . # the repo agents work on, relative to this file
+
+# The board `bun board` runs: for trying changes to board itself, beside the real board in board.yaml. Cheap models,
+# small sandboxes; its data stays in the repo's .board/.
+agents:
+  tester:
+    model: opencode-go/deepseek-v4.1-flash
+    thinking: low
+    mcp: [context7]
+    skills: [review]
+    pages:
+      notes: write
+    role: |
+      Test agent for trying board. Reads and runs harmless commands, and does what the task asks within them.
+    instructions: [instructions/tester] # a page on the dev board; until it's written, the agent runs without it
+
+tasks:
+  statuses:
+    todo:
+      description: Not started.
+      kind: todo
+    doing:
+      description: A session is on it.
+      kind: working
+    done:
+      description: Finished.
+      kind: completed
+
+channels:
+  general:
+    description: Everything else.
+
+mcp:
+  context7:
+    url: https://mcp.context7.com/mcp/oauth
+
+sandboxes:
+  small:
+    image: node:24
+    resources: { cpus: 1, memory: 1GiB, disk: 4GiB }
