@@ -7,6 +7,7 @@ agents:
     model: openai-codex/gpt-6.2-sol
     thinking: high
     mcp: [context7]
+    skills: [principle-imp, principle-bug, blunt-code]
     pages:
       docs: write
       notes: write
