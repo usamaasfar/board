@@ -1,7 +1,8 @@
 name: Release
 
-# Push a tag: `git tag v0.1.0-alpha.1 && git push --tags`. The tag is the version; package.json stays 0.0.0, so nothing
-# commits to main. A version with a `-` is a pre-release, which install.sh skips once a full release exists.
+# Push a tag: `git tag v0.1.0-alpha.1 && git push --tags`. The tag is the version: this job writes it into package.json
+# before building, and commits nothing, so package.json stays 0.0.0 on main. A version with a `-` is a pre-release,
+# which install.sh skips once a full release exists.
 on:
   push:
     tags: ["v*"]
@@ -19,13 +20,13 @@ jobs:
         with:
           bun-version: "1.4.5"
       - run: bun install --frozen-lockfile
+      - name: Version from the tag
+        run: bun pm pkg set version="${GITHUB_REF_NAME#v}"
       - run: bun run format:check
       - run: bun run typecheck
       - run: bun run knip
       # Bun compiles for every platform from one machine; microsandbox's runtime for each comes from npm.
-      - env:
-          BOARD_VERSION: ${{ github.ref_name }}
-        run: |
+      - run: |
           bun run build darwin-arm64
           bun run build linux-x64
           bun run build linux-arm64
