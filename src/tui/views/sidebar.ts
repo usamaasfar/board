@@ -1,6 +1,7 @@
 import type { Agent, Board, Channel, Status, Template } from "../../contract/index.ts";
+import { pageNode, pagesUnder } from "../../pages.ts";
 import { theme } from "../../theme.ts";
-import { isSkill, pageNode, pagesUnder, sandboxesOf, sandboxState, sessionsOf, tasksOf, threadsOf } from "../data.ts";
+import { isSkill, sandboxesOf, sandboxState, sessionsOf, tasksOf, threadsOf } from "../data.ts";
 import type { Column } from "../frame.ts";
 import { inView } from "../frame.ts";
 import { author, icons, invert, sandboxIcon, statusGlyph } from "../style.ts";

@@ -25,7 +25,7 @@ export function threadList(threads: Thread[], selected: number, focused: boolean
 }
 
 /**
- * A thread's messages, live, under its address, with a line for each subscriber at work; the channel's description
+ * A thread's messages, live, under its address, with a line for each member at work; the channel's description
  * while it has no thread.
  */
 export function threadDetail(
@@ -52,9 +52,9 @@ export function threadDetail(
   });
 }
 
-/** The thread's subscribers working on a run now. */
+/** The thread's members working on a run now. */
 function working(thread: Thread, busy: Set<string>): string[] {
-  return thread.subscribers.filter((session) => busy.has(session));
+  return thread.members.filter((session) => busy.has(session));
 }
 
 function about(channel: Channel, width: number): string[] {
@@ -69,10 +69,10 @@ function about(channel: Channel, width: number): string[] {
 }
 
 /**
- * Messages like Slack, for threads and task comments: every author as `◆ name  time`, a few minutes of one author
+ * Messages like Slack, for threads: every author as `◆ name  time`, a few minutes of one author
  * under one header, and a divider between days.
  */
-export function conversation(messages: Message[], width: number): string[] {
+function conversation(messages: Message[], width: number): string[] {
   const lines: string[] = [];
   const first = messages[0];
   const spansDays = messages.some((message) => first && !sameDay(message.at, first.at));

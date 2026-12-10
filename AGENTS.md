@@ -67,6 +67,8 @@ docs/               project memory (gitignored): vision, architecture, config, c
   abstractions for one caller. Replace what a change makes obsolete instead of keeping both.
 - **Test for real** against a running board (`bun board restart` after server changes; the log is
   `~/.board/server.log`). Use a scratch repo for anything that merges or pushes.
+- **Write blunt code** (`.agents/skills/blunt-code`): do the obvious thing, let git, Pi Durable and the VM refuse
+  what they refuse, and refuse only what can't mean anything. The manager checks before it acts.
 - **TUI choices marked `// Design:`** were settled with the user. Keep those comments next to the code, and don't change
   those choices without asking.
 - **Follow `CLAUDE.md`:** never attribute work to Claude or Anthropic.

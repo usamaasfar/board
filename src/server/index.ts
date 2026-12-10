@@ -6,23 +6,24 @@ import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import type { McpClient } from "@earendil-works/pi-mcp";
 import { ORPCError } from "@orpc/server";
 import { RPCHandler } from "@orpc/server/fetch";
-import { loadConfig, loadEnv } from "../config.ts";
+import { type Config, ConfigError, loadConfig, loadEnv, type McpServer } from "../config.ts";
 import { connectMcp } from "../mcp.ts";
 import { loadModels, modelProblems } from "../models.ts";
-import { PAGES_EXTENSION, SKILLS_EXTENSION } from "../pages.ts";
+import { SKILLS_EXTENSION } from "../pages.ts";
 import { home, project } from "../paths.ts";
 import { Board } from "./board.ts";
 import { BoardError } from "./errors.ts";
-import { boardTools } from "./extensions/board.ts";
+import { boardExtension } from "./extensions/board.ts";
 import { isMcpExtension, mcpExtension } from "./extensions/mcp.ts";
 import { pageTools } from "./extensions/pages.ts";
 import { skillTools } from "./extensions/skills.ts";
+import { taskTools } from "./extensions/tasks.ts";
+import { threadTools } from "./extensions/threads.ts";
+import { Live } from "./live.ts";
 import { lock } from "./lock.ts";
 import { router } from "./router.ts";
 import { Vms } from "./sandbox.ts";
 import { SandboxEnv } from "./sandbox-env.ts";
-
-const PER_AGENT = new Set([PAGES_EXTENSION, SKILLS_EXTENSION]);
 
 /**
  * Runs the board of `file` until the process is told to stop. One server runs per machine. It never asks for anything:
@@ -31,20 +32,33 @@ const PER_AGENT = new Set([PAGES_EXTENSION, SKILLS_EXTENSION]);
 export async function serve(file: string): Promise<void> {
   const context = BACKGROUND_CONTEXT;
   const config = await loadConfig(file);
-  loadEnv(config);
   const models = loadModels();
-  const problems = await modelProblems(models, config.agents);
   const registry = createRegistry();
-  const clients: McpClient[] = [];
-  for (const server of config.mcp) {
-    try {
-      const client = await connectMcp(server);
-      clients.push(client);
-      registry.install(await mcpExtension(server, client));
-    } catch (error) {
-      problems.push(`${server.name}: ${error instanceof Error ? error.message : String(error)}`);
+  const clients = new Map<string, { url: string; client: McpClient }>();
+
+  /** Connects the MCP servers not connected yet (or at a new URL) and installs their tools. Returns what failed. */
+  const connect = async (servers: McpServer[]) => {
+    const problems: string[] = [];
+    for (const server of servers) {
+      if (clients.get(server.name)?.url === server.url) continue;
+      try {
+        const client = await connectMcp(server);
+        registry.install(await mcpExtension(server, client));
+        await clients.get(server.name)?.client.close();
+        clients.set(server.name, { url: server.url, client });
+      } catch (error) {
+        problems.push(`${server.name}: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
-  }
+    return problems;
+  };
+  /** What keeps `config` from running here: its models' sign-ins and its MCP servers. */
+  const check = async (config: Config) => {
+    loadEnv(config);
+    return [...(await modelProblems(models, config.agents)), ...(await connect(config.mcp))];
+  };
+
+  const problems = await check(config);
   if (problems.length) throw new Error(problems.join("\n"));
 
   await mkdir(home.dir, { recursive: true, mode: 0o700 });
@@ -54,24 +68,25 @@ export async function serve(file: string): Promise<void> {
   const { dir, database } = project(config.root);
   await mkdir(dir, { recursive: true });
   registry.install(createCodingTools());
-  const vms = new Vms(config.root, config.templates);
+  const live = new Live(config);
+  const vms = new Vms(config.root, () => live.value.templates);
   // Set before the Harness resumes, which is before any run asks for an environment.
-  let board: Board | undefined;
+  let opened: Board | undefined;
   const harness = await Harness.open(
     await openNodeSqliteStorage(database),
     {
       models,
       registry,
-      // Sessions get MCP, page and skill tools only as their agent lists them (`Board.startSession`).
+      // Sessions get MCP and skill tools only as their agent lists them (`Board.createSession`).
       settings: () => ({
         extensions: registry
           .snapshot()
           .installed()
-          .filter((extension) => !isMcpExtension(extension) && !PER_AGENT.has(extension.name)),
+          .filter((extension) => !isMcpExtension(extension) && extension.name !== SKILLS_EXTENSION),
       }),
-      // A session's sandbox; none for sessions from before sandboxes, whose coding tools then fail.
+      // A session's sandbox; sessions without one have no coding tools.
       env: async ({ conversationId }) => {
-        const sandbox = await board?.sandboxOf(conversationId);
+        const sandbox = await opened?.sandboxOf(conversationId);
         return sandbox && new SandboxEnv(sandbox, () => vms.vm(sandbox));
       },
       onReport: (report) => console.error(`[${report.kind}]`, report.error),
@@ -80,13 +95,29 @@ export async function serve(file: string): Promise<void> {
   );
   // A storage error ends the Harness; exit, and the next `board start` starts a fresh server.
   void harness.closed.then((end) => end.kind === "failed" && process.exit(1));
-  board = await Board.open(harness, config, vms, context);
-  registry.install(boardTools(board));
+  const board = await Board.open(harness, live, vms, context);
+  opened = board;
+  registry.install(boardExtension(board));
+  registry.install(taskTools(board));
+  registry.install(threadTools(board));
   registry.install(pageTools(board));
   registry.install(skillTools(board));
   harness.resume();
 
-  const handler = new RPCHandler(router(board), {
+  // `board update`: `board.yaml` read again and used from now on; any problem leaves the board as it was.
+  const update = async () => {
+    const unchanged = (problems: string[]) =>
+      new BoardError([...problems, "Nothing changed: the board runs on its old board.yaml."].join("\n"));
+    const next = await loadConfig(live.value.file).catch((error) => {
+      throw error instanceof ConfigError ? unchanged(error.problems) : error;
+    });
+    const problems = await check(next);
+    if (problems.length) throw unchanged(problems);
+    live.set(next);
+    return next.name;
+  };
+
+  const handler = new RPCHandler(router(board, update), {
     interceptors: [
       async ({ next }) => {
         try {
@@ -114,7 +145,7 @@ export async function serve(file: string): Promise<void> {
   const stop = async () => {
     await server.stop(true);
     await harness.close(context);
-    await Promise.allSettled(clients.map((client) => client.close()));
+    await Promise.allSettled([...clients.values()].map(({ client }) => client.close()));
     await rm(home.socket, { force: true });
     await rm(home.pid, { force: true });
     process.exit(0);

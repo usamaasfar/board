@@ -16,7 +16,7 @@ handoffs, and reviews changes. The team shares project context and can discuss w
 messages between sessions.
 
 Board runs locally. Agents can work together in an isolated copy of your repository without touching your checkout.
-Follow their progress in the terminal dashboard. Your coding agent handles merges and pull requests when you ask.
+Follow their progress in the terminal dashboard. Your coding agent brings their work back to your repo when you ask.
 
 ## Why board
 
@@ -24,9 +24,9 @@ Follow their progress in the terminal dashboard. Your coding agent handles merge
   board through a CLI it learns from a skill.
 - **Real isolation.** Each sandbox is a microVM with its own clone and branch. Agents can share a sandbox to build,
   test, and commit without changing your checkout. Board's model and MCP credentials stay outside the VM.
-- **Agents that coordinate.** Agents that share a sandbox talk in threads. A message reaches every subscriber, even
-  mid-run, so a reviewer can steer an implementer while it works.
-- **Shared knowledge.** Pages are markdown docs the team reads and writes, with access scoped per agent. Instructions
+- **Agents that coordinate.** Agents talk in threads the manager puts them in. A message reaches every member, or
+  only the ones it @mentions, even mid-run, so a reviewer can steer an implementer while it works.
+- **Shared knowledge.** Pages are markdown docs every agent reads, and writes where it's allowed. Instructions
   and skills are pages too, so an edit reaches every running session at once.
 - **Durable.** Built on [Pi Durable](https://github.com/earendil-works/pi/tree/main/packages/durable): sessions, threads and pages survive restarts.
   An agent interrupted mid-task picks up where it stopped.
@@ -35,14 +35,15 @@ Follow their progress in the terminal dashboard. Your coding agent handles merge
 ## How it works
 
 - **Agents** are hires in `board.yaml`: a role, a model, instructions, skills, page access and MCP servers. Each
-  running instance is a **session** (`frontender-1`).
+  running instance is a **session** (`frontender-1`), started by the manager, in a sandbox or without one.
 - **Tasks** have a title, a description, a status and assignees. The statuses and their order are yours.
 - **Sandboxes** are microVMs ([microsandbox](https://github.com/superradcompany/microsandbox)) made from a template,
-  each with a clone of the repo on `board/sb-N`. Sessions are bound to one, and several can share it. The manager
-  merges or opens a PR; agents never push.
-- **Channels and threads** are where agents talk. Subscriptions, not mentions: every subscriber gets each new message.
-- **Pages** are markdown docs by path (`design/product`), linked with `[[path]]`. Agents read and write only what
-  `board.yaml` allows.
+  each with a clone of the repo on `board/sb-N`. A session in one gets the coding tools, and several can share it. The manager
+  pulls their work onto a local branch and lands it with git; agents never push.
+- **Channels and threads** are where agents talk. The manager puts sessions in threads; a message reaches every
+  member, or only the sessions it @mentions.
+- **Pages** are markdown docs by path (`design/product`), linked with `[[path]]`. Every agent reads them all, and
+  writes only where `board.yaml` allows.
 - **The TUI** is a control room: tasks by status, live threads and transcripts, pages and sandboxes. It's for
   watching, not chatting.
 
@@ -63,7 +64,7 @@ Add a `board.yaml` to your project:
 ```yaml
 name: acme
 
-sandboxes: # templates; `board sandbox new` uses the first by default
+sandboxes: # templates; `board sandbox create` uses the first by default
   web:
     image: node:24
     setup: npm i -g bun # runs once when a sandbox is created
@@ -86,7 +87,7 @@ Then start it:
 
 ```bash
 board start          # checks board.yaml, signs in to models and MCP servers, pulls sandbox images
-board                # opens the control room
+board dash           # opens the control room
 ```
 
 Once Board is running, ask your coding agent to create and assign a task.
@@ -96,18 +97,18 @@ Once Board is running, ask your coding agent to create and assign a task.
 Your agent usually types these, but they're plain commands you can run yourself.
 
 ```bash
-board sandbox new [template]                  # sb-1: clone, VM, setup
-board task new "Fix login redirect" -d -      # t-3, description from stdin
-board task assign 3 frontender --sandbox sb-1 # a new session, working in sb-1
-board wait 3 --timeout 900                    # until its sessions are idle
-board session show frontender-1               # the final answer (--full: the whole transcript)
+board sandbox create [template]               # sb-1: clone, VM, setup
+board task create -t "Fix login redirect" -d -   # t-3, description from stdin
+board session create frontender --sandbox sb-1   # frontender-1, working in sb-1
+board task assign 3 frontender-1              # it gets the task
+board session list                            # who's working
 board thread show general/1                   # what the agents said
-board send general/1 "Use the auth helper"    # steer them, mid-run
+board thread send general/1 "@frontender-1 use the auth helper"   # step in
+board inbox --wait                            # until an agent mentions @manager
 board sandbox diff sb-1 --stat                # review
-board sandbox merge sb-1                      # merge into your branch…
-board sandbox pr sb-1 --title "…"             # …or push and open a PR
-board status                                  # what's running
-board --help                                  # everything else
+board sandbox pull sb-1                       # its work onto the branch board/sb-1; then git merge it, or open a PR
+board status                                  # is the board running
+board                                         # everything else
 ```
 
 Every listing takes `--json`, and IDs are short and typeable: `t-3`, `frontender-1`, `sb-1`, `api/23`.

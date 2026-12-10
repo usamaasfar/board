@@ -1,12 +1,22 @@
 import { mkdir, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
-import { type Conversation, type ConversationId, configure, type Harness, type Tx } from "@earendil-works/pi-durable";
+import {
+  type Conversation,
+  type ConversationId,
+  ConversationIdle,
+  type Cursor,
+  configure,
+  type Harness,
+  LiveDoc,
+  type Tx,
+} from "@earendil-works/pi-durable";
 import type { Config } from "../config.ts";
 import type {
   Agent,
   Board as BoardView,
   ConversationView,
+  Exec,
   Message,
   Page,
   Sandbox,
@@ -15,27 +25,33 @@ import type {
   Task,
   Thread,
 } from "../contract/index.ts";
-import { address, assignment, threadInput } from "../format.ts";
+import {
+  added,
+  assigned,
+  changed,
+  deleted,
+  type Event,
+  EventEntry,
+  eventInput,
+  MANAGER,
+  pushed,
+  removed,
+  threadDeleted,
+  unassigned,
+} from "../events.ts";
+import { address, matches } from "../format.ts";
 import { splitModel } from "../models.ts";
-import { PAGE_PATH, pageExtensions, pageMeta } from "../pages.ts";
+import { PAGE_PATH, pageMeta, SKILLS_EXTENSION } from "../pages.ts";
 import { project } from "../paths.ts";
 import { changes } from "./changes.ts";
 import { BoardError } from "./errors.ts";
 import { mcpExtensionName } from "./extensions/mcp.ts";
 import { watchPath } from "./files.ts";
-import { clone, commitAll, git, isDirty, run } from "./git.ts";
+import { bundle, clone, git } from "./git.ts";
+import type { Live } from "./live.ts";
 import type { Vms } from "./sandbox.ts";
+import { CODING_TOOLS } from "./sandbox-env.ts";
 import { copy, MessageEntry, PageEntry, type State, StateDoc } from "./state.ts";
-
-/** The author of what the user's own coding agent posts. */
-export const MANAGER = "manager";
-
-export interface Assignment {
-  task: Task;
-  sessions: Session[];
-  /** The thread that carried the assignment, if any. */
-  thread?: string;
-}
 
 /** The board's operations, over one open Harness. */
 export class Board {
@@ -44,15 +60,19 @@ export class Board {
 
   private constructor(
     private readonly harness: Harness,
-    private readonly config: Config,
+    private readonly live: Live<Config>,
     private readonly vms: Vms,
     private readonly context: Context,
   ) {}
 
-  /** Opens the board, creating its state on first use. */
-  static async open(harness: Harness, config: Config, vms: Vms, context: Context): Promise<Board> {
+  /** Opens the board, creating its state on first use. `config` is `board.yaml` as loaded, kept current by updates. */
+  static async open(harness: Harness, config: Live<Config>, vms: Vms, context: Context): Promise<Board> {
     await harness.commit((tx) => tx.doc(StateDoc), context);
     return new Board(harness, config, vms, context);
+  }
+
+  private get config(): Config {
+    return this.live.value;
   }
 
   /** The board now, then again after every change. A session is busy while its conversation has live tasks. */
@@ -61,9 +81,10 @@ export class Board {
     if (!state) return;
     const graph = await this.harness.watchTaskGraph(this.context);
     const running = this.vms.watch();
-    const { name, cwd, statuses, agents, channels, templates } = this.config;
+    const config = this.live.watch();
 
-    for await (const _ of changes([state, graph, running], signal)) {
+    for await (const _ of changes([state, graph, running, config], signal)) {
+      const { name, cwd, statuses, agents, channels, templates } = config.value;
       const { tasks, sessions, sandboxes, threads, pages } = state.value;
       const working = new Set(Object.values(graph.value.tasks).map((task) => task.conversationId as number));
       const busy = sessions.filter((session) => working.has(session.conversation)).map((session) => session.id);
@@ -85,7 +106,7 @@ export class Board {
     return findTask(await this.state(), this.taskId(id));
   }
 
-  async createTask(title: string, description: string): Promise<Task> {
+  async createTask(title: string, description: string, status?: string): Promise<Task> {
     return this.harness.commit(async (tx) => {
       const state = await tx.doc(StateDoc);
       const now = Date.now();
@@ -93,7 +114,7 @@ export class Board {
         id: `t-${++state.last.task}`,
         title,
         description,
-        status: this.config.statuses[0]?.name ?? "backlog",
+        status: status === undefined ? (this.config.statuses[0]?.name ?? "backlog") : this.status(status),
         assignees: [],
         createdAt: now,
         updatedAt: now,
@@ -103,55 +124,100 @@ export class Board {
     }, this.context);
   }
 
-  async moveTask(id: string, status: string): Promise<Task> {
-    if (!this.config.statuses.some((known) => known.name === status)) throw new BoardError(`No status "${status}".`);
-    return this.harness.commit(async (tx) => {
+  /** Changes a task's title, description or status; its assignees hear what changed. */
+  async updateTask(id: string, change: Partial<Pick<Task, "title" | "description" | "status">>): Promise<Task> {
+    if (change.status !== undefined) this.status(change.status);
+    const { task, event } = await this.harness.commit(async (tx) => {
       const task = findTask(await tx.doc(StateDoc), this.taskId(id));
-      Object.assign(task, { status, updatedAt: Date.now() });
-      return copy(task);
+      const before = copy(task);
+      Object.assign(task, change);
+      const event = changed(before, task);
+      if (event) task.updatedAt = Date.now();
+      return { task: copy(task), event };
     }, this.context);
+    if (event) await this.notify(task.assignees, event);
+    return task;
+  }
+
+  /** Deletes tasks for good; their ids aren't reused. Their assignees hear of it. */
+  async deleteTasks(ids: string[]): Promise<Task[]> {
+    const tasks = await this.harness.commit(async (tx) => {
+      const state = await tx.doc(StateDoc);
+      const tasks = ids.map((id) => copy(findTask(state, this.taskId(id))));
+      state.tasks = state.tasks.filter((task) => !tasks.some((gone) => gone.id === task.id));
+      return tasks;
+    }, this.context);
+    for (const task of tasks) await this.notify(task.assignees, deleted(task), { wake: false });
+    return tasks;
+  }
+
+  /** Assigns a task to sessions; each gets it in full, with `thread` when it has the context, and joins it. */
+  async assignTask(id: string, sessions: string[], thread?: string): Promise<Task> {
+    const { task, where } = await this.harness.commit(async (tx) => {
+      const state = await tx.doc(StateDoc);
+      const task = findTask(state, this.taskId(id));
+      for (const session of sessions) findSession(state, session);
+      const context = thread === undefined ? undefined : findThread(state, thread);
+      task.assignees = unique([...task.assignees, ...sessions]);
+      task.updatedAt = Date.now();
+      if (context) context.members = unique([...context.members, ...sessions]);
+      return copy({ task, where: context && address(context) });
+    }, this.context);
+    await this.notify(unique(sessions), assigned(task, where));
+    return task;
   }
 
   /**
-   * Assigns a task to sessions, and to agents, which start new sessions. New sessions work in `sandbox`, else where the
-   * named sessions work. The assignment goes out in `thread` when given, or in a new `general` thread when two or more
-   * sessions share the sandbox, subscribing them all; otherwise straight to each session.
+   * A new session of `agent`, idle until it gets work. In `sandbox` it has the coding tools, run in that VM; without
+   * one it has none, only the board's tools, skills and MCP servers.
    */
-  async assignTask(id: string, to: string[], sandbox?: string, thread?: string): Promise<Assignment> {
-    const { task, sessions, team } = await this.harness.commit(async (tx) => {
+  async createSession(name: string, sandbox?: string): Promise<Session> {
+    const agent = this.agent(name);
+    return this.harness.commit(async (tx) => {
+      const state = await tx.doc(StateDoc);
+      const box = sandbox === undefined ? undefined : findSandbox(state, sandbox);
+      const [provider, modelId] = splitModel(agent.model);
+      const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
+      await configure(tx, conversation.id, {
+        model: { provider, modelId },
+        extensions: {
+          add: [
+            ...(agent.skills.length ? [{ name: SKILLS_EXTENSION }] : []),
+            ...agent.mcp.map((server) => ({ name: mcpExtensionName(server) })),
+          ],
+          ...(!box && { remove: [{ name: CODING_TOOLS }] }),
+        },
+        thinkingLevel: agent.thinking,
+        // Instructions from pages are a prompt section instead, read again on every request.
+        ...(typeof agent.instructions === "string" && { instructions: agent.instructions }),
+        ...(box && { cwd: box.path }),
+      });
+      const number = (state.last.sessions[agent.name] ?? 0) + 1;
+      state.last.sessions[agent.name] = number;
+      const session: Session = {
+        id: `${agent.name}-${number}`,
+        agent: agent.name,
+        conversation: conversation.id,
+        ...(box && { sandbox: box.id }),
+        startedAt: Date.now(),
+      };
+      state.sessions.push(session);
+      return copy(session);
+    }, this.context);
+  }
+
+  /** Takes sessions off a task; the sessions stay, and hear of it. */
+  async unassignTask(id: string, from: string[]): Promise<Task> {
+    const task = await this.harness.commit(async (tx) => {
       const state = await tx.doc(StateDoc);
       const task = findTask(state, this.taskId(id));
-      if (thread !== undefined) this.locate(state, thread);
-      const targets = unique(to).map(
-        (name) => state.sessions.find((session) => session.id === name) ?? this.agent(name),
-      );
-      const existing = targets.filter((target) => "conversation" in target);
-      const stray = existing.find((session) => !session.sandbox);
-      if (stray) throw new BoardError(`${stray.id} is from before sandboxes and can't work. Assign its agent instead.`);
-
-      const home = sandbox ?? existing[0]?.sandbox;
-      const other = existing.find((session) => session.sandbox !== home);
-      if (other) throw new BoardError(`${other.id} works in ${other.sandbox}, not ${home}.`);
-      if (home === undefined)
-        throw new BoardError("Name a sandbox: --sandbox sb-4, or create one with `board sandbox new [template]`.");
-      const box = findSandbox(state, home);
-
-      const sessions: Session[] = [];
-      for (const target of targets)
-        sessions.push("conversation" in target ? target : await this.startSession(tx, state, target, box));
-      task.assignees = unique([...task.assignees, ...sessions.map((session) => session.id)]);
+      for (const session of from) findSession(state, session);
+      task.assignees = task.assignees.filter((session) => !from.includes(session));
       task.updatedAt = Date.now();
-      const neighbors = state.sessions.filter((session) => session.sandbox === home);
-      const team = unique([...sessions, ...neighbors].map((session) => session.id));
-      return copy({ task, sessions, team });
+      return copy(task);
     }, this.context);
-
-    const text = assignment(task, sessions);
-    if (thread === undefined && team.length < 2) {
-      for (const session of sessions) await this.submit(session, text);
-      return { task, sessions };
-    }
-    return { task, sessions, thread: await this.send(MANAGER, thread ?? "general", text, team) };
+    await this.notify(from, unassigned(task), { wake: false });
+    return task;
   }
 
   /**
@@ -210,6 +276,32 @@ export class Board {
     await (await this.open(findSession(await this.state(), id).conversation)).abort(this.context);
   }
 
+  /**
+   * Goes on with the session's last run where it stopped, when it ended without an answer: stopped, a model error, a
+   * crash, a turn limit. Anything else has nothing to resume.
+   */
+  async resumeSession(id: string): Promise<void> {
+    const conversation = await this.open(findSession(await this.state(), id).conversation);
+    const live = await this.harness.snapshot(LiveDoc, conversation.id, this.context);
+    if (live?.run) throw new BoardError(`${id} is working.`);
+    if (!live?.runFailure) throw new BoardError(`${id} has nothing to resume: its last run answered.`);
+    await conversation.submit({ type: "continue" }, this.context);
+  }
+
+  /** Waits for Pi Durable to delete conversations (earendil-works/pi#12562). */
+  async deleteSession(): Promise<void> {
+    throw new BoardError("Deleting sessions isn't supported yet.");
+  }
+
+  /** A page of a session's transcript, as a view: page 1 is the newest `size` entries and the live state. */
+  async sessionPage(id: string, page = 1, size = 50): Promise<ConversationView> {
+    const conversation = await this.open(findSession(await this.state(), id).conversation);
+    const watch = await conversation.watch(this.context, { min: page * size });
+    const view = watch.value;
+    await watch.stop();
+    return { ...view, entries: view.entries.slice(0, -((page - 1) * size) || undefined) };
+  }
+
   /** A session's transcript now, then again after every change. Checks the session before the stream starts. */
   async watchSession(id: string, signal?: AbortSignal): Promise<AsyncGenerator<ConversationView>> {
     const conversation = await this.open(findSession(await this.state(), id).conversation);
@@ -226,71 +318,134 @@ export class Board {
     return session;
   }
 
-  /**
-   * Posts `text` to a thread (`api/23`, `23`) or to a new thread in a channel (`api`), and returns the thread's address.
-   * The `subscribe` sessions, and the author when it's a session, follow the thread from now on. Every subscriber but
-   * the author gets the message as input: it starts a run, or steers the one under way.
-   */
-  async send(author: string, to: string, text: string, subscribe: string[] = []): Promise<string> {
+  /** Starts a thread in `channel` with the manager's first message; `members` are in it from the start. */
+  async createThread(channel: string, text: string, members: string[] = []): Promise<string> {
+    const name = channel.replace(/^#/, "");
+    if (!this.config.channels.some((known) => known.name === name)) throw new BoardError(`No channel "${channel}".`);
     const { thread, recipients } = await this.harness.commit(async (tx) => {
       const state = await tx.doc(StateDoc);
-      for (const id of subscribe) findSession(state, id);
+      for (const id of members) findSession(state, id);
+      const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
       const now = Date.now();
-      const found = this.locate(state, to);
-      if ("channel" in found) {
-        const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
-        state.threads.push({
-          id: ++state.last.thread,
-          channel: found.channel,
-          conversation: conversation.id,
-          subscribers: [],
-          preview: text.replace(/\s+/g, " ").trim().slice(0, 100),
-          messages: 0,
-          createdAt: now,
-          updatedAt: now,
-        });
-      }
+      state.threads.push({
+        id: ++state.last.thread,
+        channel: name,
+        conversation: conversation.id,
+        members: unique(members),
+        preview: text.replace(/\s+/g, " ").trim().slice(0, 100),
+        messages: 0,
+        createdAt: now,
+        updatedAt: now,
+      });
       // The draft just pushed, not the plain object: only changes to drafts are recorded.
-      const thread = "thread" in found ? found.thread : (state.threads.at(-1) as Thread);
-      await tx.appendEntry(MessageEntry, thread.conversation as ConversationId, { data: { author, text, at: now } });
-      thread.messages++;
-      thread.updatedAt = now;
-      const authors = state.sessions.some((session) => session.id === author) ? [author] : [];
-      thread.subscribers = unique([...thread.subscribers, ...subscribe, ...authors]);
-      const recipients = state.sessions.filter((s) => s.id !== author && thread.subscribers.includes(s.id));
-      return copy({ thread, recipients });
+      const thread = state.threads.at(-1) as Thread;
+      return copy({ thread, recipients: await post(tx, thread, MANAGER, text) });
     }, this.context);
-
-    const input = threadInput(address(thread), author, text);
-    for (const session of recipients) await this.submit(session, input);
+    await this.notify(recipients, { type: "message", by: MANAGER, where: address(thread), text });
     return address(thread);
   }
 
-  /** Makes `session` follow a thread, or stop following it; returns the thread's address. */
-  async subscribe(to: string, session: string, follow: boolean): Promise<string> {
-    return this.harness.commit(async (tx) => {
-      const state = await tx.doc(StateDoc);
-      findSession(state, session);
-      const thread = this.thread(state, to);
-      const others = thread.subscribers.filter((id) => id !== session);
-      thread.subscribers = follow ? [...others, session] : others;
-      return address(thread);
+  /** Posts `text` in a thread (`api/23`, `23`) as `author`: the manager, or a session in it. See `post`. */
+  async send(author: string, to: string, text: string): Promise<string> {
+    const { thread, recipients } = await this.harness.commit(async (tx) => {
+      const thread = findThread(await tx.doc(StateDoc), to);
+      if (author !== MANAGER && !thread.members.includes(author))
+        throw new BoardError(`${author} isn't in ${address(thread)}.`);
+      return copy({ thread, recipients: await post(tx, thread, author, text) });
     }, this.context);
+    await this.notify(recipients, { type: "message", by: author, where: address(thread), text });
+    return address(thread);
   }
 
-  /** A thread's newest messages, oldest first. */
-  async messages(to: string, limit = 50): Promise<Message[]> {
-    const thread = this.thread(await this.state(), to);
-    const page = await (await this.open(thread.conversation)).entries({}, limit, undefined, this.context);
-    return page.items
+  /** Adds sessions to a thread; each hears of it. */
+  async assignThread(to: string, sessions: string[]): Promise<Thread> {
+    const thread = await this.harness.commit(async (tx) => {
+      const state = await tx.doc(StateDoc);
+      for (const id of sessions) findSession(state, id);
+      const thread = findThread(state, to);
+      thread.members = unique([...thread.members, ...sessions]);
+      return copy(thread);
+    }, this.context);
+    // Being added doesn't start work: the next message in the thread does.
+    await this.notify(sessions, added(thread), { wake: false });
+    return thread;
+  }
+
+  /** Takes sessions out of a thread; each hears of it. */
+  async unassignThread(to: string, sessions: string[]): Promise<Thread> {
+    const thread = await this.harness.commit(async (tx) => {
+      const state = await tx.doc(StateDoc);
+      for (const id of sessions) findSession(state, id);
+      const thread = findThread(state, to);
+      thread.members = thread.members.filter((id) => !sessions.includes(id));
+      return copy(thread);
+    }, this.context);
+    await this.notify(sessions, removed(thread), { wake: false });
+    return thread;
+  }
+
+  /** Deletes a thread and its messages; its number isn't reused. Its members hear of it. */
+  async deleteThread(to: string): Promise<Thread> {
+    const thread = await this.harness.commit(async (tx) => {
+      const state = await tx.doc(StateDoc);
+      const thread = copy(findThread(state, to));
+      state.threads = state.threads.filter((known) => known.id !== thread.id);
+      return thread;
+    }, this.context);
+    await this.notify(thread.members, threadDeleted(thread), { wake: false });
+    return thread;
+  }
+
+  /** A thread by address: `api/23`, `#api/23` or `23`. */
+  async thread(to: string): Promise<Thread> {
+    return findThread(await this.state(), to);
+  }
+
+  /** A page of a thread's messages, oldest first: page 1 is the newest `size`, page 2 the ones before. */
+  async messages(to: string, page = 1, size = 50): Promise<{ thread: Thread; messages: Message[] }> {
+    const thread = findThread(await this.state(), to);
+    const newest = await (await this.open(thread.conversation)).entries({}, page * size, undefined, this.context);
+    const messages = newest.items
+      .slice((page - 1) * size)
       .filter(MessageEntry.is)
       .map((entry) => entry.data)
       .reverse();
+    return { thread, messages };
+  }
+
+  /**
+   * Messages where every word of `query` appears and that others wrote mentioning `mentioning` (`manager`), each when
+   * given; newest first, in `threads` (addresses) or in every thread.
+   */
+  async search(
+    query?: string,
+    threads?: string[],
+    mentioning?: string,
+  ): Promise<{ thread: string; message: Message }[]> {
+    const state = await this.state();
+    const scope = threads === undefined ? state.threads : threads.map((to) => findThread(state, to));
+    const found: { thread: string; message: Message }[] = [];
+    for (const thread of scope) {
+      const conversation = await this.open(thread.conversation);
+      let cursor: Cursor | undefined;
+      do {
+        const page = await conversation.entries({}, 500, cursor, this.context);
+        for (const entry of page.items.filter(MessageEntry.is))
+          if (
+            (query === undefined || matches(entry.data.text, query)) &&
+            (mentioning === undefined ||
+              (entry.data.author !== mentioning && mentions(entry.data.text).includes(mentioning)))
+          )
+            found.push({ thread: address(thread), message: entry.data });
+        cursor = page.next;
+      } while (cursor);
+    }
+    return found.toSorted((a, b) => b.message.at - a.message.at);
   }
 
   /** A thread's newest messages now, then again after every message. Checks the thread before the stream starts. */
   async watchThread(to: string, signal?: AbortSignal): Promise<AsyncGenerator<Message[]>> {
-    const conversation = await this.open(this.thread(await this.state(), to).conversation);
+    const conversation = await this.open(findThread(await this.state(), to).conversation);
     const watch = await conversation.watch(this.context);
     return (async function* () {
       for await (const _ of changes([watch], signal)) {
@@ -305,6 +460,15 @@ export class Board {
     return { page, text: await this.pageText(page) };
   }
 
+  /** Pages under `under` (every page when absent) where every word of `query` is in the path, title or text. */
+  async searchPages(query: string, under?: string): Promise<Page[]> {
+    const pages = (await this.state()).pages.filter((page) => under === undefined || page.path.startsWith(`${under}/`));
+    const found: Page[] = [];
+    for (const page of pages)
+      if (matches(`${page.path}\n${page.title}\n${await this.pageText(page)}`, query)) found.push(page);
+    return found;
+  }
+
   /** A page's text now, then again after every edit. Checks the page before the stream starts. */
   async watchPage(path: string, signal?: AbortSignal): Promise<AsyncGenerator<string>> {
     const conversation = await this.open(findPage(await this.state(), path).conversation);
@@ -316,11 +480,8 @@ export class Board {
     })();
   }
 
-  /**
-   * Creates the page at `path`, or saves a new version of it, as `by` (a session id or the manager). `text` is the new
-   * text, or a change to the newest one, made in the same commit so a concurrent edit can't be lost.
-   */
-  async writePage(by: string, path: string, text: string | ((current: string) => string)): Promise<Page> {
+  /** Creates the page at `path`, or saves `text` as its new version, as `by`: a session id or the manager. */
+  async writePage(by: string, path: string, text: string): Promise<Page> {
     if (!PAGE_PATH.test(path))
       throw new BoardError(`"${path}" isn't a page path: lowercase letters, digits and dashes, joined by /.`);
     return this.harness.commit(async (tx) => {
@@ -332,7 +493,6 @@ export class Board {
         state.pages.push({
           path,
           title: path,
-          links: [],
           conversation: conversation.id,
           createdBy: by,
           editedBy: by,
@@ -343,22 +503,41 @@ export class Board {
         page = state.pages.at(-1) as Page;
         state.pages.sort((a, b) => a.path.localeCompare(b.path));
       }
-      const conversationId = page.conversation as ConversationId;
-      let next = text;
-      if (typeof next === "function") {
-        const newest = (await tx.scanEntries({ conversationId }, 1)).items.find(PageEntry.is);
-        next = next(newest?.data.text ?? "");
-      }
-      await tx.appendEntry(PageEntry, conversationId, { data: { text: next, by, at: now } });
-      const { description, ...meta } = pageMeta(path, next);
-      delete page.description;
-      Object.assign(page, meta, description && { description }, { editedBy: by, editedAt: now });
-      return copy(page);
+      return save(tx, page, by, text);
     }, this.context);
   }
 
-  /** Removes a page from the board; its versions stay in storage. The pages under it stay. */
-  async removePage(path: string): Promise<void> {
+  /**
+   * Replaces text in a page, like a coding agent's edit tool: each `old` must appear exactly once in the page as it
+   * is, and edits mustn't overlap. All of them are one version, read and saved in one commit, or none is.
+   */
+  async editPage(by: string, path: string, edits: { old: string; new: string }[]): Promise<Page> {
+    return this.harness.commit(async (tx) => {
+      const state = await tx.doc(StateDoc);
+      const page = findPage(state, path);
+      const conversationId = page.conversation as ConversationId;
+      const text = (await tx.scanEntries({ conversationId }, 1)).items.find(PageEntry.is)?.data.text ?? "";
+      const order = edits
+        .map((edit) => {
+          const count = edit.old ? text.split(edit.old).length - 1 : 0;
+          if (count !== 1)
+            throw new BoardError(`"${edit.old}" appears ${count} times in ${path}; it must appear once.`);
+          return { ...edit, at: text.indexOf(edit.old) };
+        })
+        .toSorted((a, b) => a.at - b.at);
+      let next = "";
+      let from = 0;
+      for (const edit of order) {
+        if (edit.at < from) throw new BoardError(`Edits overlap at "${edit.old}".`);
+        next += text.slice(from, edit.at) + edit.new;
+        from = edit.at + edit.old.length;
+      }
+      return save(tx, page, by, next + text.slice(from));
+    }, this.context);
+  }
+
+  /** Deletes a page from the board, its versions too once Pi Durable deletes conversations. The pages under it stay. */
+  async deletePage(path: string): Promise<void> {
     await this.harness.commit(async (tx) => {
       const state = await tx.doc(StateDoc);
       findPage(state, path);
@@ -377,53 +556,73 @@ export class Board {
     return watchPath(findSandbox(await this.state(), id).path, path, signal);
   }
 
-  /** What a sandbox changed since it started: commits, uncommitted work and new files. */
-  async diff(id: string, stat: boolean): Promise<string> {
+  /** What a sandbox changed since it started: commits, uncommitted work and new files; only `paths` when given. */
+  async diff(id: string, paths: string[], stat: boolean): Promise<string> {
     const sandbox = findSandbox(await this.state(), id);
     // Records new files as intended to be added, so the diff shows them; nothing is staged.
-    await git(sandbox.path, "add", "--all", "--intent-to-add");
-    const diff = await git(sandbox.path, "diff", ...(stat ? ["--stat"] : []), sandbox.base);
+    await this.vms.git(sandbox, "add", "--all", "--intent-to-add");
+    const diff = await this.vms.git(sandbox, "diff", ...(stat ? ["--stat"] : []), sandbox.base, "--", ...paths);
     return diff.trimEnd() || "No changes.";
   }
 
-  /**
-   * Commits a sandbox's pending work on its branch, then merges the branch into the branch checked out in `cwd`.
-   * Refuses while its sessions work and when `cwd` has changes; on a conflict, nothing changes in `cwd`.
-   */
-  async merge(id: string, message?: string): Promise<string> {
-    return this.serially(async () => {
-      const sandbox = await this.idleSandbox(id);
-      const { cwd } = this.config;
-      if (await isDirty(cwd)) throw new BoardError(`${cwd} has uncommitted changes. Commit or stash them first.`);
-      await commitAll(sandbox.path, message ?? `Work from ${sandbox.id}`);
-      const into = (await git(cwd, "branch", "--show-current")).trim() || "HEAD";
-      await git(cwd, "fetch", "--quiet", sandbox.path, `+${sandbox.branch}:${sandbox.branch}`);
-      try {
-        await git(cwd, "merge", "--no-ff", "--message", `Merge ${sandbox.branch}`, sandbox.branch);
-      } catch {
-        await git(cwd, "merge", "--abort").catch(() => {});
-        throw new BoardError(
-          `${sandbox.branch} conflicts with ${into}; nothing changed. Merge ${into} into ${sandbox.branch} in ${sandbox.id} (or have its sessions do it), then merge again.`,
-        );
-      }
-      return `Merged ${sandbox.branch} into ${into}.`;
-    });
+  /** Runs `command` in the sandbox's VM, in its clone: output as it comes, then the exit code. `signal` kills it. */
+  async exec(id: string, command: string, signal?: AbortSignal): Promise<AsyncGenerator<Exec>> {
+    return this.vms.run(findSandbox(await this.state(), id), command, signal);
   }
 
   /**
-   * Commits a sandbox's pending work, pushes its branch to `origin` of `cwd` with the user's credentials, and opens a
-   * pull request with `gh`. Returns its URL. Refuses while its sessions work.
+   * Brings a sandbox's work to its branch in `cwd` (`board/sb-4`): commits what's pending in the sandbox, then fetches
+   * the branch, fast-forward only. Git refuses when the branch is checked out in `cwd`; when the branch has commits
+   * the sandbox doesn't, push first. Never touches `cwd`'s worktree. Returns the new commits with their files.
    */
-  async pullRequest(id: string, title?: string, body?: string): Promise<string> {
-    return this.serially(async () => {
-      const sandbox = await this.idleSandbox(id);
-      const { cwd } = this.config;
-      await commitAll(sandbox.path, title ?? `Work from ${sandbox.id}`);
-      const origin = (await git(cwd, "remote", "get-url", "origin")).trim();
-      await git(sandbox.path, "push", "--quiet", origin, `${sandbox.branch}:${sandbox.branch}`);
-      const text = title === undefined ? ["--fill"] : ["--title", title, "--body", body ?? ""];
-      return (await run(cwd, ["gh", "pr", "create", "--head", sandbox.branch, ...text])).trim();
+  async pull(id: string): Promise<string> {
+    const sandbox = findSandbox(await this.state(), id);
+    const { cwd } = this.config;
+    await this.commitAll(sandbox);
+    const before = (
+      await git(cwd, "rev-parse", "--verify", "--quiet", sandbox.branch).catch(() => sandbox.base)
+    ).trim();
+    // Reads the clone from the host: only git that writes in it runs in the VM.
+    await git(cwd, "fetch", sandbox.path, `${sandbox.branch}:${sandbox.branch}`).catch((error: Error) => {
+      if (!error.message.includes("non-fast-forward")) throw error;
+      throw new BoardError(`${sandbox.branch} has commits ${id} doesn't. Push it first; the sessions there merge it.`);
     });
+    const range = `${before}..${sandbox.branch}`;
+    const commits = (await git(cwd, "log", "--format=%h %s", range)).trim();
+    if (!commits) return `${sandbox.branch} already has ${id}'s work.`;
+    const files = (await git(cwd, "diff", "--name-status", range)).trim();
+    return `${sandbox.branch}, new:\n${commits}${files && `\n\nFiles:\n${files}`}`;
+  }
+
+  /**
+   * Brings the branch in `cwd` (`board/sb-4`) into the sandbox: commits what's pending there, then merges. A conflict
+   * stays in the sandbox's files for its sessions to resolve. Its sessions hear of it.
+   */
+  async push(id: string): Promise<string> {
+    const state = await this.state();
+    const sandbox = findSandbox(state, id);
+    const { cwd } = this.config;
+    // A bundle can't be empty: a branch with nothing past the base has nothing to bring.
+    if ((await git(cwd, "rev-list", "--count", `${sandbox.base}..${sandbox.branch}`)).trim() === "0")
+      return `${sandbox.id} already has ${sandbox.branch}.`;
+    await this.commitAll(sandbox);
+    // The VM can't reach `cwd`: the branch goes in as a bundle of what the sandbox started from on.
+    const file = `/tmp/${sandbox.id}.bundle`;
+    await this.vms.write(sandbox, file, await bundle(cwd, sandbox.branch, sandbox.base));
+    await this.vms.git(sandbox, "fetch", "--quiet", file, sandbox.branch);
+    const commits = (await this.vms.git(sandbox, "log", "--format=%s", "HEAD..FETCH_HEAD"))
+      .trim()
+      .split("\n")
+      .filter(Boolean);
+    if (!commits.length) return `${sandbox.id} already has ${sandbox.branch}.`;
+    const conflicts = await this.vms.git(sandbox, "merge", "--no-edit", "FETCH_HEAD").then(
+      () => [],
+      async () => (await this.vms.git(sandbox, "diff", "--name-only", "--diff-filter=U")).trim().split("\n"),
+    );
+    const sessions = state.sessions.filter((session) => session.sandbox === id).map((session) => session.id);
+    await this.notify(sessions, pushed(sandbox, commits, conflicts));
+    const result = `Pushed ${commits.length} commits to ${sandbox.id}.`;
+    return conflicts.length ? `${result} They conflict in ${conflicts.join(", ")}: its sessions resolve it.` : result;
   }
 
   /** Stops a sandbox's VM; the next command starts it again. */
@@ -432,29 +631,45 @@ export class Board {
   }
 
   /**
-   * Removes a sandbox: its VM, clone and branch in `cwd`. Refuses while its sessions work, and unmerged work unless
-   * `force`. Its sessions stay, without an environment.
+   * Deletes a sandbox: stops the sessions working in it, then removes its VM and clone. Its branch in `cwd` stays. Work
+   * the branch doesn't have (uncommitted, or not pulled) needs `force`. Its sessions stay, without an environment.
    */
-  async removeSandbox(id: string, force: boolean): Promise<void> {
+  async deleteSandbox(id: string, force: boolean): Promise<void> {
     await this.serially(async () => {
-      const sandbox = await this.idleSandbox(id);
+      const state = await this.state();
+      const sandbox = findSandbox(state, id);
       if (!force) {
-        if (await isDirty(sandbox.path)) throw new BoardError(`${id} has uncommitted work. Merge it, or pass --force.`);
+        // `--no-optional-locks`: only reads, so it may run on the host.
+        const status = await git(sandbox.path, "--no-optional-locks", "status", "--porcelain");
+        if (status.trim()) throw new BoardError(`${id} has uncommitted work. Pull it, or pass --force.`);
         const head = (await git(sandbox.path, "rev-parse", "HEAD")).trim();
-        const merged = await git(this.config.cwd, "merge-base", "--is-ancestor", head, "HEAD").then(
-          () => true,
-          () => false,
-        );
-        if (!merged) throw new BoardError(`${sandbox.branch} isn't merged. Merge it, or pass --force.`);
+        const pulled =
+          head === sandbox.base ||
+          (await git(this.config.cwd, "merge-base", "--is-ancestor", head, sandbox.branch).then(
+            () => true,
+            () => false,
+          ));
+        if (!pulled) throw new BoardError(`${id} has work ${sandbox.branch} doesn't. Pull it, or pass --force.`);
       }
+      for (const session of state.sessions.filter((session) => session.sandbox === id))
+        await (await this.open(session.conversation)).abort(this.context);
       await this.vms.remove(sandbox);
       await rm(sandbox.path, { recursive: true, force: true });
-      await git(this.config.cwd, "branch", "-D", sandbox.branch).catch(() => {});
       await this.harness.commit(async (tx) => {
         const state = await tx.doc(StateDoc);
         state.sandboxes = state.sandboxes.filter((known) => known.id !== id);
       }, this.context);
     });
+  }
+
+  /** Commits everything pending in a sandbox, if anything is; never a conflict its sessions haven't resolved. */
+  private async commitAll(sandbox: Sandbox): Promise<void> {
+    if (!(await this.vms.git(sandbox, "status", "--porcelain")).trim()) return;
+    const conflicts = (await this.vms.git(sandbox, "diff", "--name-only", "--diff-filter=U")).trim().split("\n");
+    if (conflicts[0])
+      throw new BoardError(`${sandbox.id} has a conflict in ${conflicts.join(", ")}: its sessions resolve it first.`);
+    await this.vms.git(sandbox, "add", "--all");
+    await this.vms.git(sandbox, "commit", "--quiet", "--message", `Work from ${sandbox.id}`);
   }
 
   /** The sandbox `conversation` works in, if any. */
@@ -476,34 +691,8 @@ export class Board {
 
   private agent(name: string): Agent {
     const agent = this.config.agents.find((agent) => agent.name === name);
-    if (!agent) throw new BoardError(`No session or agent "${name}".`);
+    if (!agent) throw new BoardError(`No agent "${name}".`);
     return agent;
-  }
-
-  /** `api/23`, `#api/23` or `23`: that thread; `api` or `#api`: a new thread in that channel. */
-  private locate(state: Pick<State, "threads">, to: string): { thread: Thread } | { channel: string } {
-    const name = to.replace(/^#/, "");
-    const [channel, number] = name.includes("/")
-      ? name.split("/", 2)
-      : /^\d+$/.test(name)
-        ? [undefined, name]
-        : [name, undefined];
-    if (number === undefined) {
-      if (!this.config.channels.some((known) => known.name === channel))
-        throw new BoardError(`No channel "${channel}".`);
-      return { channel: channel as string };
-    }
-    const thread = state.threads.find(
-      (t) => String(t.id) === number && (channel === undefined || t.channel === channel),
-    );
-    if (!thread) throw new BoardError(`No thread "${to}".`);
-    return { thread };
-  }
-
-  private thread(state: Pick<State, "threads">, to: string): Thread {
-    const found = this.locate(state, to);
-    if ("channel" in found) throw new BoardError(`"${to}" is a channel. Name a thread: ${found.channel}/23.`);
-    return found.thread;
   }
 
   private async open(id: number): Promise<Conversation> {
@@ -512,51 +701,30 @@ export class Board {
     return conversation;
   }
 
-  /** Gives a session input: it starts a run, or steers the one under way. */
-  private async submit(session: Session, text: string): Promise<void> {
-    const conversation = await this.open(session.conversation);
-    await conversation.submit({ type: "input", content: text, whenBusy: "steer" }, this.context);
-  }
-
-  /** Creates a conversation for a new session of `agent` working in `sandbox`, inside the caller's commit. */
-  private async startSession(tx: Tx, state: State, agent: Agent, sandbox: Sandbox): Promise<Session> {
-    const [provider, modelId] = splitModel(agent.model);
-    const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
-    await configure(tx, conversation.id, {
-      model: { provider, modelId },
-      extensions: {
-        add: [
-          ...pageExtensions(agent).map((name) => ({ name })),
-          ...agent.mcp.map((server) => ({ name: mcpExtensionName(server) })),
-        ],
-      },
-      thinkingLevel: agent.thinking,
-      // Instructions from pages are a prompt section instead, read again on every request.
-      ...(typeof agent.instructions === "string" && { instructions: agent.instructions }),
-      cwd: sandbox.path,
-    });
-    const number = (state.last.sessions[agent.name] ?? 0) + 1;
-    state.last.sessions[agent.name] = number;
-    const session = {
-      id: `${agent.name}-${number}`,
-      agent: agent.name,
-      conversation: conversation.id,
-      sandbox: sandbox.id,
-      startedAt: Date.now(),
-    };
-    state.sessions.push(session);
-    return session;
-  }
-
-  /** The sandbox `id`, when none of its sessions works. */
-  private async idleSandbox(id: string): Promise<Sandbox> {
+  /**
+   * Gives each session the event as input: it steers a run under way, or starts one. Without `wake`, an idle session
+   * isn't woken: the event waits in its transcript for its next run. Sent after the change is stored, so a crash between
+   * the two loses the event, not the change.
+   */
+  private async notify(sessions: string[], event: Event, { wake = true } = {}): Promise<void> {
     const state = await this.state();
-    const sandbox = findSandbox(state, id);
-    const { tasks } = await this.harness.inspect(this.context);
-    const working = new Set(tasks.map((task) => task.record.conversationId as number));
-    const busy = state.sessions.filter((s) => s.sandbox === id && working.has(s.conversation));
-    if (busy.length) throw new BoardError(`${busy.map((s) => s.id).join(", ")} still working in ${id}.`);
-    return sandbox;
+    const draft = { type: "input", content: eventInput(event), entry: { kind: EventEntry.kind, data: event } } as const;
+    for (const id of sessions) {
+      const conversation = await this.open(findSession(state, id).conversation);
+      try {
+        await conversation.submit({ ...draft, whenBusy: "steer", ...(!wake && { whenIdle: "reject" }) }, this.context);
+      } catch (error) {
+        if (!(error instanceof ConversationIdle)) throw error;
+        const message = { role: "user", content: draft.content, timestamp: Date.now() } as const;
+        await conversation.submit({ type: "write", entry: { ...draft.entry, model: [message] } }, this.context);
+      }
+    }
+  }
+
+  /** `status`, when `board.yaml` has it. */
+  private status(status: string): string {
+    if (!this.config.statuses.some((known) => known.name === status)) throw new BoardError(`No status "${status}".`);
+    return status;
   }
 
   /** Runs `work` once the work queued before it is done. */
@@ -571,6 +739,16 @@ function findTask(state: Pick<State, "tasks">, id: string): Task {
   const task = state.tasks.find((task) => task.id === id);
   if (!task) throw new BoardError(`No task "${id}".`);
   return task;
+}
+
+/** `api/23`, `#api/23` or `23`. */
+function findThread(state: Pick<State, "threads">, to: string): Thread {
+  const [channel, number] = to.replace(/^#/, "").split("/", 2);
+  const thread = number
+    ? state.threads.find((known) => known.channel === channel && String(known.id) === number)
+    : state.threads.find((known) => String(known.id) === channel);
+  if (!thread) throw new BoardError(`No thread "${to}". Threads look like api/23.`);
+  return thread;
 }
 
 function findSession(state: Pick<State, "sessions">, id: string): Session {
@@ -593,4 +771,36 @@ function findSandbox(state: Pick<State, "sandboxes">, id: string): Sandbox {
 
 function unique<T>(values: T[]): T[] {
   return [...new Set(values)];
+}
+
+/** Saves `text` as the newest version of `page`, a draft in the caller's commit, and returns the page. */
+async function save(tx: Tx, page: Page, by: string, text: string): Promise<Page> {
+  const at = Date.now();
+  await tx.appendEntry(PageEntry, page.conversation as ConversationId, { data: { text, by, at } });
+  const { description, ...meta } = pageMeta(page.path, text);
+  delete page.description;
+  Object.assign(page, meta, description && { description }, { editedBy: by, editedAt: at });
+  return copy(page);
+}
+
+/**
+ * Appends a message to `thread`, a draft in the caller's commit, and returns who gets it: every member but the author,
+ * or only the sessions it mentions (`@frontender-2`). `@manager` reaches no session: the manager reads it in its inbox.
+ * A mention of a session that isn't in the thread fails, and nothing is stored.
+ */
+async function post(tx: Tx, thread: Thread, author: string, text: string): Promise<string[]> {
+  const mentioned = mentions(text);
+  const outside = mentioned.filter((id) => id !== MANAGER && !thread.members.includes(id));
+  if (outside.length) throw new BoardError(`Not in ${address(thread)}: ${outside.join(", ")}. Nothing was sent.`);
+  const at = Date.now();
+  await tx.appendEntry(MessageEntry, thread.conversation as ConversationId, { data: { author, text, at } });
+  thread.messages++;
+  thread.updatedAt = at;
+  return (mentioned.length ? mentioned : thread.members).filter((id) => id !== author && id !== MANAGER);
+}
+
+/** Who a message mentions: sessions (`@frontender-2`) and `@manager`. Words like `@types/bun` aren't mentions. */
+function mentions(text: string): string[] {
+  const found = text.matchAll(/(?<![\w@/])@(manager|[a-z][a-z0-9-]*-\d+)\b/g);
+  return unique([...found].map((match) => match[1] as string));
 }

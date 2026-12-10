@@ -3,7 +3,7 @@ import { lastBoard } from "./server-process.ts";
 import { startBoard } from "./setup.ts";
 
 export default defineCommand({
-  meta: { name: "restart", description: "Start the last board again, reading board.yaml anew" },
+  meta: { name: "restart", description: "Stop the board, then start it again" },
   run: async () => {
     const file = await lastBoard();
     if (!file) {

@@ -74,8 +74,8 @@ export function inView(lines: string[], line: number, rows: number): string[] {
 }
 
 /**
- * Where a part of a column is scrolled: a line, or `end` to follow the newest one, as transcripts, threads and
- * comments do until scrolled up. `max` is set on render, so keys stay in range.
+ * Where a part of a column is scrolled: a line, or `end` to follow the newest one, as transcripts and threads do
+ * until scrolled up. `max` is set on render, so keys stay in range.
  */
 export interface Scroll {
   offset: number | "end";

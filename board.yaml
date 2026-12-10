@@ -9,7 +9,6 @@ agents:
     skills: [review]
     pages:
       notes: write
-      notes/decisions: read
     role: |
       Test agent for trying the board. Reads and runs harmless commands; never changes anything.
     instructions: [instructions/engineer, instructions/tester]

@@ -8,6 +8,7 @@ export default defineCommand({
     stat: { type: "boolean", description: "Only a summary per file" },
   },
   run: async ({ args }) => {
-    console.log(await (await client()).sandbox.diff({ id: args.id, stat: args.stat ?? false }));
+    const paths = args._.slice(1);
+    console.log(await (await client()).sandbox.diff({ id: args.id, paths, stat: args.stat ?? false }));
   },
 });

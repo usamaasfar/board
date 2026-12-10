@@ -25,7 +25,7 @@ const File = z.strictObject({
   tasks: z
     .strictObject({
       statuses: z
-        .record(Name, z.strictObject({ description: z.string(), kind: StatusKind.default("todo") }))
+        .record(Name, z.strictObject({ description: z.string().default(""), kind: StatusKind.default("todo") }))
         .optional(),
     })
     .default({}),
@@ -58,7 +58,12 @@ const File = z.strictObject({
       instructions: z.union([z.string(), z.array(z.string().regex(PAGE_PATH, PAGE_PATH_HINT))]).default(""),
       mcp: z.array(Name).default([]),
       skills: z.array(Name).default([]),
-      pages: z.record(z.string().regex(PAGE_SCOPE, `${PAGE_PATH_HINT}, or *`), z.enum(["read", "write"])).default({}),
+      pages: z
+        .record(
+          z.string().regex(PAGE_SCOPE, `${PAGE_PATH_HINT}, or *`),
+          z.literal("write", "Use write: every agent reads every page"),
+        )
+        .default({}),
     }),
   ),
 });

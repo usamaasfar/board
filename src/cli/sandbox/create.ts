@@ -3,7 +3,7 @@ import { client } from "../client.ts";
 import { json, print } from "../output.ts";
 
 export default defineCommand({
-  meta: { name: "new", description: "Create a sandbox: clone the repo, start its VM, run its template's setup" },
+  meta: { name: "create", description: "Create a sandbox: clone the repo, start its VM, run its template's setup" },
   args: {
     template: { type: "positional", required: false, description: "Template from board.yaml; the first by default" },
     ...json,
