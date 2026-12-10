@@ -40,7 +40,7 @@ export default defineCommand({
 });
 
 /** The threads `-c`, `-t` and `-a` leave. */
-function scoped({ threads }: Board, args: { channel?: string; thread?: string; assignee?: string }): Thread[] {
+export function scoped({ threads }: Board, args: { channel?: string; thread?: string; assignee?: string }): Thread[] {
   const [channel, number] = (args.thread ?? "").replace(/^#/, "").split("/");
   return threads.filter(
     (thread) =>
@@ -51,7 +51,7 @@ function scoped({ threads }: Board, args: { channel?: string; thread?: string; a
 }
 
 /** A message on one line, cut to fit a terminal. */
-const line = (text: string) => {
+export const line = (text: string) => {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > 100 ? `${flat.slice(0, 99)}…` : flat;
 };

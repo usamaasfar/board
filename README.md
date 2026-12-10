@@ -104,6 +104,7 @@ board task assign 3 frontender-1              # it gets the task
 board session list                            # who's working
 board thread show general/1                   # what the agents said
 board thread send general/1 "@frontender-1 use the auth helper"   # step in
+board inbox --wait                            # until an agent mentions @manager
 board sandbox diff sb-1 --stat                # review
 board sandbox pull sb-1                       # its work onto the branch board/sb-1; then git merge it, or open a PR
 board status                                  # is the board running

@@ -412,8 +412,15 @@ export class Board {
     return { thread, messages };
   }
 
-  /** Messages where every word of `query` appears, newest first, in `threads` (addresses) or in every thread. */
-  async search(query: string, threads?: string[]): Promise<{ thread: string; message: Message }[]> {
+  /**
+   * Messages where every word of `query` appears and that others wrote mentioning `mentioning` (`manager`), each when
+   * given; newest first, in `threads` (addresses) or in every thread.
+   */
+  async search(
+    query?: string,
+    threads?: string[],
+    mentioning?: string,
+  ): Promise<{ thread: string; message: Message }[]> {
     const state = await this.state();
     const scope = threads === undefined ? state.threads : threads.map((to) => findThread(state, to));
     const found: { thread: string; message: Message }[] = [];
@@ -423,7 +430,12 @@ export class Board {
       do {
         const page = await conversation.entries({}, 500, cursor, this.context);
         for (const entry of page.items.filter(MessageEntry.is))
-          if (matches(entry.data.text, query)) found.push({ thread: address(thread), message: entry.data });
+          if (
+            (query === undefined || matches(entry.data.text, query)) &&
+            (mentioning === undefined ||
+              (entry.data.author !== mentioning && mentions(entry.data.text).includes(mentioning)))
+          )
+            found.push({ thread: address(thread), message: entry.data });
         cursor = page.next;
       } while (cursor);
     }
@@ -740,21 +752,22 @@ async function save(tx: Tx, page: Page, by: string, text: string): Promise<Page>
 
 /**
  * Appends a message to `thread`, a draft in the caller's commit, and returns who gets it: every member but the author,
- * or only the sessions it mentions (`@frontender-2`). A mention of a session that isn't in the thread fails, and
- * nothing is stored.
+ * or only the sessions it mentions (`@frontender-2`). `@manager` reaches no session: the manager reads it in its inbox.
+ * A mention of a session that isn't in the thread fails, and nothing is stored.
  */
 async function post(tx: Tx, thread: Thread, author: string, text: string): Promise<string[]> {
   const mentioned = mentions(text);
-  const outside = mentioned.filter((id) => !thread.members.includes(id));
+  const outside = mentioned.filter((id) => id !== MANAGER && !thread.members.includes(id));
   if (outside.length) throw new BoardError(`Not in ${address(thread)}: ${outside.join(", ")}. Nothing was sent.`);
   const at = Date.now();
   await tx.appendEntry(MessageEntry, thread.conversation as ConversationId, { data: { author, text, at } });
   thread.messages++;
   thread.updatedAt = at;
-  return (mentioned.length ? mentioned : thread.members).filter((id) => id !== author);
+  return (mentioned.length ? mentioned : thread.members).filter((id) => id !== author && id !== MANAGER);
 }
 
-/** Sessions a message mentions: `@frontender-2`. `@manager` isn't a session; words like `@types/bun` aren't mentions. */
+/** Who a message mentions: sessions (`@frontender-2`) and `@manager`. Words like `@types/bun` aren't mentions. */
 function mentions(text: string): string[] {
-  return unique([...text.matchAll(/(?<![\w@/])@([a-z][a-z0-9-]*-\d+)\b/g)].map((match) => match[1] as string));
+  const found = text.matchAll(/(?<![\w@/])@(manager|[a-z][a-z0-9-]*-\d+)\b/g);
+  return unique([...found].map((match) => match[1] as string));
 }

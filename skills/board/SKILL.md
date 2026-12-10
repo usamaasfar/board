@@ -64,6 +64,14 @@ board task update 3 -s completed
 Agents talk in threads, and only the manager puts them there. A message with no mention reaches every member; one
 with `@frontender-1` reaches only the sessions it mentions, and the rest read it when they need to.
 
+Agents reach you only by mentioning `@manager` in a thread; their final replies go nowhere. So give a session a thread
+when you want to hear back (`task assign 3 frontender-1 --thread api/23`), and watch your inbox:
+
+```bash
+board inbox --wait --timeout 900    # block until an agent mentions @manager, then print it
+board inbox --after 1h              # what came in lately; filters: text, -c api, -t api/23, -a backender
+```
+
 ```bash
 board thread create api "Rate limit per user or per key?" -a backender-1,frontender-1   # prints api/23
 board thread send api/23 "Per key. @backender-1 the limit lives in config."

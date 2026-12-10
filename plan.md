@@ -17,7 +17,7 @@ Status marks: ✅ agreed · 🟡 proposed, waiting on a decision · ⏸ deferred
   mention sessions (`@frontender-2`) and the manager (`@manager`). There's no separate `report` tool.
 - **The manager has an inbox.** A thread message that mentions `@manager` lands there. The manager isn't subscribed
   to anything by default: it assigns work and steps in when needed (steering when things change), and doesn't
-  micromanage. It answers in the thread with `board send`, mentioning whom it means.
+  micromanage. It answers in the thread with `board thread send`, mentioning whom it means.
 - **A session gets a thread message** when it's a member of the thread (assigned by the manager), and the message
   mentions nobody or mentions it. See section 3.
 - **Task events go straight to the assignees, not to a thread** (threads aren't tied to tasks): assigned, details
@@ -45,9 +45,9 @@ Status marks: ✅ agreed · 🟡 proposed, waiting on a decision · ⏸ deferred
 
 - ✅ A mention doesn't subscribe anyone: membership comes only from the manager assigning the thread.
 - ✅ Mentions name sessions (`frontender-2`), never agents (`frontender`).
-- Inbox questions (what else goes in, read marks, one line per thread) move to 3b.
+- The inbox is settled in 3b: mentions only, no read marks.
 
-## Manager commands (✅ all settled and built; the inbox, 3b, is next)
+## Manager commands (✅ all settled and built)
 
 ### 1. Board: lifecycle and overview
 
@@ -374,33 +374,17 @@ reviewer-1    10:31  Looks right. One test missing for the redirect.
 Agents keep `thread_send` and `thread_read`, only for their own threads. `thread_list` lists only those;
 `thread_subscribe` goes (membership is the manager's).
 
-### 3b. Inbox (🟡 next: discuss, then build)
+### 3b. Inbox (✅ settled and built)
 
-Where we are: steps 1 to 9 of the build plan are built and committed on `events-tools-commands` (see Build plan).
-The inbox is the last piece. Agreed so far:
-
-- The manager isn't a member of any thread and isn't subscribed to anything. A thread message that mentions
-  `@manager` goes to the manager's inbox; the manager reads only what matters, steps in, and answers with
-  `board thread send`, mentioning whom it means. No separate `report` tool: agents use `thread_send`.
-- `board wait` is gone; `board inbox --wait --timeout 900` is meant to replace it.
-
-Where it plugs in (code as built):
-
-- `post()` in `src/server/board.ts` works out a message's recipients from `mentions()`; mentions name sessions
-  (`@frontender-2`) and today `@manager` is ignored there (not a session, so not refused). The inbox hooks in here.
-- Events are `board.event` entries (`src/events.ts`); the manager has no conversation, so its inbox needs its own
-  store: a list in `board.state`, or an ownerless conversation like threads.
-
-Open, to settle with the user:
-
-1. What goes in besides `@manager` mentions? Proposed earlier: run failures (model error, crash, turn limit), so a
-   stuck agent isn't invisible.
-2. When is an item read: when listed, or when its thread is opened with `thread show`? Proposed: `thread show`.
-3. One line per thread with a count (`api/23  3 mentions`), or one per mention? Proposed: one per thread.
-4. Commands: `board inbox` (unread), `--all`, `--wait --timeout 900` (block until something unread arrives; exit 1 on
-   timeout). Does the bare `board status` or anything else show the unread count?
-5. Does `@manager` need to be a member check exception (any session in a thread may mention the manager)? Proposed:
-   yes, always allowed.
+- The inbox is only thread messages that mention `@manager`, written by others. A session's final reply goes
+  nowhere; mentioning `@manager` in one of its threads is how an agent reaches the manager.
+- No store and no read marks: `board inbox` searches thread messages (`Board.search` with `mentioning`), newest first,
+  with `thread list`'s filters: `[text]`, `-c`, `-t`, `-a` (author: a session or any session of an agent),
+  `--after`/`--before`, `--limit`/`--page`, `--json`. `--after 30m` is how the manager sees what's new.
+- `--wait [--timeout 900]` blocks until a mention newer than the call arrives and prints it; exit 1 on timeout. It
+  replaces `board wait`.
+- `@manager` reaches no session; any member may mention it, alone or with sessions.
+- Later, if wanted: read marks; an index when scanning gets slow.
 
 ### 4. Sessions (✅ settled)
 
@@ -820,6 +804,6 @@ the board. `docs/` updated in the same step; `SKILL.md` in step 9.
 8. ✅ **Events.** (done with steps 2, 3 and 6) `board.event` entries; every event with its drafted text; "off" events don't wake an idle session;
    TUI and `session show` render from the data.
 9. ✅ **Manager skill.** (done; README too) `skills/board/SKILL.md` rewritten for the new commands, checked against `docs/cli.md`.
-10. 🟡 **Inbox** (next; see 3b): `@manager` mentions, `board inbox`, `--wait`.
+10. ✅ **Inbox** (see 3b): `@manager` mentions, `board inbox` with filters, `--wait`.
 
 Steps 2 to 8 each touch the TUI where it shows what changed (task page, thread members, page links, transcripts).

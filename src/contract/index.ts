@@ -260,8 +260,16 @@ export const contract = {
       .input(z.object({ id: z.string(), page: z.number().int().positive().default(1) }))
       .output(z.object({ thread: Thread, messages: z.array(Message) })),
     /** Messages where every word of `query` appears, newest first, in `threads` or in every thread. */
+    // `mentioning: "manager"` is the manager's inbox.
     search: oc
-      .input(z.object({ query: z.string().min(1), threads: z.array(z.string()).optional() }))
+      .input(
+        z.object({
+          query: z.string().min(1).optional(),
+          threads: z.array(z.string()).optional(),
+          /** Only messages others wrote that mention it. */
+          mentioning: z.string().optional(),
+        }),
+      )
       .output(z.array(z.object({ thread: z.string(), message: Message }))),
     /** A thread's newest messages now, then again after every change. */
     watch: oc.input(id).output(asyncIteratorObject(z.array(Message))),

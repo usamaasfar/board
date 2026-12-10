@@ -23,7 +23,8 @@ export function threadTools(board: Board) {
         [
           "[api/23] author: notifications are messages from threads you're a member of. Answer with thread_send to that",
           "thread; nobody reads your final reply. A message without a mention reaches every member; @frontender-1",
-          "reaches only them. thread_read reads back a page at a time; thread_list lists your threads and searches them.",
+          "reaches only them. To reach the manager, mention @manager in one of your threads: it's the only way.",
+          "thread_read reads back a page at a time; thread_list lists your threads and searches them.",
         ].join("\n"),
       ),
     ],
@@ -31,7 +32,7 @@ export function threadTools(board: Board) {
       defineTool({
         name: "thread_send",
         description:
-          "Post in one of your threads (api/23). It reaches every member, or only the sessions you @mention (@frontender-2).",
+          "Post in one of your threads (api/23). It reaches every member, or only those you @mention (@frontender-2, @manager).",
         parameters: obj({ thread: str(), text: str() }),
         execute: async ({ thread, text: message }, api) => {
           const author = (await self(api.conversationId)).id;

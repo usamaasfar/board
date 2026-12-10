@@ -33,7 +33,7 @@ export function router(board: Board, update: () => Promise<string>) {
         thread: await board.send(MANAGER, input.thread, input.text),
       })),
       show: os.thread.show.handler(({ input }) => board.messages(input.id, input.page)),
-      search: os.thread.search.handler(({ input }) => board.search(input.query, input.threads)),
+      search: os.thread.search.handler(({ input }) => board.search(input.query, input.threads, input.mentioning)),
       watch: os.thread.watch.handler(({ input, signal }) => board.watchThread(input.id, signal)),
       assign: os.thread.assign.handler(({ input }) => board.assignThread(input.id, input.sessions)),
       unassign: os.thread.unassign.handler(({ input }) => board.unassignThread(input.id, input.sessions)),
