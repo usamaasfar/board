@@ -188,6 +188,10 @@ export const Board = z.object({
 });
 export type Board = z.infer<typeof Board>;
 
+/** A command's output as it comes, then its exit code. */
+export const Exec = z.union([z.object({ output: z.string() }), z.object({ code: z.number() })]);
+export type Exec = z.infer<typeof Exec>;
+
 /** Pi Durable's view of a conversation: its newest entries and live documents. Passed through as is. */
 const View = type<ConversationView>();
 
@@ -298,21 +302,23 @@ export const contract = {
     create: oc
       .input(z.object({ template: z.string().optional() }))
       .output(z.object({ sandbox: Sandbox, setup: z.string() })),
-    /** What the sandbox changed since its base, uncommitted work included. */
-    diff: oc.input(z.object({ id: z.string(), stat: z.boolean().default(false) })).output(z.string()),
+    /** What the sandbox changed since its base, uncommitted work included; only `paths` when given. */
+    diff: oc
+      .input(z.object({ id: z.string(), paths: z.array(z.string()).default([]), stat: z.boolean().default(false) }))
+      .output(z.string()),
+    /** Runs `command` with `sh` in the VM, in the clone: its output as it comes, then its exit code. */
+    exec: oc.input(z.object({ id: z.string(), command: z.string().min(1) })).output(asyncIteratorObject(Exec)),
     /** A folder or file in its clone (`src/auth`; the top by default) now, then again after every change. */
     watch: oc
       .input(z.object({ id: z.string(), path: z.string().default("") }))
       .output(asyncIteratorObject(SandboxPath)),
-    /** Commits its pending work, then merges its branch into the branch checked out in `cwd`. */
-    merge: oc.input(z.object({ id: z.string(), message: z.string().optional() })).output(z.string()),
-    /** Commits its pending work, pushes its branch to `cwd`'s `origin` and opens a pull request; returns its URL. */
-    pr: oc
-      .input(z.object({ id: z.string(), title: z.string().optional(), body: z.string().optional() }))
-      .output(z.string()),
+    /** Commits its pending work, then brings its branch to the same branch in `cwd`, fast-forward only. */
+    pull: oc.input(id).output(z.string()),
+    /** Commits its pending work, then merges the branch in `cwd` into it; its sessions hear of it. */
+    push: oc.input(id).output(z.string()),
     /** Stops the VM; the next command starts it again. */
     stop: oc.input(id).output(z.void()),
-    /** Deletes the VM, the clone and the branch; unmerged work needs `force`. */
+    /** Stops its sessions, then deletes the VM and the clone; work not pulled needs `force`. */
     delete: oc.input(z.object({ id: z.string(), force: z.boolean().default(false) })).output(z.void()),
   },
 };

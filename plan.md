@@ -776,7 +776,7 @@ the board. `docs/` updated in the same step; `SKILL.md` in step 9.
    supported yet" until `deleteConversations` ships).
 5. ✅ **Pages.** (done; the TUI shows Links, not Linked by: that needs every page's text) Every agent reads every page; `pages:` is write-only; links stop being stored; `list` one level with
    search; `edit` with several edits; `delete`.
-6. **Sandboxes.** `exec`, `pull`, `push`, `delete` stops sessions; `merge` and `pr` go. Tested on a scratch repo:
+6. ✅ **Sandboxes.** (done, tested on a scratch repo) `exec`, `pull`, `push`, `delete` stops sessions; `merge` and `pr` go. Tested on a scratch repo:
    pull, edit, pull again, push with uncommitted sandbox work, a push conflict, pull while `board/sb-4` is checked
    out.
 7. **Agent extensions.** `board`, `tasks`, `threads`, `pages` as separate extensions with their own sections; tools

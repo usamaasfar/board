@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { NativeWatch } from "@earendil-works/chord/watch";
-import { type ExecHandle, SandboxNotFoundError, Sandbox as Vm } from "microsandbox";
-import type { Sandbox, Template } from "../contract/index.ts";
+import { SandboxNotFoundError, Sandbox as Vm } from "microsandbox";
+import type { Exec, Sandbox, Template } from "../contract/index.ts";
 import { Live } from "./live.ts";
 
 /** A VM with no command for this long stops; the next command starts it again. */
@@ -62,12 +62,36 @@ export class Vms {
     if (await this.find(sandbox)) await Vm.remove(this.name(sandbox));
   }
 
-  /** Runs `script` with `sh` in the sandbox's clone; its output, stdout and stderr as they came, and exit code. */
-  async shell(sandbox: Sandbox, script: string): Promise<{ code: number; output: string }> {
+  /**
+   * Runs `script` with `sh` in the sandbox's clone: its output as it comes, stdout and stderr together, then its exit
+   * code. `signal` kills it.
+   */
+  async *run(sandbox: Sandbox, script: string, signal?: AbortSignal): AsyncGenerator<Exec> {
     const handle = await (await this.vm(sandbox)).execStreamWith("sh", (exec) =>
       exec.args(["-c", script]).cwd(sandbox.path),
     );
-    return collect(handle);
+    const kill = () => void handle.kill().catch(() => {});
+    signal?.addEventListener("abort", kill);
+    try {
+      const decoder = new TextDecoder();
+      for await (const event of handle)
+        if (event.kind === "stdout" || event.kind === "stderr")
+          yield { output: decoder.decode(event.data, { stream: true }) };
+      yield { code: (await handle.wait()).code };
+    } finally {
+      signal?.removeEventListener("abort", kill);
+    }
+  }
+
+  /** Runs `script` like `run`, to its end: its whole output and exit code. */
+  async shell(sandbox: Sandbox, script: string): Promise<{ code: number; output: string }> {
+    let output = "";
+    let code = 0;
+    for await (const part of this.run(sandbox, script)) {
+      if ("output" in part) output += part.output;
+      else code = part.code;
+    }
+    return { code, output };
   }
 
   private name(sandbox: Sandbox): string {
@@ -95,14 +119,4 @@ export class Vms {
     if (ids.includes(id) === running) return;
     this.running.set(running ? [...ids, id] : ids.filter((known) => known !== id));
   }
-}
-
-/** A finished command's combined output and exit code. */
-async function collect(handle: ExecHandle): Promise<{ code: number; output: string }> {
-  const decoder = new TextDecoder();
-  let output = "";
-  for await (const event of handle) {
-    if (event.kind === "stdout" || event.kind === "stderr") output += decoder.decode(event.data, { stream: true });
-  }
-  return { code: (await handle.wait()).code, output: output + decoder.decode() };
 }

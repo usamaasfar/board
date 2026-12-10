@@ -1,7 +1,7 @@
 import { BoardError } from "./errors.ts";
 
 /** Runs a program in `cwd` and returns its output; a failure throws its message as a `BoardError`. */
-export async function run(cwd: string, command: string[]): Promise<string> {
+async function run(cwd: string, command: string[]): Promise<string> {
   const child = Bun.spawn(command, { cwd, stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr, code] = await Promise.all([
     new Response(child.stdout).text(),

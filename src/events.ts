@@ -1,6 +1,6 @@
 /** What reaches a session without it asking, shared by the server, which sends it, and the views. */
 import { defineEntry } from "@earendil-works/pi-durable";
-import type { Task, Thread } from "./contract/index.ts";
+import type { Sandbox, Task, Thread } from "./contract/index.ts";
 import { address } from "./format.ts";
 
 /** The author of what the user's own coding agent does. */
@@ -71,3 +71,17 @@ export const added = (thread: Thread) =>
 export const removed = (thread: Thread) => threadEvent(thread, "removed you. You can no longer read or post there.");
 
 export const threadDeleted = (thread: Thread) => threadEvent(thread, "deleted the thread.");
+
+/** The manager's commits, now in the sandbox, and the files they conflict in, if any. */
+export function pushed(sandbox: Sandbox, commits: string[], conflicts: string[]): Event {
+  const list = commits.map((commit) => `- ${commit}`).join("\n");
+  const conflict = conflicts.length
+    ? `\nThey conflict in ${conflicts.join(", ")}: resolve the conflict markers and commit.`
+    : "";
+  return {
+    type: "notice",
+    by: MANAGER,
+    where: sandbox.id,
+    text: `pushed ${commits.length} commits to your branch:\n${list}${conflict}`,
+  };
+}
