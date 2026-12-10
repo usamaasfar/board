@@ -36,15 +36,6 @@ export function timeOf(value: string): number {
 
 const UNIT = { m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 };
 
-/** Whether every word of `query` is in `text`, in any case and order. */
-export function matches(text: string, query: string): boolean {
-  const haystack = text.toLowerCase();
-  return query
-    .toLowerCase()
-    .split(/\s+/)
-    .every((word) => haystack.includes(word));
-}
-
 /** The `--limit` and `--page` flags of lists. */
 export const paging = {
   limit: { type: "string", description: "How many a page (default 30)" },

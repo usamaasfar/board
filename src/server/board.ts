@@ -5,6 +5,7 @@ import {
   type Conversation,
   type ConversationId,
   ConversationIdle,
+  type Cursor,
   configure,
   type Harness,
   type Tx,
@@ -22,8 +23,20 @@ import type {
   Task,
   Thread,
 } from "../contract/index.ts";
-import { assigned, changed, deleted, type Event, EventEntry, eventInput, unassigned } from "../events.ts";
-import { address } from "../format.ts";
+import {
+  added,
+  assigned,
+  changed,
+  deleted,
+  type Event,
+  EventEntry,
+  eventInput,
+  MANAGER,
+  removed,
+  threadDeleted,
+  unassigned,
+} from "../events.ts";
+import { address, matches } from "../format.ts";
 import { splitModel } from "../models.ts";
 import { PAGE_PATH, pageExtensions, pageMeta } from "../pages.ts";
 import { project } from "../paths.ts";
@@ -148,7 +161,7 @@ export class Board {
     const { task, sessions, where } = await this.harness.commit(async (tx) => {
       const state = await tx.doc(StateDoc);
       const task = findTask(state, this.taskId(id));
-      const context = thread === undefined ? undefined : this.thread(state, thread);
+      const context = thread === undefined ? undefined : findThread(state, thread);
       const targets = unique(to).map(
         (name) => state.sessions.find((session) => session.id === name) ?? this.agent(name),
       );
@@ -169,7 +182,7 @@ export class Board {
       const ids = sessions.map((session) => session.id);
       task.assignees = unique([...task.assignees, ...ids]);
       task.updatedAt = Date.now();
-      if (context) context.subscribers = unique([...context.subscribers, ...ids]);
+      if (context) context.members = unique([...context.members, ...ids]);
       return copy({ task, sessions, where: context && address(context) });
     }, this.context);
     await this.notify(
@@ -265,74 +278,121 @@ export class Board {
     return session;
   }
 
-  /**
-   * Posts `text` to a thread (`api/23`, `23`) or to a new thread in a channel (`api`), and returns the thread's address.
-   * The `subscribe` sessions, and the author when it's a session, follow the thread from now on. Every subscriber but
-   * the author gets the message as input: it starts a run, or steers the one under way.
-   */
-  async send(author: string, to: string, text: string, subscribe: string[] = []): Promise<string> {
+  /** Starts a thread in `channel` with the manager's first message; `members` are in it from the start. */
+  async createThread(channel: string, text: string, members: string[] = []): Promise<string> {
+    const name = channel.replace(/^#/, "");
+    if (!this.config.channels.some((known) => known.name === name)) throw new BoardError(`No channel "${channel}".`);
     const { thread, recipients } = await this.harness.commit(async (tx) => {
       const state = await tx.doc(StateDoc);
-      for (const id of subscribe) findSession(state, id);
+      for (const id of members) findSession(state, id);
+      const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
       const now = Date.now();
-      const found = this.locate(state, to);
-      if ("channel" in found) {
-        const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
-        state.threads.push({
-          id: ++state.last.thread,
-          channel: found.channel,
-          conversation: conversation.id,
-          subscribers: [],
-          preview: text.replace(/\s+/g, " ").trim().slice(0, 100),
-          messages: 0,
-          createdAt: now,
-          updatedAt: now,
-        });
-      }
+      state.threads.push({
+        id: ++state.last.thread,
+        channel: name,
+        conversation: conversation.id,
+        members: unique(members),
+        preview: text.replace(/\s+/g, " ").trim().slice(0, 100),
+        messages: 0,
+        createdAt: now,
+        updatedAt: now,
+      });
       // The draft just pushed, not the plain object: only changes to drafts are recorded.
-      const thread = "thread" in found ? found.thread : (state.threads.at(-1) as Thread);
-      await tx.appendEntry(MessageEntry, thread.conversation as ConversationId, { data: { author, text, at: now } });
-      thread.messages++;
-      thread.updatedAt = now;
-      const authors = state.sessions.some((session) => session.id === author) ? [author] : [];
-      thread.subscribers = unique([...thread.subscribers, ...subscribe, ...authors]);
-      const recipients = state.sessions.filter((s) => s.id !== author && thread.subscribers.includes(s.id));
-      return copy({ thread, recipients });
+      const thread = state.threads.at(-1) as Thread;
+      return copy({ thread, recipients: await post(tx, thread, MANAGER, text) });
     }, this.context);
-
-    const where = address(thread);
-    await this.notify(
-      recipients.map((session) => session.id),
-      { type: "message", by: author, where, text },
-    );
-    return where;
+    await this.notify(recipients, { type: "message", by: MANAGER, where: address(thread), text });
+    return address(thread);
   }
 
-  /** Makes `session` follow a thread, or stop following it; returns the thread's address. */
-  async subscribe(to: string, session: string, follow: boolean): Promise<string> {
-    return this.harness.commit(async (tx) => {
+  /** Posts `text` in a thread (`api/23`, `23`) as `author`: the manager, or a session in it. See `post`. */
+  async send(author: string, to: string, text: string): Promise<string> {
+    const { thread, recipients } = await this.harness.commit(async (tx) => {
+      const thread = findThread(await tx.doc(StateDoc), to);
+      if (author !== MANAGER && !thread.members.includes(author))
+        throw new BoardError(`${author} isn't in ${address(thread)}.`);
+      return copy({ thread, recipients: await post(tx, thread, author, text) });
+    }, this.context);
+    await this.notify(recipients, { type: "message", by: author, where: address(thread), text });
+    return address(thread);
+  }
+
+  /** Adds sessions to a thread; each hears of it. */
+  async assignThread(to: string, sessions: string[]): Promise<Thread> {
+    const thread = await this.harness.commit(async (tx) => {
       const state = await tx.doc(StateDoc);
-      findSession(state, session);
-      const thread = this.thread(state, to);
-      const others = thread.subscribers.filter((id) => id !== session);
-      thread.subscribers = follow ? [...others, session] : others;
-      return address(thread);
+      for (const id of sessions) findSession(state, id);
+      const thread = findThread(state, to);
+      thread.members = unique([...thread.members, ...sessions]);
+      return copy(thread);
     }, this.context);
+    await this.notify(sessions, added(thread));
+    return thread;
   }
 
-  /** A thread's newest messages, oldest first. */
-  async messages(to: string, limit = 50): Promise<Message[]> {
-    const thread = this.thread(await this.state(), to);
-    const page = await (await this.open(thread.conversation)).entries({}, limit, undefined, this.context);
-    return page.items
+  /** Takes sessions out of a thread; each hears of it. */
+  async unassignThread(to: string, sessions: string[]): Promise<Thread> {
+    const thread = await this.harness.commit(async (tx) => {
+      const state = await tx.doc(StateDoc);
+      for (const id of sessions) findSession(state, id);
+      const thread = findThread(state, to);
+      thread.members = thread.members.filter((id) => !sessions.includes(id));
+      return copy(thread);
+    }, this.context);
+    await this.notify(sessions, removed(thread), { wake: false });
+    return thread;
+  }
+
+  /** Deletes a thread and its messages; its number isn't reused. Its members hear of it. */
+  async deleteThread(to: string): Promise<Thread> {
+    const thread = await this.harness.commit(async (tx) => {
+      const state = await tx.doc(StateDoc);
+      const thread = copy(findThread(state, to));
+      state.threads = state.threads.filter((known) => known.id !== thread.id);
+      return thread;
+    }, this.context);
+    await this.notify(thread.members, threadDeleted(thread), { wake: false });
+    return thread;
+  }
+
+  /** A thread by address: `api/23`, `#api/23` or `23`. */
+  async thread(to: string): Promise<Thread> {
+    return findThread(await this.state(), to);
+  }
+
+  /** A page of a thread's messages, oldest first: page 1 is the newest `size`, page 2 the ones before. */
+  async messages(to: string, page = 1, size = 50): Promise<{ thread: Thread; messages: Message[] }> {
+    const thread = findThread(await this.state(), to);
+    const newest = await (await this.open(thread.conversation)).entries({}, page * size, undefined, this.context);
+    const messages = newest.items
+      .slice((page - 1) * size)
       .filter(MessageEntry.is)
       .map((entry) => entry.data)
       .reverse();
+    return { thread, messages };
+  }
+
+  /** Messages where every word of `query` appears, newest first, in `threads` (addresses) or in every thread. */
+  async search(query: string, threads?: string[]): Promise<{ thread: string; message: Message }[]> {
+    const state = await this.state();
+    const scope = threads === undefined ? state.threads : threads.map((to) => findThread(state, to));
+    const found: { thread: string; message: Message }[] = [];
+    for (const thread of scope) {
+      const conversation = await this.open(thread.conversation);
+      let cursor: Cursor | undefined;
+      do {
+        const page = await conversation.entries({}, 500, cursor, this.context);
+        for (const entry of page.items.filter(MessageEntry.is))
+          if (matches(entry.data.text, query)) found.push({ thread: address(thread), message: entry.data });
+        cursor = page.next;
+      } while (cursor);
+    }
+    return found.toSorted((a, b) => b.message.at - a.message.at);
   }
 
   /** A thread's newest messages now, then again after every message. Checks the thread before the stream starts. */
   async watchThread(to: string, signal?: AbortSignal): Promise<AsyncGenerator<Message[]>> {
-    const conversation = await this.open(this.thread(await this.state(), to).conversation);
+    const conversation = await this.open(findThread(await this.state(), to).conversation);
     const watch = await conversation.watch(this.context);
     return (async function* () {
       for await (const _ of changes([watch], signal)) {
@@ -522,32 +582,6 @@ export class Board {
     return agent;
   }
 
-  /** `api/23`, `#api/23` or `23`: that thread; `api` or `#api`: a new thread in that channel. */
-  private locate(state: Pick<State, "threads">, to: string): { thread: Thread } | { channel: string } {
-    const name = to.replace(/^#/, "");
-    const [channel, number] = name.includes("/")
-      ? name.split("/", 2)
-      : /^\d+$/.test(name)
-        ? [undefined, name]
-        : [name, undefined];
-    if (number === undefined) {
-      if (!this.config.channels.some((known) => known.name === channel))
-        throw new BoardError(`No channel "${channel}".`);
-      return { channel: channel as string };
-    }
-    const thread = state.threads.find(
-      (t) => String(t.id) === number && (channel === undefined || t.channel === channel),
-    );
-    if (!thread) throw new BoardError(`No thread "${to}".`);
-    return { thread };
-  }
-
-  private thread(state: Pick<State, "threads">, to: string): Thread {
-    const found = this.locate(state, to);
-    if ("channel" in found) throw new BoardError(`"${to}" is a channel. Name a thread: ${found.channel}/23.`);
-    return found.thread;
-  }
-
   private async open(id: number): Promise<Conversation> {
     const conversation = await this.harness.conversation(id as ConversationId, this.context);
     if (!conversation) throw new Error(`Conversation ${id} is missing.`);
@@ -635,6 +669,16 @@ function findTask(state: Pick<State, "tasks">, id: string): Task {
   return task;
 }
 
+/** `api/23`, `#api/23` or `23`. */
+function findThread(state: Pick<State, "threads">, to: string): Thread {
+  const [channel, number] = to.replace(/^#/, "").split("/", 2);
+  const thread = number
+    ? state.threads.find((known) => known.channel === channel && String(known.id) === number)
+    : state.threads.find((known) => String(known.id) === channel);
+  if (!thread) throw new BoardError(`No thread "${to}". Threads look like api/23.`);
+  return thread;
+}
+
 function findSession(state: Pick<State, "sessions">, id: string): Session {
   const session = state.sessions.find((session) => session.id === id);
   if (!session) throw new BoardError(`No session "${id}".`);
@@ -655,4 +699,25 @@ function findSandbox(state: Pick<State, "sandboxes">, id: string): Sandbox {
 
 function unique<T>(values: T[]): T[] {
   return [...new Set(values)];
+}
+
+/**
+ * Appends a message to `thread`, a draft in the caller's commit, and returns who gets it: every member but the author,
+ * or only the sessions it mentions (`@frontender-2`). A mention of a session that isn't in the thread fails, and
+ * nothing is stored.
+ */
+async function post(tx: Tx, thread: Thread, author: string, text: string): Promise<string[]> {
+  const mentioned = mentions(text);
+  const outside = mentioned.filter((id) => !thread.members.includes(id));
+  if (outside.length) throw new BoardError(`Not in ${address(thread)}: ${outside.join(", ")}. Nothing was sent.`);
+  const at = Date.now();
+  await tx.appendEntry(MessageEntry, thread.conversation as ConversationId, { data: { author, text, at } });
+  thread.messages++;
+  thread.updatedAt = at;
+  return (mentioned.length ? mentioned : thread.members).filter((id) => id !== author);
+}
+
+/** Sessions a message mentions: `@frontender-2`. `@manager` isn't a session; words like `@types/bun` aren't mentions. */
+function mentions(text: string): string[] {
+  return unique([...text.matchAll(/(?<![\w@/])@([a-z][a-z0-9-]*-\d+)\b/g)].map((match) => match[1] as string));
 }

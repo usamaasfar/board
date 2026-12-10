@@ -130,8 +130,8 @@ export const Thread = z.object({
   id: z.number(),
   channel: z.string(),
   conversation: z.number(),
-  /** Sessions that get every new message as input, except their own. */
-  subscribers: z.array(z.string()),
+  /** Sessions in it, put there by the manager: they read it, post in it, and get its messages. */
+  members: z.array(z.string()),
   /** The start of the first message, for lists. */
   preview: z.string(),
   messages: z.number(),
@@ -249,16 +249,28 @@ export const contract = {
   },
 
   thread: {
-    /** Post as the manager: `to` is a channel (`api`) for a new thread, or a thread (`api/23`, `23`). */
-    send: oc
-      .input(z.object({ to: z.string(), text: z.string().min(1), subscribe: z.array(z.string()).default([]) }))
+    /** A new thread in `channel`, the manager's `text` its first message; `members` are in it from the start. */
+    create: oc
+      .input(z.object({ channel: z.string(), text: z.string().min(1), members: z.array(z.string()).default([]) }))
       .output(z.object({ thread: z.string() })),
+    /** Posts as the manager: to every member, or only to the sessions it mentions (`@frontender-2`). */
+    send: oc.input(z.object({ thread: z.string(), text: z.string().min(1) })).output(z.object({ thread: z.string() })),
+    /** A page of messages, oldest first: page 1 is the newest 50, page 2 the 50 before. */
+    show: oc
+      .input(z.object({ id: z.string(), page: z.number().int().positive().default(1) }))
+      .output(z.object({ thread: Thread, messages: z.array(Message) })),
+    /** Messages where every word of `query` appears, newest first, in `threads` or in every thread. */
+    search: oc
+      .input(z.object({ query: z.string().min(1), threads: z.array(z.string()).optional() }))
+      .output(z.array(z.object({ thread: z.string(), message: Message }))),
     /** A thread's newest messages now, then again after every change. */
     watch: oc.input(id).output(asyncIteratorObject(z.array(Message))),
-    /** Makes a session follow a thread, or stop following it. */
-    subscribe: oc
-      .input(z.object({ thread: z.string(), session: z.string(), follow: z.boolean() }))
-      .output(z.object({ thread: z.string() })),
+    /** Adds sessions; each hears of it. */
+    assign: oc.input(z.object({ id: z.string(), sessions: z.array(z.string()).min(1) })).output(Thread),
+    /** Takes sessions out; each hears of it. */
+    unassign: oc.input(z.object({ id: z.string(), sessions: z.array(z.string()).min(1) })).output(Thread),
+    /** For good, with its messages; its members hear of it. */
+    delete: oc.input(id).output(Thread),
   },
 
   page: {

@@ -1,13 +1,14 @@
 /** What reaches a session without it asking, shared by the server, which sends it, and the views. */
 import { defineEntry } from "@earendil-works/pi-durable";
-import type { Task } from "./contract/index.ts";
+import type { Task, Thread } from "./contract/index.ts";
+import { address } from "./format.ts";
 
 /** The author of what the user's own coding agent does. */
 export const MANAGER = "manager";
 
 export type Event = {
-  /** A task changed, or a thread message, which the session answers in that thread. */
-  type: "task" | "message";
+  /** A thread message, which the session answers in that thread; anything else is a notice. */
+  type: "notice" | "message";
   /** Who did it: a session id, or `manager`. */
   by: string;
   /** What it's about: `t-7`, `api/23`. */
@@ -25,7 +26,7 @@ export function eventInput({ type, by, where, text }: Event): string {
     : `[${where}] ${by} ${text}`;
 }
 
-const taskEvent = (task: Task, text: string): Event => ({ type: "task", by: MANAGER, where: task.id, text });
+const taskEvent = (task: Task, text: string): Event => ({ type: "notice", by: MANAGER, where: task.id, text });
 
 /** The task in full, and the thread that has its context, if any. */
 export function assigned(task: Task, thread?: string): Event {
@@ -53,3 +54,20 @@ export function changed(before: Task, task: Task): Event | undefined {
 export const unassigned = (task: Task) => taskEvent(task, `took you off: ${task.title}`);
 
 export const deleted = (task: Task) => taskEvent(task, `deleted the task: ${task.title}`);
+
+const threadEvent = (thread: Thread, text: string): Event => ({
+  type: "notice",
+  by: MANAGER,
+  where: address(thread),
+  text,
+});
+
+export const added = (thread: Thread) =>
+  threadEvent(
+    thread,
+    `added you. Members: ${thread.members.join(", ")}. ${thread.messages} messages: read them with thread_read.`,
+  );
+
+export const removed = (thread: Thread) => threadEvent(thread, "removed you. You can no longer read or post there.");
+
+export const threadDeleted = (thread: Thread) => threadEvent(thread, "deleted the thread.");

@@ -12,29 +12,32 @@ export type State = {
   last: { task: number; sandbox: number; thread: number; sessions: Record<string, number> };
 };
 
-/** The state as versions 1 and 2 stored it: workspaces, no sandboxes; version 1 had no pages. */
-type Old = Omit<State, "sessions" | "sandboxes" | "pages" | "last"> & {
+/** The state as versions 1 to 3 stored it: 1 had no pages, 1 and 2 had workspaces, threads had subscribers. */
+type Old = Omit<State, "sessions" | "sandboxes" | "pages" | "threads" | "last"> & {
   sessions: (Session & { workspace?: string })[];
+  sandboxes?: Sandbox[];
   pages?: Page[];
-  last: Omit<State["last"], "sandbox"> & { workspace?: number };
+  threads: (Omit<Thread, "members"> & { subscribers?: string[]; members?: string[] })[];
+  last: Omit<State["last"], "sandbox"> & { sandbox?: number; workspace?: number };
   workspaces?: unknown;
 };
 
 export const StateDoc = defineDoc<State>({
   kind: "board.state",
-  version: 3,
+  version: 4,
   scope: "session",
   // 2 adds pages. 3 replaces workspaces with sandboxes: old workspaces are dropped, and their sessions keep their
-  // transcripts but get no environment.
+  // transcripts but get no environment. 4 makes threads' subscribers their members.
   migrate: (value) => {
-    const { sessions, pages = [], last, workspaces: _, ...rest } = value as unknown as Old;
-    const { workspace: __, ...counters } = last;
+    const { sessions, sandboxes = [], pages = [], threads, last, workspaces: _, ...rest } = value as unknown as Old;
+    const { workspace: __, sandbox = 0, ...counters } = last;
     return {
       ...rest,
       sessions: sessions.map(({ workspace: ___, ...session }) => session),
-      sandboxes: [],
+      sandboxes,
       pages,
-      last: { ...counters, sandbox: 0 },
+      threads: threads.map(({ subscribers = [], members = subscribers, ...thread }) => ({ ...thread, members })),
+      last: { ...counters, sandbox },
     };
   },
   initial: () => ({

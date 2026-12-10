@@ -25,7 +25,7 @@ export function threadList(threads: Thread[], selected: number, focused: boolean
 }
 
 /**
- * A thread's messages, live, under its address, with a line for each subscriber at work; the channel's description
+ * A thread's messages, live, under its address, with a line for each member at work; the channel's description
  * while it has no thread.
  */
 export function threadDetail(
@@ -52,9 +52,9 @@ export function threadDetail(
   });
 }
 
-/** The thread's subscribers working on a run now. */
+/** The thread's members working on a run now. */
 function working(thread: Thread, busy: Set<string>): string[] {
-  return thread.subscribers.filter((session) => busy.has(session));
+  return thread.members.filter((session) => busy.has(session));
 }
 
 function about(channel: Channel, width: number): string[] {

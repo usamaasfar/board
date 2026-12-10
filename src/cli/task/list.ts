@@ -1,8 +1,8 @@
 import { defineCommand } from "citty";
 import type { Board, Task } from "../../contract/index.ts";
-import { taskLine } from "../../format.ts";
+import { matches, taskLine } from "../../format.ts";
 import { client, snapshot } from "../client.ts";
-import { json, matches, names, pageOf, paging, print, timeOf } from "../output.ts";
+import { json, names, pageOf, paging, print, timeOf } from "../output.ts";
 
 const CLOSED = new Set(["completed", "canceled"]);
 

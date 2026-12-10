@@ -1,13 +1,21 @@
 import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
-import { arr, bool, obj, opt, str } from "@earendil-works/pi-schema";
-import { messageText, taskCard, taskLine, threadLine } from "../../format.ts";
+import { int, obj, opt, str } from "@earendil-works/pi-schema";
+import { address, messageText, taskCard, taskLine, threadLine } from "../../format.ts";
 import { instructionPages } from "../../pages.ts";
 import type { Board } from "../board.ts";
+import { BoardError } from "../errors.ts";
 import { text } from "./output.ts";
 
 /** What agents get to work with the board: threads to talk in, and read-only tasks. */
 export function boardTools(board: Board) {
   const self = (conversation: number) => board.sessionOf(conversation);
+  /** `to`, when the session is in that thread. */
+  const own = async (conversation: number, to: string) => {
+    const session = await self(conversation);
+    const thread = await board.thread(to);
+    if (!thread.members.includes(session.id)) throw new BoardError(`You aren't in ${address(thread)}.`);
+    return address(thread);
+  };
 
   return defineExtension({
     name: "board",
@@ -49,38 +57,42 @@ export function boardTools(board: Board) {
       defineTool({
         name: "thread_send",
         description:
-          "Post in a thread (`<channel>/<n>`, as your input names it), or start a thread in a channel (`<channel>`). Only post to threads that exist or channels you were told about. You follow the thread from then on; `subscribe` adds sessions that should follow it too.",
-        parameters: obj({ to: str(), text: str(), subscribe: opt(arr(str(), { description: "Session ids" })) }),
-        execute: async ({ to, text: message, subscribe }, api) => {
+          "Post in one of your threads (api/23). It reaches every member, or only the sessions you @mention (@frontender-2).",
+        parameters: obj({ thread: str(), text: str() }),
+        execute: async ({ thread, text: message }, api) => {
           const author = (await self(api.conversationId)).id;
-          return text(`Sent to ${await board.send(author, to, message, subscribe)}.`);
+          return text(`Sent to ${await board.send(author, thread, message)}.`);
         },
       }),
       defineTool({
         name: "thread_read",
-        description: "Read a thread's newest messages, oldest first.",
-        parameters: obj({ thread: str() }),
-        execute: async ({ thread }) =>
-          text((await board.messages(thread)).map(messageText).join("\n\n") || "No messages."),
-      }),
-      defineTool({
-        name: "thread_list",
-        description: "List threads, newest activity first; optionally of one channel.",
-        parameters: obj({ channel: opt(str()) }),
-        execute: async ({ channel }) => {
-          const threads = (await board.state()).threads
-            .filter((thread) => channel === undefined || thread.channel === channel.replace(/^#/, ""))
-            .toSorted((a, b) => b.updatedAt - a.updatedAt);
-          return text(threads.map(threadLine).join("\n") || "No threads.");
+        description: "Read one of your threads: its newest 50 messages, oldest first; page 2 is the 50 before.",
+        parameters: obj({ thread: str(), page: opt(int({ minimum: 1 })) }),
+        execute: async ({ thread, page }, api) => {
+          const { messages } = await board.messages(await own(api.conversationId, thread), page);
+          return text(messages.map(messageText).join("\n\n") || "No messages.");
         },
       }),
       defineTool({
-        name: "thread_subscribe",
-        description: "Follow a thread (get its new messages as input), or stop following it.",
-        parameters: obj({ thread: str(), follow: bool() }),
-        execute: async ({ thread, follow }, api) => {
-          const where = await board.subscribe(thread, (await self(api.conversationId)).id, follow);
-          return text(follow ? `Following ${where}.` : `No longer following ${where}.`);
+        name: "thread_list",
+        description:
+          "List your threads, newest activity first. With `query`, the messages in them where every word appears; `thread` narrows it to one.",
+        parameters: obj({ query: opt(str()), thread: opt(str()) }),
+        execute: async ({ query, thread }, api) => {
+          const session = await self(api.conversationId);
+          const threads = (await board.state()).threads.filter((known) => known.members.includes(session.id));
+          if (query === undefined)
+            return text(
+              threads
+                .toSorted((a, b) => b.updatedAt - a.updatedAt)
+                .map(threadLine)
+                .join("\n") || "No threads.",
+            );
+          const scope = thread === undefined ? threads.map(address) : [await own(api.conversationId, thread)];
+          const found = await board.search(query, scope);
+          return text(
+            found.map(({ thread, message }) => `${thread}  ${messageText(message)}`).join("\n\n") || "No messages.",
+          );
         },
       }),
       defineTool({

@@ -22,13 +22,18 @@ export function router(board: Board, update: () => Promise<string>) {
       stop: os.session.stop.handler(({ input }) => board.stopSession(input.id)),
     },
     thread: {
+      create: os.thread.create.handler(async ({ input }) => ({
+        thread: await board.createThread(input.channel, input.text, input.members),
+      })),
       send: os.thread.send.handler(async ({ input }) => ({
-        thread: await board.send(MANAGER, input.to, input.text, input.subscribe),
+        thread: await board.send(MANAGER, input.thread, input.text),
       })),
+      show: os.thread.show.handler(({ input }) => board.messages(input.id, input.page)),
+      search: os.thread.search.handler(({ input }) => board.search(input.query, input.threads)),
       watch: os.thread.watch.handler(({ input, signal }) => board.watchThread(input.id, signal)),
-      subscribe: os.thread.subscribe.handler(async ({ input }) => ({
-        thread: await board.subscribe(input.thread, input.session, input.follow),
-      })),
+      assign: os.thread.assign.handler(({ input }) => board.assignThread(input.id, input.sessions)),
+      unassign: os.thread.unassign.handler(({ input }) => board.unassignThread(input.id, input.sessions)),
+      delete: os.thread.delete.handler(({ input }) => board.deleteThread(input.id)),
     },
     page: {
       watch: os.page.watch.handler(({ input, signal }) => board.watchPage(input.path, signal)),

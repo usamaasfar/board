@@ -32,3 +32,12 @@ export function pageLine(page: Page): string {
 export function messageText(message: Message): string {
   return `${message.author}  ${new Date(message.at).toLocaleString()}\n${message.text}`;
 }
+
+/** Whether every word of `query` is in `text`, in any case and order: the board's search. */
+export function matches(text: string, query: string): boolean {
+  const haystack = text.toLowerCase();
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => haystack.includes(word));
+}

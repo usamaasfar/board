@@ -770,7 +770,7 @@ the board. `docs/` updated in the same step; `SKILL.md` in step 9.
    `board.yaml` in place, fail plainly), renames (`list`, `create`, `delete`), bare nouns.
 2. ✅ **Tasks.** (done, with typed `board.event` entries and the task events from step 8) `create`, `list` (search, `-s`, `-a`, `--after`, `--before`, `--all`, paging), `show`, `update`,
    `delete`, `assign`, `unassign`; no automatic thread on assign.
-3. **Threads.** Members (migrate subscribers), `create`, `send` with mentions, `list` with search, `show` paged,
+3. ✅ **Threads.** (done, with the agents' thread tools from step 7) Members (migrate subscribers), `create`, `send` with mentions, `list` with search, `show` paged,
    `assign`, `unassign`, `delete`; `board send` and `wait` go.
 4. **Sessions.** `list`, `show` paged, `answer`, `stop`, `resume` (Pi Durable `continue`), `delete` (fails with "not
    supported yet" until `deleteConversations` ships).
