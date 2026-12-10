@@ -34,8 +34,9 @@ export async function startBoard(path: string, { restart = false } = {}): Promis
     if (!(await pullImages(screen, config))) return false;
     screen.section("Server");
     if (running) await stop();
+    if (running && running !== config.file) screen.ok("Stopped", shortPath(running));
     await launch(config.file);
-    screen.ok(running ? "Restarted" : "Started", shortPath(home.log));
+    screen.ok(running === config.file ? "Restarted" : "Started", shortPath(home.log));
     return true;
   } catch (error) {
     if (error === cancelled || screen.signal.aborted) screen.note("Cancelled.");

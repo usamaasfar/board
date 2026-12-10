@@ -25,7 +25,7 @@ const File = z.strictObject({
   tasks: z
     .strictObject({
       statuses: z
-        .record(Name, z.strictObject({ description: z.string(), kind: StatusKind.default("todo") }))
+        .record(Name, z.strictObject({ description: z.string().default(""), kind: StatusKind.default("todo") }))
         .optional(),
     })
     .default({}),

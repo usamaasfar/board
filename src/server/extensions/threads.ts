@@ -23,7 +23,8 @@ export function threadTools(board: Board) {
         [
           "[api/23] author: notifications are messages from threads you're a member of. Answer with thread_send to that",
           "thread; nobody reads your final reply. A message without a mention reaches every member; @frontender-1",
-          "reaches only them. To reach the manager, mention @manager in one of your threads: it's the only way.",
+          "reaches only them. To reach the manager, mention @manager in one of your threads: it's the only way. Mention",
+          "@manager only for finished work, a decision you need or a blocker, never to acknowledge: it wakes the manager.",
           "thread_read reads back a page at a time; thread_list lists your threads and searches them.",
         ].join("\n"),
       ),

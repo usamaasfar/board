@@ -47,7 +47,7 @@ import { changes } from "./changes.ts";
 import { BoardError } from "./errors.ts";
 import { mcpExtensionName } from "./extensions/mcp.ts";
 import { watchPath } from "./files.ts";
-import { clone, commitAll, git, isDirty } from "./git.ts";
+import { bundle, clone, git } from "./git.ts";
 import type { Live } from "./live.ts";
 import type { Vms } from "./sandbox.ts";
 import { CODING_TOOLS } from "./sandbox-env.ts";
@@ -366,7 +366,8 @@ export class Board {
       thread.members = unique([...thread.members, ...sessions]);
       return copy(thread);
     }, this.context);
-    await this.notify(sessions, added(thread));
+    // Being added doesn't start work: the next message in the thread does.
+    await this.notify(sessions, added(thread), { wake: false });
     return thread;
   }
 
@@ -559,8 +560,8 @@ export class Board {
   async diff(id: string, paths: string[], stat: boolean): Promise<string> {
     const sandbox = findSandbox(await this.state(), id);
     // Records new files as intended to be added, so the diff shows them; nothing is staged.
-    await git(sandbox.path, "add", "--all", "--intent-to-add");
-    const diff = await git(sandbox.path, "diff", ...(stat ? ["--stat"] : []), sandbox.base, "--", ...paths);
+    await this.vms.git(sandbox, "add", "--all", "--intent-to-add");
+    const diff = await this.vms.git(sandbox, "diff", ...(stat ? ["--stat"] : []), sandbox.base, "--", ...paths);
     return diff.trimEnd() || "No changes.";
   }
 
@@ -571,15 +572,26 @@ export class Board {
 
   /**
    * Brings a sandbox's work to its branch in `cwd` (`board/sb-4`): commits what's pending in the sandbox, then fetches
-   * the branch, fast-forward only. Git refuses when the branch is checked out in `cwd`, or has commits the sandbox
-   * doesn't: then push first. Never touches `cwd`'s worktree.
+   * the branch, fast-forward only. Git refuses when the branch is checked out in `cwd`; when the branch has commits
+   * the sandbox doesn't, push first. Never touches `cwd`'s worktree. Returns the new commits with their files.
    */
   async pull(id: string): Promise<string> {
     const sandbox = findSandbox(await this.state(), id);
-    await commitAll(sandbox.path, `Work from ${sandbox.id}`);
-    await git(this.config.cwd, "fetch", "--quiet", sandbox.path, `${sandbox.branch}:${sandbox.branch}`);
-    const ahead = (await git(this.config.cwd, "rev-list", "--count", `${sandbox.base}..${sandbox.branch}`)).trim();
-    return `${sandbox.branch}  ${ahead} commits since ${sandbox.base.slice(0, 7)}`;
+    const { cwd } = this.config;
+    await this.commitAll(sandbox);
+    const before = (
+      await git(cwd, "rev-parse", "--verify", "--quiet", sandbox.branch).catch(() => sandbox.base)
+    ).trim();
+    // Reads the clone from the host: only git that writes in it runs in the VM.
+    await git(cwd, "fetch", sandbox.path, `${sandbox.branch}:${sandbox.branch}`).catch((error: Error) => {
+      if (!error.message.includes("non-fast-forward")) throw error;
+      throw new BoardError(`${sandbox.branch} has commits ${id} doesn't. Push it first; the sessions there merge it.`);
+    });
+    const range = `${before}..${sandbox.branch}`;
+    const commits = (await git(cwd, "log", "--format=%h %s", range)).trim();
+    if (!commits) return `${sandbox.branch} already has ${id}'s work.`;
+    const files = (await git(cwd, "diff", "--name-status", range)).trim();
+    return `${sandbox.branch}, new:\n${commits}${files && `\n\nFiles:\n${files}`}`;
   }
 
   /**
@@ -589,16 +601,23 @@ export class Board {
   async push(id: string): Promise<string> {
     const state = await this.state();
     const sandbox = findSandbox(state, id);
-    await commitAll(sandbox.path, `Work from ${sandbox.id}`);
-    await git(sandbox.path, "fetch", "--quiet", this.config.cwd, sandbox.branch);
-    const commits = (await git(sandbox.path, "log", "--format=%s", "HEAD..FETCH_HEAD"))
+    const { cwd } = this.config;
+    // A bundle can't be empty: a branch with nothing past the base has nothing to bring.
+    if ((await git(cwd, "rev-list", "--count", `${sandbox.base}..${sandbox.branch}`)).trim() === "0")
+      return `${sandbox.id} already has ${sandbox.branch}.`;
+    await this.commitAll(sandbox);
+    // The VM can't reach `cwd`: the branch goes in as a bundle of what the sandbox started from on.
+    const file = `/tmp/${sandbox.id}.bundle`;
+    await this.vms.write(sandbox, file, await bundle(cwd, sandbox.branch, sandbox.base));
+    await this.vms.git(sandbox, "fetch", "--quiet", file, sandbox.branch);
+    const commits = (await this.vms.git(sandbox, "log", "--format=%s", "HEAD..FETCH_HEAD"))
       .trim()
       .split("\n")
       .filter(Boolean);
     if (!commits.length) return `${sandbox.id} already has ${sandbox.branch}.`;
-    const conflicts = await git(sandbox.path, "merge", "--no-edit", "FETCH_HEAD").then(
+    const conflicts = await this.vms.git(sandbox, "merge", "--no-edit", "FETCH_HEAD").then(
       () => [],
-      async () => (await git(sandbox.path, "diff", "--name-only", "--diff-filter=U")).trim().split("\n"),
+      async () => (await this.vms.git(sandbox, "diff", "--name-only", "--diff-filter=U")).trim().split("\n"),
     );
     const sessions = state.sessions.filter((session) => session.sandbox === id).map((session) => session.id);
     await this.notify(sessions, pushed(sandbox, commits, conflicts));
@@ -620,12 +639,16 @@ export class Board {
       const state = await this.state();
       const sandbox = findSandbox(state, id);
       if (!force) {
-        if (await isDirty(sandbox.path)) throw new BoardError(`${id} has uncommitted work. Pull it, or pass --force.`);
+        // `--no-optional-locks`: only reads, so it may run on the host.
+        const status = await git(sandbox.path, "--no-optional-locks", "status", "--porcelain");
+        if (status.trim()) throw new BoardError(`${id} has uncommitted work. Pull it, or pass --force.`);
         const head = (await git(sandbox.path, "rev-parse", "HEAD")).trim();
-        const pulled = await git(this.config.cwd, "merge-base", "--is-ancestor", head, sandbox.branch).then(
-          () => true,
-          () => false,
-        );
+        const pulled =
+          head === sandbox.base ||
+          (await git(this.config.cwd, "merge-base", "--is-ancestor", head, sandbox.branch).then(
+            () => true,
+            () => false,
+          ));
         if (!pulled) throw new BoardError(`${id} has work ${sandbox.branch} doesn't. Pull it, or pass --force.`);
       }
       for (const session of state.sessions.filter((session) => session.sandbox === id))
@@ -637,6 +660,16 @@ export class Board {
         state.sandboxes = state.sandboxes.filter((known) => known.id !== id);
       }, this.context);
     });
+  }
+
+  /** Commits everything pending in a sandbox, if anything is; never a conflict its sessions haven't resolved. */
+  private async commitAll(sandbox: Sandbox): Promise<void> {
+    if (!(await this.vms.git(sandbox, "status", "--porcelain")).trim()) return;
+    const conflicts = (await this.vms.git(sandbox, "diff", "--name-only", "--diff-filter=U")).trim().split("\n");
+    if (conflicts[0])
+      throw new BoardError(`${sandbox.id} has a conflict in ${conflicts.join(", ")}: its sessions resolve it first.`);
+    await this.vms.git(sandbox, "add", "--all");
+    await this.vms.git(sandbox, "commit", "--quiet", "--message", `Work from ${sandbox.id}`);
   }
 
   /** The sandbox `conversation` works in, if any. */
