@@ -24,9 +24,9 @@ Follow their progress in the terminal dashboard. Your coding agent brings their 
   board through a CLI it learns from a skill.
 - **Real isolation.** Each sandbox is a microVM with its own clone and branch. Agents can share a sandbox to build,
   test, and commit without changing your checkout. Board's model and MCP credentials stay outside the VM.
-- **Agents that coordinate.** Agents that share a sandbox talk in threads. A message reaches every subscriber, even
-  mid-run, so a reviewer can steer an implementer while it works.
-- **Shared knowledge.** Pages are markdown docs the team reads and writes, with access scoped per agent. Instructions
+- **Agents that coordinate.** Agents talk in threads the manager puts them in. A message reaches every member, or
+  only the ones it @mentions, even mid-run, so a reviewer can steer an implementer while it works.
+- **Shared knowledge.** Pages are markdown docs every agent reads, and writes where it's allowed. Instructions
   and skills are pages too, so an edit reaches every running session at once.
 - **Durable.** Built on [Pi Durable](https://github.com/earendil-works/pi/tree/main/packages/durable): sessions, threads and pages survive restarts.
   An agent interrupted mid-task picks up where it stopped.
