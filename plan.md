@@ -772,7 +772,7 @@ the board. `docs/` updated in the same step; `SKILL.md` in step 9.
    `delete`, `assign`, `unassign`; no automatic thread on assign.
 3. ✅ **Threads.** (done, with the agents' thread tools from step 7) Members (migrate subscribers), `create`, `send` with mentions, `list` with search, `show` paged,
    `assign`, `unassign`, `delete`; `board send` and `wait` go.
-4. **Sessions.** `list`, `show` paged, `answer`, `stop`, `resume` (Pi Durable `continue`), `delete` (fails with "not
+4. ✅ **Sessions.** (done) `list`, `show` paged, `answer`, `stop`, `resume` (Pi Durable `continue`), `delete` (fails with "not
    supported yet" until `deleteConversations` ships).
 5. **Pages.** Every agent reads every page; `pages:` is write-only; links stop being stored; `list` one level with
    search; `edit` with several edits; `delete`.

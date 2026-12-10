@@ -8,6 +8,7 @@ import {
   type Cursor,
   configure,
   type Harness,
+  LiveDoc,
   type Tx,
 } from "@earendil-works/pi-durable";
 import type { Config } from "../config.ts";
@@ -260,6 +261,32 @@ export class Board {
   /** Stops the session's current run. The session stays, ready for the next input. */
   async stopSession(id: string): Promise<void> {
     await (await this.open(findSession(await this.state(), id).conversation)).abort(this.context);
+  }
+
+  /**
+   * Goes on with the session's last run where it stopped, when it ended without an answer: stopped, a model error, a
+   * crash, a turn limit. Anything else has nothing to resume.
+   */
+  async resumeSession(id: string): Promise<void> {
+    const conversation = await this.open(findSession(await this.state(), id).conversation);
+    const live = await this.harness.snapshot(LiveDoc, conversation.id, this.context);
+    if (live?.run) throw new BoardError(`${id} is working.`);
+    if (!live?.runFailure) throw new BoardError(`${id} has nothing to resume: its last run answered.`);
+    await conversation.submit({ type: "continue" }, this.context);
+  }
+
+  /** Waits for Pi Durable to delete conversations (earendil-works/pi#12562). */
+  async deleteSession(): Promise<void> {
+    throw new BoardError("Deleting sessions isn't supported yet.");
+  }
+
+  /** A page of a session's transcript, as a view: page 1 is the newest `size` entries and the live state. */
+  async sessionPage(id: string, page = 1, size = 50): Promise<ConversationView> {
+    const conversation = await this.open(findSession(await this.state(), id).conversation);
+    const watch = await conversation.watch(this.context, { min: page * size });
+    const view = watch.value;
+    await watch.stop();
+    return { ...view, entries: view.entries.slice(0, -((page - 1) * size) || undefined) };
   }
 
   /** A session's transcript now, then again after every change. Checks the session before the stream starts. */

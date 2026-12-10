@@ -1,20 +1,18 @@
 import { defineCommand } from "citty";
-import { type Item, lastText, transcript } from "../../transcript.ts";
+import { type Item, transcript } from "../../transcript.ts";
 import { client } from "../client.ts";
 import { json, print } from "../output.ts";
 
 export default defineCommand({
-  meta: { name: "show", description: "Show a session's last answer, or its transcript with --full" },
+  meta: { name: "show", description: "Read a session's transcript: its newest 50 entries; --page 2 the 50 before" },
   args: {
     id: { type: "positional", required: true, description: "Session id" },
-    full: { type: "boolean", alias: "f", description: "The whole transcript (its newest entries)" },
+    page: { type: "string", description: "Which page: 2 is the 50 entries before the newest" },
     ...json,
   },
   run: async ({ args }) => {
-    for await (const view of await (await client()).session.watch({ id: args.id })) {
-      const text = args.full ? transcript(view).items.flatMap(render).join("\n\n") : lastText(view);
-      return print(view, text || "Nothing yet.", args.json);
-    }
+    const view = await (await client()).session.show({ id: args.id, page: Number(args.page ?? 1) });
+    print(view, transcript(view).items.flatMap(render).join("\n\n") || "Nothing yet.", args.json);
   },
 });
 

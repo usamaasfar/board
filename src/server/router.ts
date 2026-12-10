@@ -19,7 +19,10 @@ export function router(board: Board, update: () => Promise<string>) {
     },
     session: {
       watch: os.session.watch.handler(({ input, signal }) => board.watchSession(input.id, signal)),
+      show: os.session.show.handler(({ input }) => board.sessionPage(input.id, input.page)),
       stop: os.session.stop.handler(({ input }) => board.stopSession(input.id)),
+      resume: os.session.resume.handler(({ input }) => board.resumeSession(input.id)),
+      delete: os.session.delete.handler(() => board.deleteSession()),
     },
     thread: {
       create: os.thread.create.handler(async ({ input }) => ({

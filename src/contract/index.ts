@@ -244,8 +244,14 @@ export const contract = {
   session: {
     /** A session's conversation now, then again after every change. */
     watch: oc.input(id).output(asyncIteratorObject(View)),
+    /** A page of its transcript, as a view: page 1 is the newest 50 entries, page 2 the 50 before. */
+    show: oc.input(z.object({ id: z.string(), page: z.number().int().positive().default(1) })).output(View),
     /** Stops the current run; the session stays. */
     stop: oc.input(id).output(z.void()),
+    /** Goes on with a run that ended without an answer (stopped, failed), where it left off. */
+    resume: oc.input(id).output(z.void()),
+    /** Deletes its conversation for good. Not yet: Pi Durable can't delete conversations. */
+    delete: oc.input(id).output(z.void()),
   },
 
   thread: {
