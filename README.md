@@ -18,6 +18,8 @@ messages between sessions.
 Board runs locally. Agents can work together in an isolated copy of your repository without touching your checkout.
 Follow their progress in the terminal dashboard. Your coding agent brings their work back to your repo when you ask.
 
+![Board's terminal dashboard showing an engineer session working on a task](docs/assets/dashboard-preview.png)
+
 ## Why board
 
 - **One conversation, a whole team.** You never juggle terminals or paste context between agents. Your agent runs the
