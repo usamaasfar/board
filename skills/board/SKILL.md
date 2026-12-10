@@ -26,6 +26,8 @@ board channel         # channels and their threads
 ```
 
 - Check that the board is the one for the repo you're working on: `board status` names it and its `board.yaml`.
+- When `board status` says a new version is available, tell the user. `board update` restarts the board, so run it
+  only when they say so, and not while sessions are working.
 - Starting another board stops the running one: its sessions pause, and their work in progress stops. Ask the user
   before you start a board while another runs.
 - No board running: `board start path/to/board.yaml` (or its directory). It checks `board.yaml` and every sign-in.
@@ -37,7 +39,7 @@ board channel         # channels and their threads
   their own terminal. The running board uses the new login at once.
 - A key that is only exported in the user's shell stays with that shell. For one that lasts, they put it in `.env`
   next to `board.yaml`, or use `board login`.
-- Never put keys in `board.yaml`. After the user edits it, run `board update`: new sessions use it, running ones keep
+- Never put keys in `board.yaml`. After the user edits it, run `board reload`: new sessions use it, running ones keep
   theirs, and a problem changes nothing.
 
 ## The pieces

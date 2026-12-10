@@ -110,8 +110,8 @@ export async function serve(file: string): Promise<void> {
   registry.install(skillTools(board));
   harness.resume();
 
-  // `board update`: `board.yaml` read again and used from now on; any problem leaves the board as it was.
-  const update = async () => {
+  // `board reload`: `board.yaml` read again and used from now on; any problem leaves the board as it was.
+  const reload = async () => {
     const unchanged = (problems: string[]) =>
       new BoardError([...problems, "Nothing changed: the board runs on its old board.yaml."].join("\n"));
     const next = await loadConfig(live.value.file).catch((error) => {
@@ -125,7 +125,7 @@ export async function serve(file: string): Promise<void> {
     return next.name;
   };
 
-  const handler = new RPCHandler(router(board, update), {
+  const handler = new RPCHandler(router(board, reload), {
     interceptors: [
       async ({ next }) => {
         try {

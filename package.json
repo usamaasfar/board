@@ -1,5 +1,6 @@
 {
   "name": "board",
+  "version": "0.1.0-alpha.1",
   "module": "src/main.ts",
   "type": "module",
   "private": true,
@@ -11,7 +12,8 @@
     "typecheck": "bun check",
     "format": "biome check --write --files-ignore-unknown=true .",
     "format:check": "biome check --files-ignore-unknown=true .",
-    "knip": "knip"
+    "knip": "knip",
+    "build": "bun scripts/build.ts"
   },
   "dependencies": {
     "@earendil-works/chord": "1.8.0",

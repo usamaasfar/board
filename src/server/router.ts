@@ -3,12 +3,12 @@ import { contract } from "../contract/index.ts";
 import { MANAGER } from "../events.ts";
 import type { Board } from "./board.ts";
 
-/** The contract, implemented by `board`; `update` applies `board.yaml` again and returns the board's name. */
-export function router(board: Board, update: () => Promise<string>) {
+/** The contract, implemented by `board`; `reload` applies `board.yaml` again and returns the board's name. */
+export function router(board: Board, reload: () => Promise<string>) {
   const os = implement(contract);
   return os.router({
     board: os.board.handler(({ signal }) => board.watch(signal)),
-    update: os.update.handler(async () => ({ name: await update() })),
+    reload: os.reload.handler(async () => ({ name: await reload() })),
     task: {
       show: os.task.show.handler(({ input }) => board.task(input.id)),
       create: os.task.create.handler(({ input }) => board.createTask(input.title, input.description, input.status)),

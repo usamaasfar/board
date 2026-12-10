@@ -1,0 +1,42 @@
+name: Release
+
+# Push a tag that matches package.json's version: `v0.1.0-alpha.1`. A version with a `-` is a pre-release, which
+# install.sh skips once a full release exists.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+      - run: bun install --frozen-lockfile
+      - name: Check the tag against package.json
+        run: |
+          version=$(bun -p 'require("./package.json").version')
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME, package.json $version."; exit 1; }
+      - run: bun run format:check
+      - run: bun run typecheck
+      - run: bun run knip
+      # Bun compiles for every platform from one machine; microsandbox's runtime for each comes from npm.
+      - run: |
+          bun run build darwin-arm64
+          bun run build linux-x64
+          bun run build linux-arm64
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum board-*.tar.gz > checksums.txt
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=$([ "${GITHUB_REF_NAME#*-}" != "$GITHUB_REF_NAME" ] && echo --prerelease || true)
+          gh release create "$GITHUB_REF_NAME" dist/board-*.tar.gz dist/checksums.txt --generate-notes $flags

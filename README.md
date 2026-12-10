@@ -49,15 +49,16 @@ Follow their progress in the terminal dashboard. Your coding agent brings their 
 
 ## Quick start
 
-**Requirements:** [Bun](https://bun.sh) 1.4.5 or later, git, and a machine that can run microVMs: macOS on Apple
-silicon, or Linux with KVM. Windows support in microsandbox is a preview and untested here. Opening pull requests
-needs the [GitHub CLI](https://cli.github.com).
+**Requirements:** git, and a machine that can run microVMs: macOS on Apple silicon, or Linux (x64 or arm64) with
+KVM. On Windows, use WSL2 with nested virtualization.
 
 ```bash
-git clone https://github.com/usamaasfar/board && cd board
-bun install && bun link              # puts `board` on your PATH
+curl -fsSL https://raw.githubusercontent.com/usamaasfar/board/main/install.sh | sh
 npx skills add usamaasfar/board      # teaches your coding agent to run the board
 ```
+
+Board installs into `~/.board` as one download: nothing else to install. `board status` tells you when a new version is
+out, and `board update` installs it.
 
 Add a `board.yaml` to your project:
 
@@ -159,7 +160,7 @@ servers, custom tools, budgets and limits, or agents picking their own tasks.
 ## Contributing
 
 ```bash
-bun install
+bun install        # needs Bun 1.4.5 or later
 bun board start    # the board from source, beside an installed `board`: its data stays in the repo's .board/
 bun typecheck
 bun format
