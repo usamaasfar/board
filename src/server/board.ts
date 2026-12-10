@@ -491,28 +491,55 @@ export class Board {
 
   /** Creates the page at `path`, or saves `text` as its new version, as `by`: a session id or the manager. */
   async writePage(by: string, path: string, text: string): Promise<Page> {
-    if (!PAGE_PATH.test(path))
-      throw new BoardError(`"${path}" isn't a page path: lowercase letters, digits and dashes, joined by /.`);
+    requirePagePath(path);
     return this.harness.commit(async (tx) => {
       const state = await tx.doc(StateDoc);
-      const now = Date.now();
       let page = state.pages.find((known) => known.path === path);
       if (!page) {
-        const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
-        state.pages.push({
-          path,
-          title: path,
-          conversation: conversation.id,
-          createdBy: by,
-          editedBy: by,
-          createdAt: now,
-          editedAt: now,
-        });
-        // The draft just pushed: only changes to drafts are recorded.
-        page = state.pages.at(-1) as Page;
+        page = await createPage(tx, state, by, path);
         state.pages.sort((a, b) => a.path.localeCompare(b.path));
       }
       return save(tx, page, by, text);
+    }, this.context);
+  }
+
+  /** Saves a folder of pages together, without making a new version for unchanged text. */
+  async importPages(by: string, input: { path: string; text: string }[]) {
+    const paths = new Set<string>();
+    for (const { path } of input) {
+      requirePagePath(path);
+      if (paths.has(path)) throw new BoardError(`More than one file maps to "${path}". Nothing imported.`);
+      paths.add(path);
+    }
+    return this.harness.commit(async (tx) => {
+      const state = await tx.doc(StateDoc);
+      const pages = new Map(state.pages.map((page) => [page.path, page]));
+      // Pi Durable doesn't allow table reads after the first write in a commit.
+      const changed: { path: string; text: string; page?: Page }[] = [];
+      for (const { path, text } of input) {
+        const page = pages.get(path);
+        if (!page || (await latestPageText(tx, page)) !== text) changed.push({ path, text, page });
+      }
+      let created = 0;
+      for (const { path, text, page } of changed) {
+        if (!page) created++;
+        await save(tx, page ?? (await createPage(tx, state, by, path)), by, text);
+      }
+      if (created) state.pages.sort((a, b) => a.path.localeCompare(b.path));
+      return { created, updated: changed.length - created, unchanged: input.length - changed.length };
+    }, this.context);
+  }
+
+  /** The page at `path` and every page below it, from the same commit snapshot. */
+  async exportPages(path: string): Promise<{ path: string; text: string }[]> {
+    requirePagePath(path);
+    return this.harness.commit(async (tx) => {
+      const state = await tx.doc(StateDoc);
+      const pages = state.pages.filter((page) => page.path === path || page.path.startsWith(`${path}/`));
+      if (!pages.length) throw new BoardError(`No pages at or under "${path}".`);
+      const result = [];
+      for (const page of pages) result.push({ path: page.path, text: await latestPageText(tx, page) });
+      return result;
     }, this.context);
   }
 
@@ -524,8 +551,7 @@ export class Board {
     return this.harness.commit(async (tx) => {
       const state = await tx.doc(StateDoc);
       const page = findPage(state, path);
-      const conversationId = page.conversation as ConversationId;
-      const text = (await tx.scanEntries({ conversationId }, 1)).items.find(PageEntry.is)?.data.text ?? "";
+      const text = await latestPageText(tx, page);
       const order = edits
         .map((edit) => {
           const count = edit.old ? text.split(edit.old).length - 1 : 0;
@@ -766,6 +792,11 @@ function findSession(state: Pick<State, "sessions">, id: string): Session {
   return session;
 }
 
+function requirePagePath(path: string): void {
+  if (!PAGE_PATH.test(path))
+    throw new BoardError(`"${path}" isn't a page path: lowercase letters, digits and dashes, joined by /.`);
+}
+
 function findPage(state: Pick<State, "pages">, path: string): Page {
   const page = state.pages.find((page) => page.path === path);
   if (!page) throw new BoardError(`No page "${path}".`);
@@ -780,6 +811,28 @@ function findSandbox(state: Pick<State, "sandboxes">, id: string): Sandbox {
 
 function unique<T>(values: T[]): T[] {
   return [...new Set(values)];
+}
+
+/** Adds the page's conversation and returns its new draft record in the caller's commit. */
+async function createPage(tx: Tx, state: State, by: string, path: string): Promise<Page> {
+  const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
+  const now = Date.now();
+  state.pages.push({
+    path,
+    title: path,
+    conversation: conversation.id,
+    createdBy: by,
+    editedBy: by,
+    createdAt: now,
+    editedAt: now,
+  });
+  // Only changes to drafts are recorded, so read the page back from the draft array.
+  return state.pages.at(-1) as Page;
+}
+
+async function latestPageText(tx: Tx, page: Page): Promise<string> {
+  const conversationId = page.conversation as ConversationId;
+  return (await tx.scanEntries({ conversationId }, 1)).items.find(PageEntry.is)?.data.text ?? "";
 }
 
 /** Saves `text` as the newest version of `page`, a draft in the caller's commit, and returns the page. */

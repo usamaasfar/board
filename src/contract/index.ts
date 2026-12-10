@@ -161,6 +161,8 @@ export const Page = z.object({
 });
 export type Page = z.infer<typeof Page>;
 
+const PageText = z.object({ path: z.string(), text: z.string() });
+
 export const Message = z.object({
   /** A session id, or `manager`. */
   author: z.string(),
@@ -288,7 +290,13 @@ export const contract = {
     watch: oc.input(z.object({ path: z.string() })).output(asyncIteratorObject(z.string())),
     show: oc.input(z.object({ path: z.string() })).output(z.object({ page: Page, text: z.string() })),
     /** Creates or replaces a page, as the manager. */
-    write: oc.input(z.object({ path: z.string(), text: z.string() })).output(Page),
+    write: oc.input(PageText).output(Page),
+    /** Saves only changed text as new versions, in one commit. */
+    import: oc
+      .input(z.object({ pages: z.array(PageText) }))
+      .output(z.object({ created: z.number(), updated: z.number(), unchanged: z.number() })),
+    /** Reads the page and its descendants together. The path may have only descendants. */
+    export: oc.input(z.object({ path: z.string() })).output(z.array(PageText)),
     /** Replaces text, as the manager: each `old` appears exactly once, edits don't overlap; one version, or none. */
     edit: oc
       .input(z.object({ path: z.string(), edits: z.array(z.object({ old: z.string(), new: z.string() })).min(1) }))

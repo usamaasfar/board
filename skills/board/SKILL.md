@@ -191,12 +191,21 @@ board page write design/product -d - <<'EOF'
 What we're building and for whom. See [[design/brand]].
 EOF
 board page edit design/product --old "Q3" --new "Q4"   # pairs repeat; all or nothing
+board page import ./docs docs             # import Markdown recursively, without deleting pages
+board page import ~/.pi/agent/skills/write-as-me skills/write-as-me
+board page export docs ./out              # export a page and descendants; --force to overwrite files
 board page delete design/product          # the pages under it stay
 ```
 
 - A skill page is a `SKILL.md`: frontmatter with `name` (matching its path) and a `description` of what it does
   and when to use it, then the instructions. Pages under it (`skills/review/checklist`) are its files. `board agent`
   lists skills an agent can't use, and why.
+- Import uses the folder's page path for `SKILL.md`, `README.md` or `index.md`, and normalizes names to lowercase with
+  spaces and underscores as dashes. It converts plain relative `.md` links within the import to `[[path]]`, lists
+  skipped files, and writes a new version only when the text changed. If two files map to one page, nothing is saved.
+- Export turns links within the export back into relative Markdown links. Names are canonical: a skill exports as
+  `SKILL.md`; other folder pages use `index.md`, even for an imported `README.md`. Original filename or link-label
+  spelling isn't restored. Export follows a symlink you name as the destination directory, not symlinks inside it.
 - Editing an instructions page reaches running sessions at their next request.
 
 ## Rules
