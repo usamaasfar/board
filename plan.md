@@ -808,3 +808,17 @@ the board. `docs/` updated in the same step; `SKILL.md` in step 9.
 10. ✅ **Inbox** (see 3b): `@manager` mentions, `board inbox` with filters, `--wait`.
 
 Steps 2 to 8 each touch the TUI where it shows what changed (task page, thread members, page links, transcripts).
+11. ✅ **Primitives.** `session create <agent> [--sandbox]` is the only way to start a session; `task assign` takes
+sessions only; a session without a sandbox has no coding tools.
+12. ✅ **Durations.** `inbox --wait [15m]`, `sandbox exec --timeout 10m`; `--after`/`--before` take seconds too.
+13. ✅ **`board login`.** Sign in again to a provider (API key or OAuth) or MCP server (browser, old tokens kept until
+the new ones arrive). One login per provider and server for every agent; no restart.
+
+## Where we are (after step 13)
+
+Everything above is built and committed on `events-tools-commands`. Deferred: `board inbox --collect`, inbox read
+marks, "Linked by" in the TUI, tests, `session delete` (waits on Pi Durable's `deleteConversations`).
+
+Next: **feedback from a real manager agent that used the board.** The user brings it after compaction; go through
+it point by point, settle each with the user, then build. After that: move what's left of this file into `docs/` and
+remove it before merging.
