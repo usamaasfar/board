@@ -384,7 +384,8 @@ Agents keep `thread_send` and `thread_read`, only for their own threads. `thread
 - `--wait [15m]` blocks until a mention newer than the call arrives and prints it; exit 1 once the duration passes. It
   replaces `board wait`.
 - `@manager` reaches no session; any member may mention it, alone or with sessions.
-- Later, if wanted: read marks; an index when scanning gets slow.
+- Later, if wanted: read marks; an index when scanning gets slow; `--collect 15m` (watch the whole window, then print
+  every mention in it at once; `--wait` returns on the first). Written to `docs/decisions.md` under Deferred.
 
 ### 4. Sessions (✅ settled)
 
