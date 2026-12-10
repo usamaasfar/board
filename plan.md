@@ -779,9 +779,9 @@ the board. `docs/` updated in the same step; `SKILL.md` in step 9.
 6. ✅ **Sandboxes.** (done, tested on a scratch repo) `exec`, `pull`, `push`, `delete` stops sessions; `merge` and `pr` go. Tested on a scratch repo:
    pull, edit, pull again, push with uncommitted sandbox work, a push conflict, pull while `board/sb-4` is checked
    out.
-7. **Agent extensions.** `board`, `tasks`, `threads`, `pages` as separate extensions with their own sections; tools
+7. ✅ **Agent extensions.** (done) `board`, `tasks`, `threads`, `pages` as separate extensions with their own sections; tools
    scoped to what the session owns; thread search and paging; `page_edit` with several edits.
-8. **Events.** `board.event` entries; every event with its drafted text; "off" events don't wake an idle session;
+8. ✅ **Events.** (done with steps 2, 3 and 6) `board.event` entries; every event with its drafted text; "off" events don't wake an idle session;
    TUI and `session show` render from the data.
 9. **Manager skill.** `skills/board/SKILL.md` rewritten for the new commands, checked against `docs/cli.md`.
 10. **Inbox** (to discuss first): `@manager` mentions, `board inbox`, `--wait`.
