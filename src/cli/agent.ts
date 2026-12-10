@@ -1,10 +1,10 @@
 import { defineCommand } from "citty";
-import { instructionPages, skillPath } from "../pages.ts";
+import { instructionPages, skillProblem } from "../pages.ts";
 import { client, snapshot } from "./client.ts";
 import { json, print } from "./output.ts";
 
 export default defineCommand({
-  meta: { name: "agent", description: "List the agents: model, thinking, sessions; pages they name that don't exist" },
+  meta: { name: "agent", description: "List the agents: model, thinking, sessions; pages and skills they can't use" },
   args: json,
   run: async ({ args }) => {
     const { agents, sessions, busy, pages } = await snapshot(await client());
@@ -15,14 +15,16 @@ export default defineCommand({
       const count = own.length
         ? `${own.length} session${own.length > 1 ? "s" : ""} · ${working} working`
         : "no sessions";
-      // Pages an agent names but nobody has written yet are left out of its prompt; say so.
-      const missing = [...instructionPages(agent), ...agent.skills.map(skillPath)].filter(
-        (path) => !pages.some((page) => page.path === path),
-      );
+      // What an agent names but can't use is left out of its prompt; say so: pages nobody has written yet, and skills
+      // that aren't valid.
+      const missing = instructionPages(agent)
+        .filter((path) => !pages.some((page) => page.path === path))
+        .map((path) => `${path} doesn't exist`);
+      const problems = [...missing, ...agent.skills.flatMap((name) => skillProblem(name, pages) ?? [])];
       const model = agent.model.split("/").at(-1);
       return [
         `${agent.name.padEnd(width)}  ${model} · ${agent.thinking}  ${count}`,
-        ...(missing.length ? [`  missing: ${missing.join(", ")}`] : []),
+        ...problems.map((problem) => `  ${problem}`),
       ].join("\n");
     });
     print(agents, lines.join("\n") || "No agents.", args.json);

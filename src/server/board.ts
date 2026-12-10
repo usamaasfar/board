@@ -786,9 +786,10 @@ function unique<T>(values: T[]): T[] {
 async function save(tx: Tx, page: Page, by: string, text: string): Promise<Page> {
   const at = Date.now();
   await tx.appendEntry(PageEntry, page.conversation as ConversationId, { data: { text, by, at } });
-  const { description, ...meta } = pageMeta(page.path, text);
+  // Frontmatter fields go when an edit drops them.
+  delete page.name;
   delete page.description;
-  Object.assign(page, meta, description && { description }, { editedBy: by, editedAt: at });
+  Object.assign(page, pageMeta(page.path, text), { editedBy: by, editedAt: at });
   return copy(page);
 }
 

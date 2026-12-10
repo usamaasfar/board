@@ -1,6 +1,6 @@
-import { Markdown, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { Markdown, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { Page } from "../../contract/index.ts";
-import { linksOf, type PageNode, pageNode } from "../../pages.ts";
+import { invalidSkill, isSkillPage, linksOf, type PageNode, pageNode } from "../../pages.ts";
 import { theme } from "../../theme.ts";
 import { isSkill, parentsOf } from "../data.ts";
 import { type Column, detailColumn, type Scroll } from "../frame.ts";
@@ -18,9 +18,10 @@ export function pageList(nodes: PageNode[], selected: number, focused: boolean):
     // The icon (`§` skills, `¶` the others, dim, as in the sidebar), the title, then how many pages are inside.
     // Design: no `›` after the count (`4 ›` was tried): next to the selection `›` it read as a second arrow. Having
     // a count at all is what says a page has pages inside. A path with no page of its own (only pages under it) is
-    // dim.
+    // dim, and so is a skill agents don't get (no description, or a name that doesn't match).
     const icon = theme.dim(isSkill(node.path) ? icons.skill : icons.page);
-    const title = node.page ? rowText(node.title) : theme.dim(node.title);
+    const usable = node.page && !(isSkillPage(node.path) && invalidSkill(node.page));
+    const title = usable ? rowText(node.title) : theme.dim(node.title);
     return spread(`${icon} ${title}`, node.below ? theme.dim(String(node.below)) : "", width);
   });
 }
@@ -42,7 +43,7 @@ export function pageDetail(
     const head = [header(node, pages, width)];
     if (!page) return { head, body: () => ["", theme.dim(`No page here yet; ${node.below} under ${node.path}.`)] };
     return {
-      head,
+      head: [...head, ...skillLine(page, width)],
       body: (w) => ["", ...markdown(text, pages, w)],
       foot: ["", links(text ?? "", pages, width), "", ...meta(page, width)],
     };
@@ -67,6 +68,17 @@ function header(node: PageNode, pages: Page[], width: number): string {
   }
   const left = parents.length && visibleWidth(where) <= room ? `${title} ${theme.dim(`· ${where}`)}` : title;
   return spread(left, right, width);
+}
+
+/**
+ * Under a skill's header, what agents see of it in their prompt: its description; or why they don't get it.
+ * Design: dim, one wrapped block, no label: it reads as the skill's subtitle.
+ */
+function skillLine(page: Page, width: number): string[] {
+  if (!isSkillPage(page.path)) return [];
+  const why = invalidSkill(page);
+  const line = why ? `Agents don't get this skill: it ${why}.` : (page.description ?? "");
+  return ["", ...wrapTextWithAnsi(theme.dim(line), width)];
 }
 
 /** `Links  Roadmap · Decisions`: the pages its text links to, by title, cut to one line. */

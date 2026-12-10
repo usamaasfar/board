@@ -147,7 +147,9 @@ export const Page = z.object({
   path: z.string(),
   /** Its first `# ` heading, else the last segment of its path. */
   title: z.string(),
-  /** The `description` in its frontmatter: what a skill is for. */
+  /** The `name` in its frontmatter: a skill's, which must match its path. */
+  name: z.string().optional(),
+  /** The `description` in its frontmatter: when to load a skill. */
   description: z.string().optional(),
   conversation: z.number(),
   /** A session id, or `manager`. */

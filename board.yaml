@@ -1,34 +1,59 @@
 name: board
 cwd: . # the repo agents work on, relative to this file
 
+# The team that builds board. The manager (a coding agent, through the board CLI) plans, assigns, reviews and lands.
 agents:
-  tester:
-    model: deepseek/deepseek-flash
-    thinking: low
-    mcp: [context7, exa]
-    skills: [review]
+  engineer:
+    model: openai-codex/gpt-6.2-sol
+    thinking: high
+    mcp: [context7]
+    skills: [principle-imp, principle-bug, blunt-code]
     pages:
+      docs: write
       notes: write
     role: |
-      Test agent for trying the board. Reads and runs harmless commands; never changes anything.
-    instructions: [instructions/engineer, instructions/tester]
+      Engineer. Builds one change at a time in its sandbox: the code, its docs page, and the manager's skill when a
+      command changes. Follows AGENTS.md. Done means bun typecheck, bun format and bun knip pass and the change was
+      tried for real.
+    instructions: [instructions/team, instructions/engineer]
+
+  reviewer:
+    model: opencode-go/glm-5.4
+    thinking: high
+    skills: [review]
+    role: |
+      Reviewer. Works in the author's sandbox: reads the diff, runs the checks, tries the change, and posts findings in
+      the thread with file:line, bugs first. Holds the change to AGENTS.md and the docs pages. Doesn't edit code.
+    instructions: [instructions/team, instructions/reviewer]
+
+  researcher:
+    model: opencode-go/deepseek-v4.1-flash
+    thinking: high
+    mcp: [context7, exa]
+    pages:
+      design: write
+      notes: write
+    role: |
+      Researcher. Works without a sandbox: reads library docs and the web, compares how other tools solve a problem,
+      and writes the findings as a design page for the manager to decide on. Cites sources. Writes no code.
+    instructions: [instructions/team, instructions/researcher]
 
 tasks:
   statuses: # in order; new tasks start in the first
     backlog:
-      description: Not started.
+      description: Not planned yet.
       kind: backlog
     planned:
-      description: Up next.
+      description: Agreed with the user; up next.
       kind: todo
     in-progress:
-      description: Someone is on it.
+      description: A session is on it.
       kind: working
     in-review:
-      description: Done, waiting for the manager's review.
+      description: Built; the reviewer or the manager is checking it.
       kind: working
-    completed:
-      description: Finished.
+    done:
+      description: Landed on main.
       kind: completed
     canceled:
       description: Won't be done.
@@ -36,7 +61,11 @@ tasks:
 
 channels: # general is always there
   general:
-    description: Everything else; threads that assigning opens go here.
+    description: Everything else.
+  build:
+    description: One thread per change, its author and reviewer in it.
+  design:
+    description: Research and proposals before anything is built.
 
 mcp: # servers agents can use; sign-in happens on `board start`
   context7:
@@ -44,7 +73,8 @@ mcp: # servers agents can use; sign-in happens on `board start`
   exa:
     url: https://mcp.exa.ai/mcp?login
 
-sandboxes: # templates; `board sandbox new` makes a sandbox from the first unless named
-  default:
+sandboxes: # templates; `board sandbox create` uses the first unless named
+  bun:
     image: node:24
-    setup: npm i -g bun
+    setup: npm i -g bun@1.4.5 && bun install --frozen-lockfile
+    resources: { cpus: 4, memory: 4GiB, disk: 16GiB }

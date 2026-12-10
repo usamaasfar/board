@@ -39,3 +39,4 @@ docs
 # board runtime state
 .board
 temp
+.pi

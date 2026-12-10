@@ -194,7 +194,9 @@ board page edit design/product --old "Q3" --new "Q4"   # pairs repeat; all or no
 board page delete design/product          # the pages under it stay
 ```
 
-- A skill page starts with frontmatter: `name`, and a `description` of what it does and when to use it.
+- A skill page is a `SKILL.md`: frontmatter with `name` (matching its path) and a `description` of what it does
+  and when to use it, then the instructions. Pages under it (`skills/review/checklist`) are its files. `board agent`
+  lists skills an agent can't use, and why.
 - Editing an instructions page reaches running sessions at their next request.
 
 ## Rules

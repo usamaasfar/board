@@ -1,11 +1,11 @@
-import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { Markdown, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { Agent, ConversationView, Session } from "../../contract/index.ts";
 import { contextWindow, splitModel } from "../../models.ts";
 import { theme } from "../../theme.ts";
 import { contextTokens, cost, transcript } from "../../transcript.ts";
 import type { SessionState } from "../data.ts";
 import { type Column, detailColumn, type Scroll } from "../frame.ts";
-import { author, icons } from "../style.ts";
+import { author, icons, markdownTheme, textStyles } from "../style.ts";
 import { ago, field, spread } from "../text.ts";
 import { listColumn } from "./list.ts";
 import { type TranscriptOptions, transcriptLines } from "./transcript.ts";
@@ -34,6 +34,10 @@ export function sessionList(
 
 export interface SessionDetail {
   agent: Agent;
+  /** How many sessions the agent has, and how many are running, for its profile. */
+  sessions: { all: number; running: number };
+  /** The profile, not the session: while the sidebar has focus, or there's no session. */
+  profile: boolean;
   session?: Session;
   state?: SessionState;
   view?: ConversationView;
@@ -45,12 +49,13 @@ export interface SessionDetail {
 
 /**
  * The selected session's transcript, live, under its title; it follows the newest line until scrolled up. The
- * agent's profile while it has no session.
+ * agent's profile while the sidebar has focus, or it has no session.
+ * Design: going through agents in the sidebar always shows who they are; their sessions show from the list on.
  */
 export function sessionDetail(detail: SessionDetail): Column {
   const { agent, session, state, view, unavailable, options, scroll, focused } = detail;
   return detailColumn(scroll, focused, (width) => {
-    if (!session) return { head: [], body: (w) => profile(agent, w) };
+    if (detail.profile || !session) return { head: [], body: (w) => profile(agent, detail.sessions, w) };
     return {
       head: [title(agent, session, state?.tasks ?? [], view, width), ""],
       body: (w) => [
@@ -88,11 +93,20 @@ function title(agent: Agent, session: Session, tasks: string[], view: Conversati
   return right ? spread(name, right, width) : name;
 }
 
-function profile(agent: Agent, width: number): string[] {
+/**
+ * Who the agent is: its role, model and access, then its instructions: the pages they come from, or the text written
+ * in `board.yaml`. Then how many sessions it has.
+ */
+function profile(agent: Agent, sessions: SessionDetail["sessions"], width: number): string[] {
+  const { instructions } = agent;
+  const count = sessions.all
+    ? `${sessions.all} session${sessions.all > 1 ? "s" : ""} · ${sessions.running} running. → to see them.`
+    : "No sessions yet. Assign a task to start one.";
   return [
     author(agent.name, agent.name, true),
     "",
-    ...wrapTextWithAnsi(agent.role, width).map(theme.muted),
+    // A `role: |` block in board.yaml breaks its lines; they rejoin to fit the column, as markdown would.
+    ...wrapTextWithAnsi(agent.role.trim().replace(/(?<!\n)\n(?!\n)/g, " "), width).map(theme.muted),
     "",
     field("model", theme.text(agent.model)),
     field("thinking", theme.text(agent.thinking)),
@@ -100,6 +114,15 @@ function profile(agent: Agent, width: number): string[] {
     field("skills", theme.text(agent.skills.join(", ") || "none")),
     field("writes", theme.text(Object.keys(agent.pages).join(", ") || "no pages")),
     "",
-    theme.dim("No sessions yet. Assign a task to start one."),
+    theme.dim("Instructions"),
+    ...(typeof instructions === "string"
+      ? instructions.trim()
+        ? new Markdown(instructions.trim(), 0, 0, markdownTheme, textStyles.message).render(width)
+        : [theme.muted("none")]
+      : instructions.length
+        ? instructions.map((path) => `${theme.dim(icons.page)} ${theme.text(path)}`)
+        : [theme.muted("none")]),
+    "",
+    theme.dim(count),
   ];
 }
