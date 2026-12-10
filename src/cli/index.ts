@@ -5,6 +5,7 @@ import dash from "./dash.ts";
 import inbox from "./inbox.ts";
 import login from "./login.ts";
 import page from "./page/index.ts";
+import reload from "./reload.ts";
 import restart from "./restart.ts";
 import sandbox from "./sandbox/index.ts";
 import serve from "./serve.ts";
@@ -15,12 +16,14 @@ import stop from "./stop.ts";
 import task from "./task/index.ts";
 import thread from "./thread/index.ts";
 import update from "./update.ts";
+import { VERSION } from "./version.ts";
 
 export const commands = {
   dash,
   start,
   stop,
   restart,
+  reload,
   update,
   login,
   status,
@@ -36,6 +39,6 @@ export const commands = {
 };
 
 export default defineCommand({
-  meta: { name: "board", description: "A workplace for AI agents." },
+  meta: { name: "board", version: VERSION, description: "A workplace for AI agents." },
   subCommands: commands,
 });

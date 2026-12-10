@@ -49,15 +49,16 @@ Follow their progress in the terminal dashboard. Your coding agent brings their 
 
 ## Quick start
 
-**Requirements:** [Bun](https://bun.sh) 1.4.5 or later, git, and a machine that can run microVMs: macOS on Apple
-silicon, or Linux with KVM. Windows support in microsandbox is a preview and untested here. Opening pull requests
-needs the [GitHub CLI](https://cli.github.com).
+**Requirements:** git, and a machine that can run microVMs: macOS on Apple silicon, or Linux (x64 or arm64) with
+KVM. On Windows, use WSL2 with nested virtualization.
 
 ```bash
-git clone https://github.com/usamaasfar/board && cd board
-bun install && bun link              # puts `board` on your PATH
+curl -fsSL https://raw.githubusercontent.com/usamaasfar/board/main/install.sh | sh
 npx skills add usamaasfar/board      # teaches your coding agent to run the board
 ```
+
+Board installs into `~/.board` as one download: nothing else to install. `board status` tells you when a new version is
+out, and `board update` installs it.
 
 Add a `board.yaml` to your project:
 
@@ -107,7 +108,7 @@ board thread send general/1 "@frontender-1 use the auth helper"   # step in
 board inbox --wait                            # until an agent mentions @manager
 board sandbox diff sb-1 --stat                # review
 board sandbox pull sb-1                       # its work onto the branch board/sb-1; then git merge it, or open a PR
-board status                                  # is the board running
+board status                                  # which board runs, and from which board.yaml
 board                                         # everything else
 ```
 
@@ -140,17 +141,27 @@ agents:
 ```
 
 Keys never go in `board.yaml`. `board start` asks for missing logins (API key or OAuth) and saves them in
-`~/.board/auth.json`. Pi's logins and a `.env` next to `board.yaml` work too.
+`~/.board/auth.json`; `board login` changes one later. Pi's logins and a `.env` next to `board.yaml` work too.
+
+## Where your data lives
+
+Nothing is written into your repo. Each board keeps its tasks, threads, pages, transcripts and sandbox clones in
+`~/.board/boards/<name>/`, by the `name` in its `board.yaml`. Delete the repo, move it or clone it again: `board start`
+finds the board by name. Two repos can't share a name.
+
+One board runs at a time. `board start` in another repo stops the running board, and its sessions pause until it starts
+again. `board status` says which board runs, and from where.
 
 ## Status
 
-Board is early (v0) and moving fast. It runs locally, one board per machine. Not yet: remote sandboxes, stdio MCP
+Board is early (v0) and moving fast. It runs locally, one board at a time. Not yet: remote sandboxes, stdio MCP
 servers, custom tools, budgets and limits, or agents picking their own tasks.
 
 ## Contributing
 
 ```bash
-bun install
+bun install        # needs Bun 1.4.5 or later
+bun board start    # the board from source, beside an installed `board`: its data stays in the repo's .board/
 bun typecheck
 bun format
 bun knip           # unused files, exports and dependencies

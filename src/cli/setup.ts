@@ -6,13 +6,13 @@ import { type Config, ConfigError, loadConfig, loadEnv, type McpServer } from ".
 import { isPulled, pull } from "../images.ts";
 import { connectMcp, McpSignInRequired, signInMcp } from "../mcp.ts";
 import { loadModels, providersOf, splitModel } from "../models.ts";
-import { home } from "../paths.ts";
+import { home, nameTakenBy, taken } from "../paths.ts";
 import { cancelled, Screen } from "./screen.ts";
 import { launch, runningBoard, stop } from "./server-process.ts";
 
 /** The board a command means: the path given, else the running board, else the `board.yaml` here. */
 export async function boardPath(path: string | undefined): Promise<string> {
-  return path ?? (await runningBoard()) ?? ".";
+  return path ?? (await runningBoard())?.file ?? ".";
 }
 
 /**
@@ -25,7 +25,7 @@ export async function startBoard(path: string, { restart = false } = {}): Promis
   try {
     const config = await check(screen, path);
     if (!config) return false;
-    const running = await runningBoard();
+    const running = (await runningBoard())?.file;
     if (running === config.file && !restart) {
       screen.ok("Already running");
       return true;
@@ -62,7 +62,10 @@ export async function check(screen: Screen, path: string): Promise<Config | unde
       count(config.templates.length, "sandbox template"),
     ];
     screen.ok(counts.join(" · "));
-    return config;
+    const owner = nameTakenBy(config.name, config.file);
+    if (!owner) return config;
+    screen.fail(taken(config.name, shortPath(owner)));
+    return undefined;
   } catch (error) {
     if (!(error instanceof ConfigError)) throw error;
     screen.title("board", shortPath(error.file));

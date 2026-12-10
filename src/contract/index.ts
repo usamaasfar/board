@@ -203,7 +203,7 @@ export const contract = {
   /** The board now, then again after every change. */
   board: oc.output(asyncIteratorObject(Board)),
   /** Reads `board.yaml` again and uses it from now on; any problem leaves the board as it was. */
-  update: oc.output(z.object({ name: z.string() })),
+  reload: oc.output(z.object({ name: z.string() })),
 
   task: {
     /** `t-3`, `T-3` or `3`. */

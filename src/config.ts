@@ -20,7 +20,8 @@ const Resources = z.strictObject({
 });
 
 const File = z.strictObject({
-  name: z.string(),
+  // Also the folder of its data: `~/.board/boards/<name>`.
+  name: Name,
   cwd: z.string().default("."),
   tasks: z
     .strictObject({

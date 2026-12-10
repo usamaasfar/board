@@ -8,7 +8,7 @@ import { text } from "./output.ts";
 
 /**
  * The board's pages, for every session: it reads them all, and writes where its agent's `pages` say, checked on every
- * call against `board.yaml` as loaded now, so `board update` changes it for running sessions too.
+ * call against `board.yaml` as loaded now, so `board reload` changes it for running sessions too.
  */
 export function pageTools(board: Board) {
   const writer = async (conversation: number, path: string) => {

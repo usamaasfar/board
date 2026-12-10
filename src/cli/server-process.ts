@@ -12,15 +12,21 @@ export async function isRunning(): Promise<boolean> {
   }
 }
 
-/** The `board.yaml` of the running board, if one runs. */
-export async function runningBoard(): Promise<string | undefined> {
-  return (await isRunning()) ? (await Bun.file(home.current).text()).trim() : undefined;
+/** A board the server runs or ran: its name, and its `board.yaml`. */
+export interface Current {
+  name: string;
+  file: string;
 }
 
-/** The `board.yaml` of the last board started, running or not. */
-export async function lastBoard(): Promise<string | undefined> {
+/** The running board, if one runs. */
+export async function runningBoard(): Promise<Current | undefined> {
+  return (await isRunning()) ? lastBoard() : undefined;
+}
+
+/** The last board started, running or not. */
+export async function lastBoard(): Promise<Current | undefined> {
   const file = Bun.file(home.current);
-  return (await file.exists()) ? (await file.text()).trim() : undefined;
+  return (await file.exists()) ? file.json() : undefined;
 }
 
 /**

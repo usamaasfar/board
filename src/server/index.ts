@@ -1,4 +1,4 @@
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, realpath, rm } from "node:fs/promises";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createRegistry, Harness } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
@@ -10,7 +10,7 @@ import { type Config, ConfigError, loadConfig, loadEnv, type McpServer } from ".
 import { connectMcp } from "../mcp.ts";
 import { loadModels, modelProblems } from "../models.ts";
 import { SKILLS_EXTENSION } from "../pages.ts";
-import { home, project } from "../paths.ts";
+import { home } from "../paths.ts";
 import { Board } from "./board.ts";
 import { BoardError } from "./errors.ts";
 import { boardExtension } from "./extensions/board.ts";
@@ -24,6 +24,7 @@ import { lock } from "./lock.ts";
 import { router } from "./router.ts";
 import { Vms } from "./sandbox.ts";
 import { SandboxEnv } from "./sandbox-env.ts";
+import { claim } from "./storage.ts";
 
 /**
  * Runs the board of `file` until the process is told to stop. One server runs per machine. It never asks for anything:
@@ -63,17 +64,16 @@ export async function serve(file: string): Promise<void> {
 
   await mkdir(home.dir, { recursive: true, mode: 0o700 });
   if (!(await lock(home.pid))) throw new Error("A board server already runs on this machine.");
-  await Bun.write(home.current, config.file);
+  const data = await claim(config);
+  await Bun.write(home.current, JSON.stringify({ name: config.name, file: config.file }));
 
-  const { dir, database } = project(config.root);
-  await mkdir(dir, { recursive: true });
   registry.install(createCodingTools());
   const live = new Live(config);
-  const vms = new Vms(config.root, () => live.value.templates);
+  const vms = new Vms(data.dir, () => live.value.templates);
   // Set before the Harness resumes, which is before any run asks for an environment.
   let opened: Board | undefined;
   const harness = await Harness.open(
-    await openNodeSqliteStorage(database),
+    await openNodeSqliteStorage(data.database),
     {
       models,
       registry,
@@ -97,6 +97,12 @@ export async function serve(file: string): Promise<void> {
   void harness.closed.then((end) => end.kind === "failed" && process.exit(1));
   const board = await Board.open(harness, live, vms, context);
   opened = board;
+  if (data.moved) {
+    // The clones moved, so their VMs, which mount them where they were, go; the next command starts new ones.
+    const old = new Vms(config.root, () => []);
+    for (const sandbox of await board.moveSandboxes(await realpath(data.sandboxes))) await old.remove(sandbox);
+    console.error(`Moved this board's data from ${data.moved} to ${data.dir}.`);
+  }
   registry.install(boardExtension(board));
   registry.install(taskTools(board));
   registry.install(threadTools(board));
@@ -104,20 +110,22 @@ export async function serve(file: string): Promise<void> {
   registry.install(skillTools(board));
   harness.resume();
 
-  // `board update`: `board.yaml` read again and used from now on; any problem leaves the board as it was.
-  const update = async () => {
+  // `board reload`: `board.yaml` read again and used from now on; any problem leaves the board as it was.
+  const reload = async () => {
     const unchanged = (problems: string[]) =>
       new BoardError([...problems, "Nothing changed: the board runs on its old board.yaml."].join("\n"));
     const next = await loadConfig(live.value.file).catch((error) => {
       throw error instanceof ConfigError ? unchanged(error.problems) : error;
     });
+    // The name says where its data is: renaming is moving `boards/<name>`, with the board stopped.
+    if (next.name !== live.value.name) throw unchanged([`name: a running board keeps its name (${live.value.name}).`]);
     const problems = await check(next);
     if (problems.length) throw unchanged(problems);
     live.set(next);
     return next.name;
   };
 
-  const handler = new RPCHandler(router(board, update), {
+  const handler = new RPCHandler(router(board, reload), {
     interceptors: [
       async ({ next }) => {
         try {

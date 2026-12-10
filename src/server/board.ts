@@ -42,7 +42,7 @@ import {
 import { address, matches } from "../format.ts";
 import { splitModel } from "../models.ts";
 import { PAGE_PATH, pageMeta, SKILLS_EXTENSION } from "../pages.ts";
-import { project } from "../paths.ts";
+import { boardHome } from "../paths.ts";
 import { changes } from "./changes.ts";
 import { BoardError } from "./errors.ts";
 import { mcpExtensionName } from "./extensions/mcp.ts";
@@ -73,6 +73,15 @@ export class Board {
 
   private get config(): Config {
     return this.live.value;
+  }
+
+  /** Points every sandbox at its clone in `dir`, where the board's data moved; returns them. */
+  async moveSandboxes(dir: string): Promise<Sandbox[]> {
+    return this.harness.commit(async (tx) => {
+      const state = await tx.doc(StateDoc);
+      for (const sandbox of state.sandboxes) sandbox.path = join(dir, sandbox.id);
+      return copy(state.sandboxes);
+    }, this.context);
   }
 
   /** The board now, then again after every change. A session is busy while its conversation has live tasks. */
@@ -226,7 +235,7 @@ export class Board {
    * sandbox and the setup's output.
    */
   async createSandbox(template?: string): Promise<{ sandbox: Sandbox; setup: string }> {
-    const { templates, cwd, root } = this.config;
+    const { templates, cwd, name } = this.config;
     const chosen = template === undefined ? templates[0] : templates.find((known) => known.name === template);
     if (!chosen)
       throw new BoardError(`No sandbox template "${template}". Templates: ${templates.map((t) => t.name).join(", ")}.`);
@@ -234,7 +243,7 @@ export class Board {
       const number = (await this.state()).last.sandbox + 1;
       const id = `sb-${number}`;
       const base = (await git(cwd, "rev-parse", "HEAD")).trim();
-      const dir = join(project(root).sandboxes, id);
+      const dir = join(boardHome(name).sandboxes, id);
       // A folder left by a failed attempt goes; git clones only into an empty one.
       await rm(dir, { recursive: true, force: true });
       await mkdir(dir, { recursive: true });
