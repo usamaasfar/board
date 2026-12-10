@@ -819,6 +819,11 @@ the new ones arrive). One login per provider and server for every agent; no rest
 Everything above is built and committed on `events-tools-commands`. Deferred: `board inbox --collect`, inbox read
 marks, "Linked by" in the TUI, tests, `session delete` (waits on Pi Durable's `deleteConversations`).
 
-Next: **feedback from a real manager agent that used the board.** The user brings it after compaction; go through
+14. ✅ **Fixes from a real run** (`temp/board-feedback.md`): git that writes in a sandbox runs in its VM (host git
+    broke the VM's view of the repo); `pull` prints commits and files and refuses an unresolved conflict; `delete`
+    of an untouched sandbox; joining a thread doesn't wake; prompt fixes; optional status descriptions; the skill
+    rewritten around briefs, who goes where, the inbox, quiet sessions and landing.
+
+Done: **feedback from a real manager agent that used the board.** The user brings it after compaction; go through
 it point by point, settle each with the user, then build. After that: move what's left of this file into `docs/` and
 remove it before merging.
