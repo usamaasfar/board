@@ -77,7 +77,7 @@ export async function serve(file: string): Promise<void> {
     {
       models,
       registry,
-      // Sessions get MCP and skill tools only as their agent lists them (`Board.startSession`).
+      // Sessions get MCP and skill tools only as their agent lists them (`Board.createSession`).
       settings: () => ({
         extensions: registry
           .snapshot()
