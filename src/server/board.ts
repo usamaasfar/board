@@ -39,7 +39,7 @@ import {
 } from "../events.ts";
 import { address, matches } from "../format.ts";
 import { splitModel } from "../models.ts";
-import { PAGE_PATH, pageExtensions, pageMeta } from "../pages.ts";
+import { PAGE_PATH, pageMeta, SKILLS_EXTENSION } from "../pages.ts";
 import { project } from "../paths.ts";
 import { changes } from "./changes.ts";
 import { BoardError } from "./errors.ts";
@@ -434,6 +434,15 @@ export class Board {
     return { page, text: await this.pageText(page) };
   }
 
+  /** Pages under `under` (every page when absent) where every word of `query` is in the path, title or text. */
+  async searchPages(query: string, under?: string): Promise<Page[]> {
+    const pages = (await this.state()).pages.filter((page) => under === undefined || page.path.startsWith(`${under}/`));
+    const found: Page[] = [];
+    for (const page of pages)
+      if (matches(`${page.path}\n${page.title}\n${await this.pageText(page)}`, query)) found.push(page);
+    return found;
+  }
+
   /** A page's text now, then again after every edit. Checks the page before the stream starts. */
   async watchPage(path: string, signal?: AbortSignal): Promise<AsyncGenerator<string>> {
     const conversation = await this.open(findPage(await this.state(), path).conversation);
@@ -445,11 +454,8 @@ export class Board {
     })();
   }
 
-  /**
-   * Creates the page at `path`, or saves a new version of it, as `by` (a session id or the manager). `text` is the new
-   * text, or a change to the newest one, made in the same commit so a concurrent edit can't be lost.
-   */
-  async writePage(by: string, path: string, text: string | ((current: string) => string)): Promise<Page> {
+  /** Creates the page at `path`, or saves `text` as its new version, as `by`: a session id or the manager. */
+  async writePage(by: string, path: string, text: string): Promise<Page> {
     if (!PAGE_PATH.test(path))
       throw new BoardError(`"${path}" isn't a page path: lowercase letters, digits and dashes, joined by /.`);
     return this.harness.commit(async (tx) => {
@@ -461,7 +467,6 @@ export class Board {
         state.pages.push({
           path,
           title: path,
-          links: [],
           conversation: conversation.id,
           createdBy: by,
           editedBy: by,
@@ -472,21 +477,40 @@ export class Board {
         page = state.pages.at(-1) as Page;
         state.pages.sort((a, b) => a.path.localeCompare(b.path));
       }
-      const conversationId = page.conversation as ConversationId;
-      let next = text;
-      if (typeof next === "function") {
-        const newest = (await tx.scanEntries({ conversationId }, 1)).items.find(PageEntry.is);
-        next = next(newest?.data.text ?? "");
-      }
-      await tx.appendEntry(PageEntry, conversationId, { data: { text: next, by, at: now } });
-      const { description, ...meta } = pageMeta(path, next);
-      delete page.description;
-      Object.assign(page, meta, description && { description }, { editedBy: by, editedAt: now });
-      return copy(page);
+      return save(tx, page, by, text);
     }, this.context);
   }
 
-  /** Deletes a page from the board; its versions stay in storage. The pages under it stay. */
+  /**
+   * Replaces text in a page, like a coding agent's edit tool: each `old` must appear exactly once in the page as it
+   * is, and edits mustn't overlap. All of them are one version, read and saved in one commit, or none is.
+   */
+  async editPage(by: string, path: string, edits: { old: string; new: string }[]): Promise<Page> {
+    return this.harness.commit(async (tx) => {
+      const state = await tx.doc(StateDoc);
+      const page = findPage(state, path);
+      const conversationId = page.conversation as ConversationId;
+      const text = (await tx.scanEntries({ conversationId }, 1)).items.find(PageEntry.is)?.data.text ?? "";
+      const order = edits
+        .map((edit) => {
+          const count = edit.old ? text.split(edit.old).length - 1 : 0;
+          if (count !== 1)
+            throw new BoardError(`"${edit.old}" appears ${count} times in ${path}; it must appear once.`);
+          return { ...edit, at: text.indexOf(edit.old) };
+        })
+        .toSorted((a, b) => a.at - b.at);
+      let next = "";
+      let from = 0;
+      for (const edit of order) {
+        if (edit.at < from) throw new BoardError(`Edits overlap at "${edit.old}".`);
+        next += text.slice(from, edit.at) + edit.new;
+        from = edit.at + edit.old.length;
+      }
+      return save(tx, page, by, next + text.slice(from));
+    }, this.context);
+  }
+
+  /** Deletes a page from the board, its versions too once Pi Durable deletes conversations. The pages under it stay. */
   async deletePage(path: string): Promise<void> {
     await this.harness.commit(async (tx) => {
       const state = await tx.doc(StateDoc);
@@ -649,7 +673,7 @@ export class Board {
       model: { provider, modelId },
       extensions: {
         add: [
-          ...pageExtensions(agent).map((name) => ({ name })),
+          ...(agent.skills.length ? [{ name: SKILLS_EXTENSION }] : []),
           ...agent.mcp.map((server) => ({ name: mcpExtensionName(server) })),
         ],
       },
@@ -726,6 +750,16 @@ function findSandbox(state: Pick<State, "sandboxes">, id: string): Sandbox {
 
 function unique<T>(values: T[]): T[] {
   return [...new Set(values)];
+}
+
+/** Saves `text` as the newest version of `page`, a draft in the caller's commit, and returns the page. */
+async function save(tx: Tx, page: Page, by: string, text: string): Promise<Page> {
+  const at = Date.now();
+  await tx.appendEntry(PageEntry, page.conversation as ConversationId, { data: { text, by, at } });
+  const { description, ...meta } = pageMeta(page.path, text);
+  delete page.description;
+  Object.assign(page, meta, description && { description }, { editedBy: by, editedAt: at });
+  return copy(page);
 }
 
 /**

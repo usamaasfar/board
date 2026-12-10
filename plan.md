@@ -774,7 +774,7 @@ the board. `docs/` updated in the same step; `SKILL.md` in step 9.
    `assign`, `unassign`, `delete`; `board send` and `wait` go.
 4. ✅ **Sessions.** (done) `list`, `show` paged, `answer`, `stop`, `resume` (Pi Durable `continue`), `delete` (fails with "not
    supported yet" until `deleteConversations` ships).
-5. **Pages.** Every agent reads every page; `pages:` is write-only; links stop being stored; `list` one level with
+5. ✅ **Pages.** (done; the TUI shows Links, not Linked by: that needs every page's text) Every agent reads every page; `pages:` is write-only; links stop being stored; `list` one level with
    search; `edit` with several edits; `delete`.
 6. **Sandboxes.** `exec`, `pull`, `push`, `delete` stops sessions; `merge` and `pr` go. Tested on a scratch repo:
    pull, edit, pull again, push with uncommitted sandbox work, a push conflict, pull while `board/sb-4` is checked

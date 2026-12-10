@@ -1,5 +1,6 @@
 /** Plain-text forms of board objects, shared by the CLI and the agents' board tools. */
 import type { Message, Page, Task, Thread } from "./contract/index.ts";
+import type { PageNode } from "./pages.ts";
 
 export function taskLine(task: Task): string {
   const assignees = task.assignees.length ? `  → ${task.assignees.join(", ")}` : "";
@@ -23,6 +24,11 @@ export function address(thread: Thread): string {
 
 export function threadLine(thread: Thread): string {
   return `${address(thread)}  ${thread.messages} msg  ${thread.preview}`;
+}
+
+/** A page in a list of one level: `design  Design  3 under`. */
+export function nodeLine(node: PageNode): string {
+  return [node.path, node.page ? node.title : "", node.below ? `${node.below} under` : ""].filter(Boolean).join("  ");
 }
 
 export function pageLine(page: Page): string {

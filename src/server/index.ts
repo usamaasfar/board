@@ -9,7 +9,7 @@ import { RPCHandler } from "@orpc/server/fetch";
 import { type Config, ConfigError, loadConfig, loadEnv, type McpServer } from "../config.ts";
 import { connectMcp } from "../mcp.ts";
 import { loadModels, modelProblems } from "../models.ts";
-import { PAGES_EXTENSION, SKILLS_EXTENSION } from "../pages.ts";
+import { SKILLS_EXTENSION } from "../pages.ts";
 import { home, project } from "../paths.ts";
 import { Board } from "./board.ts";
 import { BoardError } from "./errors.ts";
@@ -22,8 +22,6 @@ import { lock } from "./lock.ts";
 import { router } from "./router.ts";
 import { Vms } from "./sandbox.ts";
 import { SandboxEnv } from "./sandbox-env.ts";
-
-const PER_AGENT = new Set([PAGES_EXTENSION, SKILLS_EXTENSION]);
 
 /**
  * Runs the board of `file` until the process is told to stop. One server runs per machine. It never asks for anything:
@@ -77,12 +75,12 @@ export async function serve(file: string): Promise<void> {
     {
       models,
       registry,
-      // Sessions get MCP, page and skill tools only as their agent lists them (`Board.startSession`).
+      // Sessions get MCP and skill tools only as their agent lists them (`Board.startSession`).
       settings: () => ({
         extensions: registry
           .snapshot()
           .installed()
-          .filter((extension) => !isMcpExtension(extension) && !PER_AGENT.has(extension.name)),
+          .filter((extension) => !isMcpExtension(extension) && extension.name !== SKILLS_EXTENSION),
       }),
       // A session's sandbox; none for sessions from before sandboxes, whose coding tools then fail.
       env: async ({ conversationId }) => {

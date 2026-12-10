@@ -42,6 +42,8 @@ export function router(board: Board, update: () => Promise<string>) {
       watch: os.page.watch.handler(({ input, signal }) => board.watchPage(input.path, signal)),
       show: os.page.show.handler(({ input }) => board.page(input.path)),
       write: os.page.write.handler(({ input }) => board.writePage(MANAGER, input.path, input.text)),
+      edit: os.page.edit.handler(({ input }) => board.editPage(MANAGER, input.path, input.edits)),
+      search: os.page.search.handler(({ input }) => board.searchPages(input.query, input.under)),
       delete: os.page.delete.handler(({ input }) => board.deletePage(input.path)),
     },
     sandbox: {

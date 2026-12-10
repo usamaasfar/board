@@ -1,7 +1,8 @@
 import { Markdown, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { Page } from "../../contract/index.ts";
+import { linksOf, type PageNode, pageNode } from "../../pages.ts";
 import { theme } from "../../theme.ts";
-import { isSkill, type PageNode, pageNode, parentsOf } from "../data.ts";
+import { isSkill, parentsOf } from "../data.ts";
 import { type Column, detailColumn, type Scroll } from "../frame.ts";
 import { author, icons, markdownTheme, textStyles } from "../style.ts";
 import { ago, spread } from "../text.ts";
@@ -25,8 +26,8 @@ export function pageList(nodes: PageNode[], selected: number, focused: boolean):
 }
 
 /**
- * A page: its title and where it sits, pinned; the text as markdown, scrolling; then its links, the pages that link
- * to it, and who edited and created it, on the bottom edge.
+ * A page: its title and where it sits, pinned; the text as markdown, scrolling; then the pages it links to, and who
+ * edited and created it, on the bottom edge.
  */
 export function pageDetail(
   node: PageNode | undefined,
@@ -43,7 +44,7 @@ export function pageDetail(
     return {
       head,
       body: (w) => ["", ...markdown(text, pages, w)],
-      foot: ["", ...links(page, pages, width), "", ...meta(page, width)],
+      foot: ["", links(text ?? "", pages, width), "", ...meta(page, width)],
     };
   });
 }
@@ -68,17 +69,10 @@ function header(node: PageNode, pages: Page[], width: number): string {
   return spread(left, right, width);
 }
 
-/** `Links      Roadmap · Decisions` and `Linked by  Product`, by title, each cut to one line. */
-function links(page: Page, pages: Page[], width: number): string[] {
-  const titles = (paths: string[]) => paths.map((path) => pageNode(pages, path).title);
-  const linkedBy = pages.filter((other) => other.links.includes(page.path)).map((other) => other.path);
-  const row = (label: string, names: string[]) =>
-    truncateToWidth(
-      `${theme.dim(label.padEnd(11))}${names.length ? names.map(theme.muted).join(theme.dim(" · ")) : theme.dim("none")}`,
-      width,
-      "…",
-    );
-  return [row("Links", titles(page.links)), row("Linked by", titles(linkedBy))];
+/** `Links  Roadmap · Decisions`: the pages its text links to, by title, cut to one line. */
+function links(text: string, pages: Page[], width: number): string {
+  const titles = linksOf(text).map((path) => theme.muted(pageNode(pages, path).title));
+  return truncateToWidth(`${theme.dim("Links  ")}${titles.join(theme.dim(" · ")) || theme.dim("none")}`, width, "…");
 }
 
 /** `edited 5m by tester-2  ·  created 3d by manager`, split in two when it doesn't fit. */

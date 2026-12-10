@@ -2,18 +2,9 @@ import { homedir } from "node:os";
 import { type Component, type KeyId, matchesKey, type TUI, truncateToWidth } from "@earendil-works/pi-tui";
 import type { Board, BoardClient, ConversationView, Message, SandboxPath, Session } from "../contract/index.ts";
 import { address } from "../format.ts";
+import { type PageNode, pageNode, pagesUnder } from "../pages.ts";
 import { theme } from "../theme.ts";
-import {
-  type PageNode,
-  pageNode,
-  pagesUnder,
-  sandboxesOf,
-  sandboxState,
-  sessionState,
-  sessionsOf,
-  tasksOf,
-  threadsOf,
-} from "./data.ts";
+import { sandboxesOf, sandboxState, sessionState, sessionsOf, tasksOf, threadsOf } from "./data.ts";
 import { type Column, renderFrame, type Scroll, scrollBy, scrollEnd, scrollTop } from "./frame.ts";
 import { colorAgents, SPINNER_INTERVAL_MS } from "./style.ts";
 import { clamp } from "./text.ts";

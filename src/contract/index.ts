@@ -21,8 +21,8 @@ export const Agent = z.object({
   instructions: z.union([z.string(), z.array(z.string())]),
   /** Skills it can load, by name: the pages under `skills/` (`react` is `skills/react`). */
   skills: z.array(z.string()),
-  /** What it may do with pages, by path (`design`, `design/product`, `*`). None: no page tools at all. */
-  pages: z.record(z.string(), z.enum(["read", "write"])),
+  /** Where it may write pages, by path (`design`, `*`): each covers the pages under it. Every agent reads every page. */
+  pages: z.record(z.string(), z.literal("write")),
   /** MCP servers its sessions get the tools of, by name. */
   mcp: z.array(z.string()),
 });
@@ -149,8 +149,6 @@ export const Page = z.object({
   title: z.string(),
   /** The `description` in its frontmatter: what a skill is for. */
   description: z.string().optional(),
-  /** Pages it links to with `[[path]]`. */
-  links: z.array(z.string()),
   conversation: z.number(),
   /** A session id, or `manager`. */
   createdBy: z.string(),
@@ -285,6 +283,12 @@ export const contract = {
     show: oc.input(z.object({ path: z.string() })).output(z.object({ page: Page, text: z.string() })),
     /** Creates or replaces a page, as the manager. */
     write: oc.input(z.object({ path: z.string(), text: z.string() })).output(Page),
+    /** Replaces text, as the manager: each `old` appears exactly once, edits don't overlap; one version, or none. */
+    edit: oc
+      .input(z.object({ path: z.string(), edits: z.array(z.object({ old: z.string(), new: z.string() })).min(1) }))
+      .output(Page),
+    /** Pages under `under` (every page when absent) where every word of `query` is in the path, title or text. */
+    search: oc.input(z.object({ query: z.string().min(1), under: z.string().optional() })).output(z.array(Page)),
     /** Deletes a page; the pages under it stay. */
     delete: oc.input(z.object({ path: z.string() })).output(z.void()),
   },
