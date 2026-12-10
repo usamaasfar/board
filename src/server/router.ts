@@ -2,11 +2,12 @@ import { implement } from "@orpc/server";
 import { contract } from "../contract/index.ts";
 import { type Board, MANAGER } from "./board.ts";
 
-/** The contract, implemented by `board`. */
-export function router(board: Board) {
+/** The contract, implemented by `board`; `update` applies `board.yaml` again and returns the board's name. */
+export function router(board: Board, update: () => Promise<string>) {
   const os = implement(contract);
   return os.router({
     board: os.board.handler(({ signal }) => board.watch(signal)),
+    update: os.update.handler(async () => ({ name: await update() })),
     task: {
       show: os.task.show.handler(({ input }) => board.task(input.id)),
       create: os.task.create.handler(({ input }) => board.createTask(input.title, input.description)),
@@ -30,7 +31,7 @@ export function router(board: Board) {
       watch: os.page.watch.handler(({ input, signal }) => board.watchPage(input.path, signal)),
       show: os.page.show.handler(({ input }) => board.page(input.path)),
       write: os.page.write.handler(({ input }) => board.writePage(MANAGER, input.path, input.text)),
-      rm: os.page.rm.handler(({ input }) => board.removePage(input.path)),
+      delete: os.page.delete.handler(({ input }) => board.deletePage(input.path)),
     },
     sandbox: {
       create: os.sandbox.create.handler(({ input }) => board.createSandbox(input.template)),
@@ -39,7 +40,7 @@ export function router(board: Board) {
       merge: os.sandbox.merge.handler(({ input }) => board.merge(input.id, input.message)),
       pr: os.sandbox.pr.handler(({ input }) => board.pullRequest(input.id, input.title, input.body)),
       stop: os.sandbox.stop.handler(({ input }) => board.stopSandbox(input.id)),
-      rm: os.sandbox.rm.handler(({ input }) => board.removeSandbox(input.id, input.force)),
+      delete: os.sandbox.delete.handler(({ input }) => board.deleteSandbox(input.id, input.force)),
     },
   });
 }

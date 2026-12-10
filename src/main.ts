@@ -2,8 +2,8 @@
 import { runMain } from "citty";
 import board, { commands } from "./cli/index.ts";
 
-// `board path/to/board.yaml` opens that board: a first argument that is no command is a path for `open`.
+// A command with verbs but nothing of its own to run prints its verbs: `board`, `board thread`.
 const args = process.argv.slice(2);
-const [first] = args;
-const isPath = first !== undefined && !first.startsWith("-") && !(first in commands);
-await runMain(board, { rawArgs: isPath ? ["open", ...args] : args });
+const command = commands[args[0] as keyof typeof commands];
+const verbsOnly = command && "subCommands" in command && !("default" in command);
+await runMain(board, { rawArgs: args.length === 0 || (args.length === 1 && verbsOnly) ? [...args, "--help"] : args });

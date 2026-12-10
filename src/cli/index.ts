@@ -1,7 +1,7 @@
 import { defineCommand } from "citty";
-import agents from "./agents.ts";
-import channels from "./channels.ts";
-import open from "./open.ts";
+import agent from "./agent.ts";
+import channel from "./channel.ts";
+import dash from "./dash.ts";
 import page from "./page/index.ts";
 import restart from "./restart.ts";
 import sandbox from "./sandbox/index.ts";
@@ -13,28 +13,29 @@ import status from "./status.ts";
 import stop from "./stop.ts";
 import task from "./task/index.ts";
 import thread from "./thread/index.ts";
+import update from "./update.ts";
 import wait from "./wait.ts";
 
 export const commands = {
-  open,
+  dash,
   start,
-  restart,
   stop,
+  restart,
+  update,
   status,
+  agent,
+  channel,
   task,
   session,
-  wait,
-  send,
   thread,
-  channels,
   page,
   sandbox,
-  agents,
+  send,
+  wait,
   serve,
 };
 
 export default defineCommand({
   meta: { name: "board", description: "A workplace for AI agents." },
-  default: "open",
   subCommands: commands,
 });

@@ -4,7 +4,7 @@ import { client, snapshot } from "../client.ts";
 import { json, print } from "../output.ts";
 
 export default defineCommand({
-  meta: { name: "ls", alias: "list", description: "List tasks" },
+  meta: { name: "list", description: "List tasks" },
   args: {
     status: { type: "string", alias: "s", description: "Only this status" },
     assignee: {

@@ -3,7 +3,7 @@ import { client, snapshot } from "../client.ts";
 import { json, print } from "../output.ts";
 
 export default defineCommand({
-  meta: { name: "ls", alias: "list", description: "List sandboxes: template, running or stopped, sessions" },
+  meta: { name: "list", description: "List sandboxes: template, running or stopped, sessions" },
   args: json,
   run: async ({ args }) => {
     const { sandboxes, sessions, runningSandboxes } = await snapshot(await client());
@@ -12,6 +12,6 @@ export default defineCommand({
       const state = runningSandboxes.includes(sandbox.id) ? "running" : "stopped";
       return `${sandbox.id}  ${sandbox.template}  ${state}${own.length ? `  ${own.join(", ")}` : ""}`;
     });
-    print(sandboxes, lines.join("\n") || "No sandboxes. Create one with `board sandbox new`.", args.json);
+    print(sandboxes, lines.join("\n") || "No sandboxes. Create one with `board sandbox create`.", args.json);
   },
 });

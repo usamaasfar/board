@@ -63,7 +63,7 @@ Add a `board.yaml` to your project:
 ```yaml
 name: acme
 
-sandboxes: # templates; `board sandbox new` uses the first by default
+sandboxes: # templates; `board sandbox create` uses the first by default
   web:
     image: node:24
     setup: npm i -g bun # runs once when a sandbox is created
@@ -86,7 +86,7 @@ Then start it:
 
 ```bash
 board start          # checks board.yaml, signs in to models and MCP servers, pulls sandbox images
-board                # opens the control room
+board dash           # opens the control room
 ```
 
 Once Board is running, ask your coding agent to create and assign a task.
@@ -96,8 +96,8 @@ Once Board is running, ask your coding agent to create and assign a task.
 Your agent usually types these, but they're plain commands you can run yourself.
 
 ```bash
-board sandbox new [template]                  # sb-1: clone, VM, setup
-board task new "Fix login redirect" -d -      # t-3, description from stdin
+board sandbox create [template]               # sb-1: clone, VM, setup
+board task create "Fix login redirect" -d -   # t-3, description from stdin
 board task assign 3 frontender --sandbox sb-1 # a new session, working in sb-1
 board wait 3 --timeout 900                    # until its sessions are idle
 board session show frontender-1               # the final answer (--full: the whole transcript)

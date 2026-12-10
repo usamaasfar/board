@@ -4,7 +4,7 @@ import { client } from "../client.ts";
 import { json, print, textOf } from "../output.ts";
 
 export default defineCommand({
-  meta: { name: "new", alias: "create", description: "Create a task; prints its id first" },
+  meta: { name: "create", description: "Create a task; prints its id first" },
   args: {
     title: { type: "positional", required: true, description: "Task title" },
     description: { type: "string", alias: "d", description: "Task description; - reads it from stdin" },

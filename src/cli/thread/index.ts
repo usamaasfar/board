@@ -5,5 +5,5 @@ import { subscribe, unsubscribe } from "./subscribe.ts";
 
 export default defineCommand({
   meta: { name: "thread", description: "List and read threads; subscribe sessions to them" },
-  subCommands: { ls: list, show, sub: subscribe, unsub: unsubscribe },
+  subCommands: { list, show, sub: subscribe, unsub: unsubscribe },
 });

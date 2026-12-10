@@ -200,6 +200,8 @@ const id = z.object({ id: z.string() });
 export const contract = {
   /** The board now, then again after every change. */
   board: oc.output(asyncIteratorObject(Board)),
+  /** Reads `board.yaml` again and uses it from now on; any problem leaves the board as it was. */
+  update: oc.output(z.object({ name: z.string() })),
 
   task: {
     /** `t-3`, `T-3` or `3`. */
@@ -249,8 +251,8 @@ export const contract = {
     show: oc.input(z.object({ path: z.string() })).output(z.object({ page: Page, text: z.string() })),
     /** Creates or replaces a page, as the manager. */
     write: oc.input(z.object({ path: z.string(), text: z.string() })).output(Page),
-    /** Removes a page; the pages under it stay. */
-    rm: oc.input(z.object({ path: z.string() })).output(z.void()),
+    /** Deletes a page; the pages under it stay. */
+    delete: oc.input(z.object({ path: z.string() })).output(z.void()),
   },
 
   sandbox: {
@@ -272,8 +274,8 @@ export const contract = {
       .output(z.string()),
     /** Stops the VM; the next command starts it again. */
     stop: oc.input(id).output(z.void()),
-    /** Removes the VM, the clone and the branch; unmerged work needs `force`. */
-    rm: oc.input(z.object({ id: z.string(), force: z.boolean().default(false) })).output(z.void()),
+    /** Deletes the VM, the clone and the branch; unmerged work needs `force`. */
+    delete: oc.input(z.object({ id: z.string(), force: z.boolean().default(false) })).output(z.void()),
   },
 };
 

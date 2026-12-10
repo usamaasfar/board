@@ -24,6 +24,7 @@ import { BoardError } from "./errors.ts";
 import { mcpExtensionName } from "./extensions/mcp.ts";
 import { watchPath } from "./files.ts";
 import { clone, commitAll, git, isDirty, run } from "./git.ts";
+import type { Live } from "./live.ts";
 import type { Vms } from "./sandbox.ts";
 import { copy, MessageEntry, PageEntry, type State, StateDoc } from "./state.ts";
 
@@ -44,15 +45,19 @@ export class Board {
 
   private constructor(
     private readonly harness: Harness,
-    private readonly config: Config,
+    private readonly live: Live<Config>,
     private readonly vms: Vms,
     private readonly context: Context,
   ) {}
 
-  /** Opens the board, creating its state on first use. */
-  static async open(harness: Harness, config: Config, vms: Vms, context: Context): Promise<Board> {
+  /** Opens the board, creating its state on first use. `config` is `board.yaml` as loaded, kept current by updates. */
+  static async open(harness: Harness, config: Live<Config>, vms: Vms, context: Context): Promise<Board> {
     await harness.commit((tx) => tx.doc(StateDoc), context);
     return new Board(harness, config, vms, context);
+  }
+
+  private get config(): Config {
+    return this.live.value;
   }
 
   /** The board now, then again after every change. A session is busy while its conversation has live tasks. */
@@ -61,9 +66,10 @@ export class Board {
     if (!state) return;
     const graph = await this.harness.watchTaskGraph(this.context);
     const running = this.vms.watch();
-    const { name, cwd, statuses, agents, channels, templates } = this.config;
+    const config = this.live.watch();
 
-    for await (const _ of changes([state, graph, running], signal)) {
+    for await (const _ of changes([state, graph, running, config], signal)) {
+      const { name, cwd, statuses, agents, channels, templates } = config.value;
       const { tasks, sessions, sandboxes, threads, pages } = state.value;
       const working = new Set(Object.values(graph.value.tasks).map((task) => task.conversationId as number));
       const busy = sessions.filter((session) => working.has(session.conversation)).map((session) => session.id);
@@ -133,7 +139,7 @@ export class Board {
       const other = existing.find((session) => session.sandbox !== home);
       if (other) throw new BoardError(`${other.id} works in ${other.sandbox}, not ${home}.`);
       if (home === undefined)
-        throw new BoardError("Name a sandbox: --sandbox sb-4, or create one with `board sandbox new [template]`.");
+        throw new BoardError("Name a sandbox: --sandbox sb-4, or create one with `board sandbox create [template]`.");
       const box = findSandbox(state, home);
 
       const sessions: Session[] = [];
@@ -357,8 +363,8 @@ export class Board {
     }, this.context);
   }
 
-  /** Removes a page from the board; its versions stay in storage. The pages under it stay. */
-  async removePage(path: string): Promise<void> {
+  /** Deletes a page from the board; its versions stay in storage. The pages under it stay. */
+  async deletePage(path: string): Promise<void> {
     await this.harness.commit(async (tx) => {
       const state = await tx.doc(StateDoc);
       findPage(state, path);
@@ -432,10 +438,10 @@ export class Board {
   }
 
   /**
-   * Removes a sandbox: its VM, clone and branch in `cwd`. Refuses while its sessions work, and unmerged work unless
+   * Deletes a sandbox: its VM, clone and branch in `cwd`. Refuses while its sessions work, and unmerged work unless
    * `force`. Its sessions stay, without an environment.
    */
-  async removeSandbox(id: string, force: boolean): Promise<void> {
+  async deleteSandbox(id: string, force: boolean): Promise<void> {
     await this.serially(async () => {
       const sandbox = await this.idleSandbox(id);
       if (!force) {

@@ -3,7 +3,7 @@ import { client, snapshot } from "../client.ts";
 import { json, print } from "../output.ts";
 
 export default defineCommand({
-  meta: { name: "ls", alias: "list", description: "List sessions: activity, sandbox and tasks" },
+  meta: { name: "list", description: "List sessions: activity, sandbox and tasks" },
   args: {
     agent: { type: "string", alias: "a", description: "Only this agent's sessions" },
     ...json,

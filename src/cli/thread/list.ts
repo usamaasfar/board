@@ -4,7 +4,7 @@ import { client, snapshot } from "../client.ts";
 import { json, print } from "../output.ts";
 
 export default defineCommand({
-  meta: { name: "ls", alias: "list", description: "List threads, newest activity first" },
+  meta: { name: "list", description: "List threads, newest activity first" },
   args: {
     channel: { type: "positional", required: false, description: "Only this channel's threads" },
     ...json,

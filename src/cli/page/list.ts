@@ -4,7 +4,7 @@ import { client, snapshot } from "../client.ts";
 import { json, print } from "../output.ts";
 
 export default defineCommand({
-  meta: { name: "ls", alias: "list", description: "List pages, or the pages under a path" },
+  meta: { name: "list", description: "List pages, or the pages under a path" },
   args: {
     under: { type: "positional", required: false, description: "A path: design" },
     ...json,
