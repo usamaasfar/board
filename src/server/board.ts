@@ -514,21 +514,19 @@ export class Board {
     return this.harness.commit(async (tx) => {
       const state = await tx.doc(StateDoc);
       const pages = new Map(state.pages.map((page) => [page.path, page]));
-      const counts = { created: 0, updated: 0, unchanged: 0 };
+      // Pi Durable doesn't allow table reads after the first write in a commit.
+      const changed: { path: string; text: string; page?: Page }[] = [];
       for (const { path, text } of input) {
         const page = pages.get(path);
-        if (!page) {
-          await save(tx, await createPage(tx, state, by, path), by, text);
-          counts.created++;
-        } else if ((await latestPageText(tx, page)) !== text) {
-          await save(tx, page, by, text);
-          counts.updated++;
-        } else {
-          counts.unchanged++;
-        }
+        if (!page || (await latestPageText(tx, page)) !== text) changed.push({ path, text, page });
       }
-      if (counts.created) state.pages.sort((a, b) => a.path.localeCompare(b.path));
-      return counts;
+      let created = 0;
+      for (const { path, text, page } of changed) {
+        if (!page) created++;
+        await save(tx, page ?? (await createPage(tx, state, by, path)), by, text);
+      }
+      if (created) state.pages.sort((a, b) => a.path.localeCompare(b.path));
+      return { created, updated: changed.length - created, unchanged: input.length - changed.length };
     }, this.context);
   }
 
