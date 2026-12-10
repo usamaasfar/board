@@ -87,7 +87,17 @@ export const skillPath = (name: string) => `${SKILLS}/${name}`;
 export function skillProblem(name: string, pages: Page[]): string | undefined {
   const page = pages.find((p) => p.path === skillPath(name));
   if (!page) return `${skillPath(name)} doesn't exist`;
-  if (!page.description) return `${skillPath(name)} has no description in its frontmatter`;
-  if (page.name && page.name !== name) return `${skillPath(name)} is named "${page.name}" in its frontmatter`;
+  const why = invalidSkill(page);
+  return why && `${skillPath(name)} ${why}`;
+}
+
+/** Why a skill's page isn't a valid skill: `has no description in its frontmatter`; undefined when it is. */
+export function invalidSkill(page: Page): string | undefined {
+  if (!page.description) return "has no description in its frontmatter";
+  const name = page.path.slice(SKILLS.length + 1);
+  if (page.name && page.name !== name) return `is named "${page.name}" in its frontmatter`;
   return undefined;
 }
+
+/** Whether `path` is a skill: a page right under `skills/`. The pages under a skill are its files. */
+export const isSkillPage = (path: string) => path.startsWith(`${SKILLS}/`) && path.split("/").length === 2;
