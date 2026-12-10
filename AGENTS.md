@@ -61,8 +61,9 @@ docs/               project memory (gitignored): vision, architecture, config, c
   them. Update them in the same change as the code, following the rules in `docs/README.md`. New features go into the
   docs first.
 - **Keep `skills/board/SKILL.md`, `docs/cli.md` and the CLI in step.** Any command change touches all three.
-- **Releases** come from a tag (`v` + `package.json`'s version): `release.yml` builds and publishes them; users install
-  with `install.sh`. Pre-release versions (`0.1.0-alpha.2`) for testing; never reuse a version number.
+- **Releases** come from a tag (`git tag v0.1.0 && git push --tags`): the tag is the version, and `release.yml` builds
+  and publishes it; users install with `install.sh`. `package.json` stays `0.0.0`, so nothing commits a version bump.
+  Pre-releases (`v0.1.0-alpha.2`) for testing; never reuse a version number.
 - **Use Bun for everything:** `bun install`, `bun board …`, `bun typecheck`, `bun format`, `bun knip`. CI runs
   `format:check`, `typecheck` and `knip`; run them before you finish.
 - **Write idiomatic, minimal code.** Change the part that owns the behavior. Don't add parallel paths or

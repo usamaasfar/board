@@ -3,8 +3,11 @@ import { dirname, join } from "node:path";
 import pkg from "../../package.json";
 import { home } from "../paths.ts";
 
-/** This board's version, from `package.json`: `0.1.0-alpha.1`. */
-export const VERSION = pkg.version;
+/** Set by `scripts/build.ts` from the release's tag. */
+declare const BOARD_VERSION: string | undefined;
+
+/** This board's version: a release's, from its tag (`0.1.0-alpha.1`), or `0.0.0` when it runs from source. */
+export const VERSION = typeof BOARD_VERSION === "string" ? BOARD_VERSION : pkg.version;
 
 /** Where releases are listed; tests point it at a local server. */
 const RELEASES = process.env.BOARD_RELEASES_API ?? "https://api.github.com/repos/usamaasfar/board/releases";
@@ -25,8 +28,12 @@ export async function latest(signal?: AbortSignal): Promise<string | undefined> 
   return versions.sort(Bun.semver.order).at(-1);
 }
 
-/** A newer version than this one, checked at most once a day and stored in the home; quiet when offline. */
+/**
+ * A newer version than this one, checked at most once a day and stored in the home; quiet when offline, and when
+ * running from source, which updates with git.
+ */
 export async function newer(): Promise<string | undefined> {
+  if (VERSION === pkg.version) return undefined;
   const file = join(home.dir, "latest.json");
   const saved = await readFile(file, "utf8")
     .then((text) => JSON.parse(text) as { version?: string; at: number })

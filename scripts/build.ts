@@ -1,7 +1,8 @@
 /**
  * Builds a release of board for one platform: `dist/board-<platform>.tar.gz`, with `board` (this code and Bun in one
  * binary) and `runtime/`, microsandbox's native addon, `bin/msb` and `lib/libkrunfw`, as its platform package lays them
- * out. `bun scripts/build.ts [darwin-arm64|linux-x64|linux-arm64]`, this machine's by default.
+ * out. `BOARD_VERSION=0.1.0 bun scripts/build.ts [darwin-arm64|linux-x64|linux-arm64]`, this machine's by default. The
+ * version comes from the release's tag, never from `package.json`, which stays `0.0.0`: nothing commits to bump it.
  */
 import { cp, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -13,6 +14,10 @@ const PLATFORMS = {
   "linux-arm64": { bun: "bun-linux-arm64", microsandbox: "linux-arm64-gnu" },
 } as const;
 type Platform = keyof typeof PLATFORMS;
+
+const release = process.env.BOARD_VERSION?.replace(/^v/, "");
+if (!release || !/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(release))
+  throw new Error("Set BOARD_VERSION to the release's version: 0.1.0, or 0.1.0-alpha.1.");
 
 const platform = (process.argv[2] ?? `${process.platform}-${process.arch}`) as Platform;
 const target = PLATFORMS[platform];
@@ -70,6 +75,7 @@ const runtimeBeside: BunPlugin = {
 const result = await Bun.build({
   entrypoints: [join(root, "src/main.ts")],
   compile: { target: target.bun, outfile: join(out, "board") },
+  define: { BOARD_VERSION: JSON.stringify(release) },
   minify: true,
   plugins: [runtimeBeside],
 });
