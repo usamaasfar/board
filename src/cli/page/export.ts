@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { lstat, mkdir, writeFile } from "node:fs/promises";
+import { lstat, mkdir, stat, writeFile } from "node:fs/promises";
 import { posix } from "node:path";
 import { defineCommand } from "citty";
 import { isSkillPage } from "../../pages.ts";
@@ -52,7 +52,7 @@ async function writeFolder(root: string, folder: string, pages: { path: string; 
       parents.add(dir);
   }
   for (const dir of [...parents].sort()) {
-    const info = await existing(dir);
+    const info = await existing(dir, dir === destination);
     if (info && !info.isDirectory()) throw new Error(`"${dir}" isn't a directory. Nothing exported.`);
   }
   for (const file of files.values()) {
@@ -76,9 +76,9 @@ async function writeFolder(root: string, folder: string, pages: { path: string; 
   }
 }
 
-async function existing(path: string) {
+async function existing(path: string, follow = false) {
   try {
-    return await lstat(path);
+    return await (follow ? stat : lstat)(path);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     return undefined;

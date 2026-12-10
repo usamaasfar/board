@@ -205,7 +205,7 @@ board page delete design/product          # the pages under it stay
   skipped files, and writes a new version only when the text changed. If two files map to one page, nothing is saved.
 - Export turns links within the export back into relative Markdown links. Names are canonical: a skill exports as
   `SKILL.md`; other folder pages use `index.md`, even for an imported `README.md`. Original filename or link-label
-  spelling isn't restored.
+  spelling isn't restored. Export follows a symlink you name as the destination directory, not symlinks inside it.
 - Editing an instructions page reaches running sessions at their next request.
 
 ## Rules
