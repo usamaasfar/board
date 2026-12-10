@@ -21,6 +21,9 @@ import type { Sandbox } from "../contract/index.ts";
 /** Longest a command may run when the call sets no timeout. */
 const MAX_TIMEOUT_SECONDS = 60 * 60;
 
+/** The coding tools' extension: only sessions in a sandbox have it. */
+export const CODING_TOOLS = "coding-tools";
+
 /**
  * A sandbox as Pi Durable's execution environment: commands and files in its VM, never on the host. It implements what
  * Pi's coding tools use (bash, read, write, edit); everything else is `not_supported`. Paths are the VM's (POSIX), and

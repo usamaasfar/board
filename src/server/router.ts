@@ -14,10 +14,11 @@ export function router(board: Board, update: () => Promise<string>) {
       create: os.task.create.handler(({ input }) => board.createTask(input.title, input.description, input.status)),
       update: os.task.update.handler(({ input: { id, ...change } }) => board.updateTask(id, change)),
       delete: os.task.delete.handler(({ input }) => board.deleteTasks(input.ids)),
-      assign: os.task.assign.handler(({ input }) => board.assignTask(input.id, input.to, input.sandbox, input.thread)),
+      assign: os.task.assign.handler(({ input }) => board.assignTask(input.id, input.sessions, input.thread)),
       unassign: os.task.unassign.handler(({ input }) => board.unassignTask(input.id, input.from)),
     },
     session: {
+      create: os.session.create.handler(({ input }) => board.createSession(input.agent, input.sandbox)),
       watch: os.session.watch.handler(({ input, signal }) => board.watchSession(input.id, signal)),
       show: os.session.show.handler(({ input }) => board.sessionPage(input.id, input.page)),
       stop: os.session.stop.handler(({ input }) => board.stopSession(input.id)),

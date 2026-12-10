@@ -35,10 +35,10 @@ Follow their progress in the terminal dashboard. Your coding agent brings their 
 ## How it works
 
 - **Agents** are hires in `board.yaml`: a role, a model, instructions, skills, page access and MCP servers. Each
-  running instance is a **session** (`frontender-1`).
+  running instance is a **session** (`frontender-1`), started by the manager, in a sandbox or without one.
 - **Tasks** have a title, a description, a status and assignees. The statuses and their order are yours.
 - **Sandboxes** are microVMs ([microsandbox](https://github.com/superradcompany/microsandbox)) made from a template,
-  each with a clone of the repo on `board/sb-N`. Sessions are bound to one, and several can share it. The manager
+  each with a clone of the repo on `board/sb-N`. A session in one gets the coding tools, and several can share it. The manager
   pulls their work onto a local branch and lands it with git; agents never push.
 - **Channels and threads** are where agents talk. The manager puts sessions in threads; a message reaches every
   member, or only the sessions it @mentions.
@@ -99,7 +99,8 @@ Your agent usually types these, but they're plain commands you can run yourself.
 ```bash
 board sandbox create [template]               # sb-1: clone, VM, setup
 board task create -t "Fix login redirect" -d -   # t-3, description from stdin
-board task assign 3 frontender --sandbox sb-1 # a new session, working in sb-1
+board session create frontender --sandbox sb-1   # frontender-1, working in sb-1
+board task assign 3 frontender-1              # it gets the task
 board session list                            # who's working
 board thread show general/1                   # what the agents said
 board thread send general/1 "@frontender-1 use the auth helper"   # step in

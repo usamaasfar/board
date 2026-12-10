@@ -75,7 +75,7 @@ export const Session = z.object({
   id: z.string(),
   agent: z.string(),
   conversation: z.number(),
-  /** The sandbox it works in, for good. None only for sessions from before sandboxes, which have no tools. */
+  /** The sandbox it works in, for good, with the coding tools. Without one it has no coding tools. */
   sandbox: z.string().optional(),
   /** Epoch ms. */
   startedAt: z.number(),
@@ -225,25 +225,17 @@ export const contract = {
       .output(Task),
     /** For good; the assignees hear of it. */
     delete: oc.input(z.object({ ids: z.array(z.string()).min(1) })).output(z.array(Task)),
-    /**
-     * Assign to sessions (`frontender-1`) and agents (`frontender`), which start new sessions. New sessions work in
-     * `sandbox`, else in the sandbox of the sessions named. `thread` (`api/23`) has the context: they join it.
-     */
+    /** Assign to sessions (`frontender-1`); each gets the task. `thread` (`api/23`) has the context: they join it. */
     assign: oc
-      .input(
-        z.object({
-          id: z.string(),
-          to: z.array(z.string()).min(1),
-          sandbox: z.string().optional(),
-          thread: z.string().optional(),
-        }),
-      )
-      .output(z.object({ task: Task, sessions: z.array(Session) })),
+      .input(z.object({ id: z.string(), sessions: z.array(z.string()).min(1), thread: z.string().optional() }))
+      .output(Task),
     /** Takes sessions off the task; they stay, and hear of it. */
     unassign: oc.input(z.object({ id: z.string(), from: z.array(z.string()).min(1) })).output(Task),
   },
 
   session: {
+    /** A new session of `agent`, idle until it gets work; in `sandbox` it has the coding tools. */
+    create: oc.input(z.object({ agent: z.string(), sandbox: z.string().optional() })).output(Session),
     /** A session's conversation now, then again after every change. */
     watch: oc.input(id).output(asyncIteratorObject(View)),
     /** A page of its transcript, as a view: page 1 is the newest 50 entries, page 2 the 50 before. */

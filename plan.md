@@ -28,6 +28,19 @@ Status marks: ✅ agreed · 🟡 proposed, waiting on a decision · ⏸ deferred
 - **Why:** at 100+ threads the manager can't read everything. Mentions are the filter: the manager reads only what's
   addressed to it, and agents coordinate among themselves.
 
+### Primitives (✅ agreed and built after step 9)
+
+- **Board has primitives**: agents, sessions, sandboxes, tasks, channels (and threads), pages. None needs another to
+  exist; the manager combines them. "Primitives" in prose; "resource" stays the CLI grammar (`board <resource> <verb>`).
+- **Sessions are created on their own**: `board session create <agent> [--sandbox sb-4]` is the only way to start one.
+  An idle session costs nothing until work arrives. Then the manager gives it work: `task assign 3 reviewer-1`,
+  `thread assign api/23 reviewer-1`, or `thread create general "…" -a reviewer-1` for quick work with no task.
+- `task assign` and `thread assign` take sessions only: no agent names, no `--sandbox`.
+- **The sandbox is optional.** A session in a sandbox gets the coding tools, run in its VM. A session without one gets
+  no coding tools: it works with tasks, threads, pages, skills and its MCP servers (a quick web search with Exa or
+  Context7 needs no VM). The sandbox is chosen at creation, for good.
+- Why: tasks are for tracking, not a gate for running an agent; quick work shouldn't fill the task list.
+
 ### Settled from the model
 
 - ✅ A mention doesn't subscribe anyone: membership comes only from the manager assigning the thread.

@@ -84,7 +84,7 @@ export async function serve(file: string): Promise<void> {
           .installed()
           .filter((extension) => !isMcpExtension(extension) && extension.name !== SKILLS_EXTENSION),
       }),
-      // A session's sandbox; none for sessions from before sandboxes, whose coding tools then fail.
+      // A session's sandbox; sessions without one have no coding tools.
       env: async ({ conversationId }) => {
         const sandbox = await opened?.sandboxOf(conversationId);
         return sandbox && new SandboxEnv(sandbox, () => vms.vm(sandbox));

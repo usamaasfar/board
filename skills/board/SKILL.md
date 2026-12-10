@@ -36,7 +36,8 @@ board task create -t "Fix login redirect" -d - <<'EOF'      # prints t-3; write 
 Users land on /404 after login on Safari. Fix it and add a test.
 EOF
 board sandbox create                          # prints sb-1: clone, VM, setup (a template name picks another)
-board task assign 3 frontender --sandbox sb-1 # a new session, frontender-1, working in sb-1; it gets the task
+board session create frontender --sandbox sb-1   # frontender-1: works in sb-1, idle until it gets work
+board task assign 3 frontender-1              # it gets the task
 board task update 3 -s in-progress
 board session list                            # who's working, who's idle
 board session answer frontender-1             # its last answer, once it's idle
@@ -47,9 +48,12 @@ git merge board/sb-1                          # land it; or git push origin boar
 board task update 3 -s completed
 ```
 
-- Assigning an **agent** (`frontender`) starts a new session; a **session** (`frontender-1`) gets more work, with what
-  it already knows. New sessions need a sandbox: `--sandbox sb-1`, or an existing session named with them
-  (`board task assign 3 frontender-1 reviewer` puts the reviewer in frontender-1's sandbox).
+- Agents, sessions, sandboxes, tasks, threads and pages are separate primitives; combine them. A **session** is
+  started with `session create` and given work with `task assign` or `thread assign`; giving an existing session more
+  work keeps what it already knows. In a sandbox it has the coding tools; without one, only the board's tools, skills
+  and its MCP servers: enough for research or writing pages.
+- Quick work doesn't need a task: `board session create researcher`, then
+  `board thread create general "Compare X and Y; post a summary" -a researcher-1`.
 - Every change to a task reaches its assignees on its own: `update` (title, description, status), `unassign`, `delete`.
   Change the task when the plan changes; don't repeat it in a thread.
 - `--thread api/23` on `assign` points the assignees at a thread with the context; they join it.

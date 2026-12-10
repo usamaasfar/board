@@ -50,12 +50,8 @@ import { watchPath } from "./files.ts";
 import { clone, commitAll, git, isDirty } from "./git.ts";
 import type { Live } from "./live.ts";
 import type { Vms } from "./sandbox.ts";
+import { CODING_TOOLS } from "./sandbox-env.ts";
 import { copy, MessageEntry, PageEntry, type State, StateDoc } from "./state.ts";
-
-export interface Assignment {
-  task: Task;
-  sessions: Session[];
-}
 
 /** The board's operations, over one open Harness. */
 export class Board {
@@ -155,44 +151,59 @@ export class Board {
     return tasks;
   }
 
-  /**
-   * Assigns a task to sessions, and to agents, which start new sessions. New sessions work in `sandbox`, else where the
-   * named sessions work. Each session named gets the task in full, with `thread` when it has the context; they become
-   * members of it.
-   */
-  async assignTask(id: string, to: string[], sandbox?: string, thread?: string): Promise<Assignment> {
-    const { task, sessions, where } = await this.harness.commit(async (tx) => {
+  /** Assigns a task to sessions; each gets it in full, with `thread` when it has the context, and joins it. */
+  async assignTask(id: string, sessions: string[], thread?: string): Promise<Task> {
+    const { task, where } = await this.harness.commit(async (tx) => {
       const state = await tx.doc(StateDoc);
       const task = findTask(state, this.taskId(id));
+      for (const session of sessions) findSession(state, session);
       const context = thread === undefined ? undefined : findThread(state, thread);
-      const targets = unique(to).map(
-        (name) => state.sessions.find((session) => session.id === name) ?? this.agent(name),
-      );
-      const existing = targets.filter((target) => "conversation" in target);
-      const stray = existing.find((session) => !session.sandbox);
-      if (stray) throw new BoardError(`${stray.id} is from before sandboxes and can't work. Assign its agent instead.`);
-
-      const home = sandbox ?? existing[0]?.sandbox;
-      const other = existing.find((session) => session.sandbox !== home);
-      if (other) throw new BoardError(`${other.id} works in ${other.sandbox}, not ${home}.`);
-      if (home === undefined)
-        throw new BoardError("Name a sandbox: --sandbox sb-4, or create one with `board sandbox create [template]`.");
-      const box = findSandbox(state, home);
-
-      const sessions: Session[] = [];
-      for (const target of targets)
-        sessions.push("conversation" in target ? target : await this.startSession(tx, state, target, box));
-      const ids = sessions.map((session) => session.id);
-      task.assignees = unique([...task.assignees, ...ids]);
+      task.assignees = unique([...task.assignees, ...sessions]);
       task.updatedAt = Date.now();
-      if (context) context.members = unique([...context.members, ...ids]);
-      return copy({ task, sessions, where: context && address(context) });
+      if (context) context.members = unique([...context.members, ...sessions]);
+      return copy({ task, where: context && address(context) });
     }, this.context);
-    await this.notify(
-      sessions.map((session) => session.id),
-      assigned(task, where),
-    );
-    return { task, sessions };
+    await this.notify(unique(sessions), assigned(task, where));
+    return task;
+  }
+
+  /**
+   * A new session of `agent`, idle until it gets work. In `sandbox` it has the coding tools, run in that VM; without
+   * one it has none, only the board's tools, skills and MCP servers.
+   */
+  async createSession(name: string, sandbox?: string): Promise<Session> {
+    const agent = this.agent(name);
+    return this.harness.commit(async (tx) => {
+      const state = await tx.doc(StateDoc);
+      const box = sandbox === undefined ? undefined : findSandbox(state, sandbox);
+      const [provider, modelId] = splitModel(agent.model);
+      const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
+      await configure(tx, conversation.id, {
+        model: { provider, modelId },
+        extensions: {
+          add: [
+            ...(agent.skills.length ? [{ name: SKILLS_EXTENSION }] : []),
+            ...agent.mcp.map((server) => ({ name: mcpExtensionName(server) })),
+          ],
+          ...(!box && { remove: [{ name: CODING_TOOLS }] }),
+        },
+        thinkingLevel: agent.thinking,
+        // Instructions from pages are a prompt section instead, read again on every request.
+        ...(typeof agent.instructions === "string" && { instructions: agent.instructions }),
+        ...(box && { cwd: box.path }),
+      });
+      const number = (state.last.sessions[agent.name] ?? 0) + 1;
+      state.last.sessions[agent.name] = number;
+      const session: Session = {
+        id: `${agent.name}-${number}`,
+        agent: agent.name,
+        conversation: conversation.id,
+        ...(box && { sandbox: box.id }),
+        startedAt: Date.now(),
+      };
+      state.sessions.push(session);
+      return copy(session);
+    }, this.context);
   }
 
   /** Takes sessions off a task; the sessions stay, and hear of it. */
@@ -635,7 +646,7 @@ export class Board {
 
   private agent(name: string): Agent {
     const agent = this.config.agents.find((agent) => agent.name === name);
-    if (!agent) throw new BoardError(`No session or agent "${name}".`);
+    if (!agent) throw new BoardError(`No agent "${name}".`);
     return agent;
   }
 
@@ -669,36 +680,6 @@ export class Board {
   private status(status: string): string {
     if (!this.config.statuses.some((known) => known.name === status)) throw new BoardError(`No status "${status}".`);
     return status;
-  }
-
-  /** Creates a conversation for a new session of `agent` working in `sandbox`, inside the caller's commit. */
-  private async startSession(tx: Tx, state: State, agent: Agent, sandbox: Sandbox): Promise<Session> {
-    const [provider, modelId] = splitModel(agent.model);
-    const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
-    await configure(tx, conversation.id, {
-      model: { provider, modelId },
-      extensions: {
-        add: [
-          ...(agent.skills.length ? [{ name: SKILLS_EXTENSION }] : []),
-          ...agent.mcp.map((server) => ({ name: mcpExtensionName(server) })),
-        ],
-      },
-      thinkingLevel: agent.thinking,
-      // Instructions from pages are a prompt section instead, read again on every request.
-      ...(typeof agent.instructions === "string" && { instructions: agent.instructions }),
-      cwd: sandbox.path,
-    });
-    const number = (state.last.sessions[agent.name] ?? 0) + 1;
-    state.last.sessions[agent.name] = number;
-    const session = {
-      id: `${agent.name}-${number}`,
-      agent: agent.name,
-      conversation: conversation.id,
-      sandbox: sandbox.id,
-      startedAt: Date.now(),
-    };
-    state.sessions.push(session);
-    return session;
   }
 
   /** Runs `work` once the work queued before it is done. */

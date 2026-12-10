@@ -9,11 +9,16 @@ export function boardExtension(board: Board) {
     sections: [
       section("board", async ({ conversationId }) => {
         const session = await board.sessionOf(conversationId).catch(() => undefined);
-        if (!session?.sandbox) return undefined;
+        if (!session) return undefined;
+        const where = session.sandbox
+          ? [
+              `You work in sandbox ${session.sandbox}: a Linux VM with a clone of the repo on branch board/${session.sandbox}.`,
+              "Other sessions may work in it too. Commit as you like; the manager pulls your work from there.",
+            ]
+          : ["You have no sandbox: no files or shell, only the board's tools and the others you're given."];
         return [
           `You are ${session.id}, a session of the agent "${session.agent}" on a board, a workplace for AI agents run by a manager.`,
-          `You work in sandbox ${session.sandbox}: a Linux VM with a clone of the repo on branch board/${session.sandbox}.`,
-          "Other sessions may work in it too. Commit as you like; the manager pulls your work from there.",
+          ...where,
           "Work reaches you as notifications. Post when you have something to add: a result, a question, a blocker.",
           "Otherwise end your turn.",
         ].join("\n");
