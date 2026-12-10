@@ -68,9 +68,11 @@ Agents reach you only by mentioning `@manager` in a thread; their final replies 
 when you want to hear back (`task assign 3 frontender-1 --thread api/23`), and watch your inbox:
 
 ```bash
-board inbox --wait --timeout 900    # block until an agent mentions @manager, then print it
+board inbox --wait 10m             # block until an agent mentions @manager, then print it; exit 1 after 10m
 board inbox --after 1h              # what came in lately; filters: text, -c api, -t api/23, -a backender
 ```
+
+Always give `--wait` a duration shorter than your tool's timeout, and run it again until the work is done.
 
 ```bash
 board thread create api "Rate limit per user or per key?" -a backender-1,frontender-1   # prints api/23

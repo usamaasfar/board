@@ -18,13 +18,31 @@ export async function textOf(value: string): Promise<string> {
   return value === "-" ? (await Bun.stdin.text()).trim() : value;
 }
 
+/** A duration in ms (`30s`, `15m`, `2h`, `3d`, `2w`), or undefined when `value` isn't one. */
+function msOf(value: string): number | undefined {
+  const match = value.match(/^(\d+)([smhdw])$/);
+  return match ? Number(match[1]) * UNIT[match[2] as keyof typeof UNIT] : undefined;
+}
+
+const UNIT = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 };
+
+/** A duration as `--wait` and `--timeout` take it, in ms: `30s`, `15m`, `2h`. Exits on anything else. */
+export function durationOf(value: string): number {
+  const ms = msOf(value);
+  if (ms === undefined) {
+    console.error(`"${value}" isn't a duration. Use 30s, 15m, 2h.`);
+    process.exit(1);
+  }
+  return ms;
+}
+
 /**
  * A time as `--after` and `--before` take it, in epoch ms: a duration back from now (`30m`, `2h`, `3d`, `2w`) or a
  * local date (`2026-12-01`, `2026-12-01T14:00`). Exits on anything else.
  */
 export function timeOf(value: string): number {
-  const ago = value.match(/^(\d+)([mhdw])$/);
-  if (ago) return Date.now() - Number(ago[1]) * UNIT[ago[2] as keyof typeof UNIT];
+  const ago = msOf(value);
+  if (ago !== undefined) return Date.now() - ago;
   // A date alone is local midnight; `Date` would read it as UTC.
   const time = new Date(/^\d{4}-\d\d-\d\d$/.test(value) ? `${value}T00:00` : value).getTime();
   if (Number.isNaN(time)) {
@@ -33,8 +51,6 @@ export function timeOf(value: string): number {
   }
   return time;
 }
-
-const UNIT = { m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 };
 
 /** The `--limit` and `--page` flags of lists. */
 export const paging = {

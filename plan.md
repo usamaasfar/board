@@ -381,7 +381,7 @@ Agents keep `thread_send` and `thread_read`, only for their own threads. `thread
 - No store and no read marks: `board inbox` searches thread messages (`Board.search` with `mentioning`), newest first,
   with `thread list`'s filters: `[text]`, `-c`, `-t`, `-a` (author: a session or any session of an agent),
   `--after`/`--before`, `--limit`/`--page`, `--json`. `--after 30m` is how the manager sees what's new.
-- `--wait [--timeout 900]` blocks until a mention newer than the call arrives and prints it; exit 1 on timeout. It
+- `--wait [15m]` blocks until a mention newer than the call arrives and prints it; exit 1 once the duration passes. It
   replaces `board wait`.
 - `@manager` reaches no session; any member may mention it, alone or with sessions.
 - Later, if wanted: read marks; an index when scanning gets slow.
@@ -527,7 +527,7 @@ board sandbox delete sb-4 [--force]         # stops its sessions, then removes t
   a PR with whatever the repo uses.
 - No refusals while sessions work, for any sandbox command.
 - `diff` reads on the host (never starts the VM); paths narrow it, `--stat` summarizes.
-- `exec` runs `bash -c` in the VM, in the clone; streams output, exits with the command's code; `--timeout` kills it.
+- `exec` runs `bash -c` in the VM, in the clone; streams output, exits with the command's code; `--timeout 10m` kills it (a duration, like every flag that takes one).
 
 #### Pull and push (✅, written to docs)
 
