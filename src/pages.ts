@@ -51,20 +51,21 @@ export function pagesUnder(pages: Page[], parent?: string): PageNode[] {
   return ordered.map((path) => pageNode(pages, path));
 }
 
-/** What a page's text says about it: its title and its description. */
-export function pageMeta(path: string, text: string): Pick<Page, "title" | "description"> {
+/** What a page's text says about it: its title, and the `name` and `description` in its frontmatter, as skills have. */
+export function pageMeta(path: string, text: string): Pick<Page, "title" | "name" | "description"> {
   const front = text.match(/^---\n([\s\S]*?)\n---(\n|$)/);
   const body = front ? text.slice(front[0].length) : text;
   const title = body.match(/^#[ \t]+(.+)$/m)?.[1]?.trim() || (path.split("/").at(-1) ?? path);
-  const description = front ? frontDescription(front[1] ?? "") : undefined;
-  return { title, ...(description && { description }) };
+  const name = front && field(front[1] ?? "", "name");
+  const description = front && field(front[1] ?? "", "description");
+  return { title, ...(name && { name }), ...(description && { description }) };
 }
 
-/** Frontmatter's `description`, as skills have it. */
-function frontDescription(yaml: string): string | undefined {
+/** A string field of frontmatter, trimmed; undefined when it isn't one. */
+function field(yaml: string, key: string): string | undefined {
   try {
-    const data = Bun.YAML.parse(yaml) as { description?: unknown } | null;
-    return typeof data?.description === "string" ? data.description.trim() || undefined : undefined;
+    const value = (Bun.YAML.parse(yaml) as Record<string, unknown> | null)?.[key];
+    return typeof value === "string" ? value.trim() || undefined : undefined;
   } catch {
     return undefined;
   }
@@ -77,3 +78,16 @@ export function instructionPages(agent: Pick<Agent, "instructions">): string[] {
 
 /** `react`: `skills/react`. */
 export const skillPath = (name: string) => `${SKILLS}/${name}`;
+
+/**
+ * Why the page for the skill `name` isn't one, as the Agent Skills format has it (agentskills.io, as Pi loads
+ * `SKILL.md`): it must exist, and its frontmatter must have a `description`, the text that says when to load it. A
+ * `name` there must match. Undefined when it's a skill.
+ */
+export function skillProblem(name: string, pages: Page[]): string | undefined {
+  const page = pages.find((p) => p.path === skillPath(name));
+  if (!page) return `${skillPath(name)} doesn't exist`;
+  if (!page.description) return `${skillPath(name)} has no description in its frontmatter`;
+  if (page.name && page.name !== name) return `${skillPath(name)} is named "${page.name}" in its frontmatter`;
+  return undefined;
+}
