@@ -4,6 +4,8 @@ import {
   createMcpAuthProvider,
   listenForLoopbackSignIn,
   McpOAuthAuthorizationRequiredError,
+  type McpOAuthServerStore,
+  type McpOAuthState,
   type OAuthChallenge,
   startMcpSignIn,
   waitForLoopbackSignIn,
@@ -46,8 +48,9 @@ export async function connectMcp(server: McpServer): Promise<McpClient> {
 }
 
 /**
- * Signs in to the server through the browser and saves its tokens. `open` shows the sign-in URL; `paste` asks for the
- * redirect URL, for when the browser can't reach this machine.
+ * Signs in to the server through the browser and saves its tokens. It starts without the saved tokens, so it always
+ * asks, and replaces them only once it's done. `open` shows the sign-in URL; `paste` asks for the redirect URL, for when
+ * the browser can't reach this machine.
  */
 export async function signInMcp(
   { server, challenge }: McpSignInRequired,
@@ -55,7 +58,16 @@ export async function signInMcp(
   paste: (signal: AbortSignal) => Promise<string | undefined>,
   signal: AbortSignal,
 ): Promise<void> {
-  const store = mcpStore(server.url);
+  const saved = mcpStore(server.url);
+  const { tokens, tokensExpireAt, ...kept } = (await saved.load()) ?? { serverUrl: server.url };
+  let state: McpOAuthState = kept;
+  const store: McpOAuthServerStore = {
+    load: () => state,
+    save: (next) => {
+      state = next;
+    },
+    withRefreshLock: (fn) => fn(),
+  };
   const { callback, redirectUrl } = await listenForLoopbackSignIn({ serverUrl: server.url, store, settings: {} });
   try {
     const options = {
@@ -68,15 +80,17 @@ export async function signInMcp(
       signal,
     };
     const started = await startMcpSignIn(options);
-    if (started.kind === "authorized") return;
-    open(started.authorizationUrl);
-    const response = await waitForLoopbackSignIn({
-      callback,
-      authorization: started,
-      promptForRedirectUrl: paste,
-      signal,
-    });
-    await completeMcpSignIn({ ...options, authorization: started, response });
+    if (started.kind === "redirect") {
+      open(started.authorizationUrl);
+      const response = await waitForLoopbackSignIn({
+        callback,
+        authorization: started,
+        promptForRedirectUrl: paste,
+        signal,
+      });
+      await completeMcpSignIn({ ...options, authorization: started, response });
+    }
+    await saved.save(state);
   } finally {
     await callback.close();
   }

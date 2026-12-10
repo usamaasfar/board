@@ -26,7 +26,9 @@ board channel                     # channels and their threads
 
 No board running: `board start path/to/board.yaml` (or the directory with it). It checks `board.yaml` and every
 sign-in. When it lists something missing (a model login, an MCP sign-in), ask the user to run `board start` in their
-own terminal; it asks for keys and opens sign-in links there. Never put keys in `board.yaml`. After the user edits
+own terminal; it asks for keys and opens sign-in links there. When a key stops working or the user wants another
+login (an expired token, ChatGPT OAuth instead of an API key), ask them to run `board login` in their own terminal.
+Never put keys in `board.yaml`. After the user edits
 `board.yaml`, run `board update`: new sessions use it, running ones keep theirs, and a problem changes nothing.
 
 ## The loop

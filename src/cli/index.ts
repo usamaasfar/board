@@ -3,6 +3,7 @@ import agent from "./agent.ts";
 import channel from "./channel.ts";
 import dash from "./dash.ts";
 import inbox from "./inbox.ts";
+import login from "./login.ts";
 import page from "./page/index.ts";
 import restart from "./restart.ts";
 import sandbox from "./sandbox/index.ts";
@@ -21,6 +22,7 @@ export const commands = {
   stop,
   restart,
   update,
+  login,
   status,
   agent,
   channel,

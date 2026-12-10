@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import type { AuthInteraction, AuthType, Models } from "@earendil-works/pi-ai";
-import { type Config, ConfigError, loadConfig, loadEnv } from "../config.ts";
+import { type Config, ConfigError, loadConfig, loadEnv, type McpServer } from "../config.ts";
 import { isPulled, pull } from "../images.ts";
 import { connectMcp, McpSignInRequired, signInMcp } from "../mcp.ts";
 import { loadModels, providersOf, splitModel } from "../models.ts";
@@ -46,7 +46,8 @@ export async function startBoard(path: string, { restart = false } = {}): Promis
   }
 }
 
-async function check(screen: Screen, path: string): Promise<Config | undefined> {
+/** `board.yaml` of `path`, checked, with its counts on the screen; undefined, with its problems shown, when it's wrong. */
+export async function check(screen: Screen, path: string): Promise<Config | undefined> {
   try {
     const config = await loadConfig(path);
     loadEnv(config);
@@ -126,7 +127,7 @@ async function pullImages(screen: Screen, config: Config): Promise<boolean> {
 }
 
 /** Signs in to `provider`, asking how when it offers more than one way. Undefined when it can't here. */
-async function login(screen: Screen, models: Models, provider: string) {
+export async function login(screen: Screen, models: Models, provider: string) {
   const { auth, name } = models.getProvider(provider) ?? {};
   const methods: { value: AuthType; label: string }[] = [];
   if (auth?.oauth) methods.push({ value: "oauth", label: auth.oauth.loginLabel ?? auth.oauth.name });
@@ -168,25 +169,30 @@ function interaction(screen: Screen, links: (() => void)[]): AuthInteraction {
 }
 
 /** A client of `server`, signing in through the browser when it asks. */
-async function connect(screen: Screen, server: Config["mcp"][number]) {
+async function connect(screen: Screen, server: McpServer) {
   try {
     return await connectMcp(server);
   } catch (error) {
     if (!(error instanceof McpSignInRequired) || !screen.interactive) throw error;
-    let hide = () => {};
-    try {
-      await signInMcp(
-        error,
-        (url) => {
-          hide = screen.link(`Sign in to ${server.name}`, url);
-        },
-        (signal) => screen.input("Or paste the URL the browser ended on", { optional: true, signal }),
-        screen.signal,
-      );
-    } finally {
-      hide();
-    }
+    await browserSignIn(screen, error);
     return connectMcp(server);
+  }
+}
+
+/** The browser sign-in `required` asks for, its link on the screen until it's done. */
+export async function browserSignIn(screen: Screen, required: McpSignInRequired): Promise<void> {
+  let hide = () => {};
+  try {
+    await signInMcp(
+      required,
+      (url) => {
+        hide = screen.link(`Sign in to ${required.server.name}`, url);
+      },
+      (signal) => screen.input("Or paste the URL the browser ended on", { optional: true, signal }),
+      screen.signal,
+    );
+  } finally {
+    hide();
   }
 }
 
