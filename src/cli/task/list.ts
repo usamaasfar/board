@@ -11,6 +11,7 @@ export default defineCommand({
   args: {
     query: { type: "positional", required: false, description: "Words that must all appear" },
     status: { type: "string", alias: "s", description: "Only these statuses: in-progress,in-review" },
+    labels: { type: "string", alias: "l", description: "With any of these labels: bug,tui" },
     assignee: { type: "string", alias: "a", description: "Only a session's, any session's of an agent, or none" },
     after: { type: "string", description: "Updated after: 2d, 2026-12-01" },
     before: { type: "string", description: "Updated before: 2w, 2026-12-01" },
@@ -22,12 +23,14 @@ export default defineCommand({
     const board = await snapshot(await client());
     const kinds = new Map(board.statuses.map((status) => [status.name, status.kind]));
     const statuses = args.status === undefined ? undefined : names([args.status]);
+    const labels = args.labels === undefined ? undefined : names([args.labels]);
     const after = args.after === undefined ? undefined : timeOf(args.after);
     const before = args.before === undefined ? undefined : timeOf(args.before);
     const found = board.tasks
       .filter(
         (task) =>
           (statuses ? statuses.includes(task.status) : args.all || !CLOSED.has(kinds.get(task.status) ?? "")) &&
+          (labels === undefined || labels.some((label) => task.labels.includes(label))) &&
           (args.assignee === undefined || assignedTo(board, task, args.assignee)) &&
           (after === undefined || task.updatedAt > after) &&
           (before === undefined || task.updatedAt < before) &&

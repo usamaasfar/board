@@ -11,7 +11,9 @@ export function router(board: Board, reload: () => Promise<string>) {
     reload: os.reload.handler(async () => ({ name: await reload() })),
     task: {
       show: os.task.show.handler(({ input }) => board.task(input.id)),
-      create: os.task.create.handler(({ input }) => board.createTask(input.title, input.description, input.status)),
+      create: os.task.create.handler(({ input }) =>
+        board.createTask(input.title, input.description, input.status, input.labels),
+      ),
       update: os.task.update.handler(({ input: { id, ...change } }) => board.updateTask(id, change)),
       delete: os.task.delete.handler(({ input }) => board.deleteTasks(input.ids)),
       assign: os.task.assign.handler(({ input }) => board.assignTask(input.id, input.sessions, input.thread)),

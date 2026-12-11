@@ -26,6 +26,11 @@ tasks:
     done:
       description: Finished.
       kind: completed
+  labels:
+    feature:
+      description: New functionality.
+    bug:
+      description: Something that doesn't work as intended.
 
 channels:
   general:

@@ -6,7 +6,7 @@ import { type PageNode, pageNode, pagesUnder } from "../pages.ts";
 import { theme } from "../theme.ts";
 import { sandboxesOf, sandboxState, sessionState, sessionsOf, tasksOf, threadsOf } from "./data.ts";
 import { type Column, renderFrame, type Scroll, scrollBy, scrollEnd, scrollTop } from "./frame.ts";
-import { colorAgents, SPINNER_INTERVAL_MS } from "./style.ts";
+import { colorNames, SPINNER_INTERVAL_MS } from "./style.ts";
 import { clamp } from "./text.ts";
 import { sessionDetail, sessionList } from "./views/agents.ts";
 import { threadDetail, threadList } from "./views/channels.ts";
@@ -380,7 +380,7 @@ export class App implements Component {
         for await (const board of await this.client.board(undefined, { signal })) {
           this.board = board;
           this.disconnected = false;
-          colorAgents(board.agents.map((agent) => agent.name));
+          colorNames(board);
           if (first) this.resetDetail();
           first = false;
           // Sections and items come and go (`board.yaml` changes on restart); keep the selection on ones that exist.

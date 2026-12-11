@@ -1,7 +1,15 @@
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import * as z from "zod";
-import { type Agent, type Channel, type Status, StatusKind, type Template, Thinking } from "./contract/index.ts";
+import {
+  type Agent,
+  type Channel,
+  type Label,
+  type Status,
+  StatusKind,
+  type Template,
+  Thinking,
+} from "./contract/index.ts";
 import { PAGE_PATH, PAGE_SCOPE } from "./pages.ts";
 
 const Name = z.string().regex(/^[a-z][a-z0-9-]*$/, "Use lowercase letters, digits and dashes");
@@ -28,6 +36,7 @@ const File = z.strictObject({
       statuses: z
         .record(Name, z.strictObject({ description: z.string().default(""), kind: StatusKind.default("todo") }))
         .optional(),
+      labels: z.record(Name, z.strictObject({ description: z.string().default("") })).optional(),
     })
     .default({}),
   channels: z
@@ -92,6 +101,7 @@ export interface Config {
   /** Absolute: the repository agents work on. */
   cwd: string;
   statuses: Status[];
+  labels: Label[];
   /** Always has `general`. */
   channels: Channel[];
   mcp: McpServer[];
@@ -157,6 +167,7 @@ export async function loadConfig(path: string): Promise<Config> {
     root,
     cwd: resolve(root, cwd),
     statuses: tasks.statuses ? named(tasks.statuses) : DEFAULT_STATUSES,
+    labels: named(tasks.labels ?? {}),
     channels: declared.some((channel) => channel.name === GENERAL.name) ? declared : [GENERAL, ...declared],
     mcp: named(mcp),
     templates,

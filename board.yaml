@@ -58,6 +58,13 @@ tasks:
     canceled:
       description: Won't be done.
       kind: canceled
+  labels:
+    feature:
+      description: New functionality.
+    bug:
+      description: Something that doesn't work as intended.
+    improvement:
+      description: Make existing functionality better.
 
 channels: # general is always there
   general:

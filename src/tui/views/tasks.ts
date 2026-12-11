@@ -2,21 +2,26 @@ import { Markdown, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui"
 import type { StatusKind, Task } from "../../contract/index.ts";
 import { theme } from "../../theme.ts";
 import { type Column, type Scroll, scrollArea } from "../frame.ts";
-import { author, markdownTheme, statusGlyph, textStyles } from "../style.ts";
-import { ago, spread } from "../text.ts";
+import { author, labelName, markdownTheme, statusGlyph, textStyles } from "../style.ts";
+import { ago, field, spread } from "../text.ts";
 import { listColumn, rowText } from "./list.ts";
 
-/** Tasks with one status: the status glyph, id, title, then the assignees, or the age when nobody has it. */
+/** Tasks with one status: glyph, id, title, labels, then assignee or age. */
 export function taskList(tasks: Task[], kind: StatusKind, selected: number, focused: boolean, status: string): Column {
   return listColumn(tasks, selected, focused, `No ${status} tasks`, (task, width) => {
     const title = kind === "canceled" ? theme.dim(task.title) : rowText(task.title);
     // Design: the assignee in their pastel; an unassigned task shows its age instead, so the column is never empty.
     // Tasks never show what the agent is doing; that lives in the session.
     const [first, ...more] = task.assignees;
-    const right = first
+    const who = first
       ? author(first) + (more.length ? theme.dim(` +${more.length}`) : "")
       : theme.dim(ago(task.updatedAt).padStart(3));
-    return spread(`${statusGlyph(kind)} ${theme.dim(task.id.padEnd(6))}${title}`, right, width);
+    const tags = truncateToWidth(labelText(task), Math.floor(width / 3), "…");
+    return spread(
+      `${statusGlyph(kind)} ${theme.dim(task.id.padEnd(6))}${title}`,
+      tags ? `${tags}  ${who}` : who,
+      width,
+    );
   });
 }
 
@@ -34,7 +39,8 @@ export function taskDetail({ task, kind, scroll, focused }: TaskDetail): Column 
     fill: (width, rows) => {
       if (!task) return [];
       const head = header(task, kind, width, focused);
-      const foot = ["", ...fields(task, width)];
+      const tags = task.labels.length ? [truncateToWidth(field("labels", labelText(task)), width, "…")] : [];
+      const foot = ["", ...tags, ...fields(task, width)];
       const description = (w: number) => ["", ...describe(task, w)];
       return [...head, ...scrollArea(description, width, rows - head.length - foot.length, scroll, focused), ...foot];
     },
@@ -78,4 +84,8 @@ function fields(task: Task, width: number): string[] {
   const line = who + sep + dates;
   if (visibleWidth(line) <= width) return [line];
   return [truncateToWidth(who, width, "…"), truncateToWidth(dates, width, "…")];
+}
+
+function labelText(task: Task): string {
+  return task.labels.map(labelName).join(theme.dim(", "));
 }

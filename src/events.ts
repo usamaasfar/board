@@ -32,6 +32,7 @@ const taskEvent = (task: Task, text: string): Event => ({ type: "notice", by: MA
 export function assigned(task: Task, thread?: string): Event {
   const facts = [
     `status ${task.status}`,
+    `labels ${task.labels.join(", ") || "(none)"}`,
     `assignees ${task.assignees.join(", ")}`,
     ...(thread ? [`thread ${thread}`] : []),
   ];
@@ -43,9 +44,12 @@ export function assigned(task: Task, thread?: string): Event {
 
 /** What changed from `before` to `task`, the new text in full; nothing when nothing did. */
 export function changed(before: Task, task: Task): Event | undefined {
+  const oldLabels = before.labels.join(", ");
+  const labels = task.labels.join(", ");
   const lines = [
     ...(task.title !== before.title ? [`Title: ${task.title}`] : []),
     ...(task.status !== before.status ? [`Status: ${before.status} → ${task.status}`] : []),
+    ...(labels !== oldLabels ? [`Labels: ${oldLabels || "(none)"} → ${labels || "(none)"}`] : []),
     ...(task.description !== before.description ? [`Description:\n${task.description}`] : []),
   ];
   return lines.length ? taskEvent(task, `changed the task.\n${lines.join("\n")}`) : undefined;
