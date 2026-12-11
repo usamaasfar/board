@@ -93,12 +93,24 @@ export class Board {
     const config = this.live.watch();
 
     for await (const _ of changes([state, graph, running, config], signal)) {
-      const { name, cwd, statuses, agents, channels, templates } = config.value;
+      const { name, cwd, statuses, labels, agents, channels, templates } = config.value;
       const { tasks, sessions, sandboxes, threads, pages } = state.value;
       const working = new Set(Object.values(graph.value.tasks).map((task) => task.conversationId as number));
       const busy = sessions.filter((session) => working.has(session.conversation)).map((session) => session.id);
       yield {
-        ...{ name, cwd, statuses, agents, channels, templates, tasks, sessions, sandboxes, threads, pages, busy },
+        name,
+        cwd,
+        statuses,
+        labels,
+        agents,
+        channels,
+        templates,
+        tasks,
+        sessions,
+        sandboxes,
+        threads,
+        pages,
+        busy,
         runningSandboxes: running.value,
       };
     }
@@ -115,7 +127,7 @@ export class Board {
     return findTask(await this.state(), this.taskId(id));
   }
 
-  async createTask(title: string, description: string, status?: string): Promise<Task> {
+  async createTask(title: string, description: string, status?: string, labels: string[] = []): Promise<Task> {
     return this.harness.commit(async (tx) => {
       const state = await tx.doc(StateDoc);
       const now = Date.now();
@@ -124,6 +136,7 @@ export class Board {
         title,
         description,
         status: status === undefined ? (this.config.statuses[0]?.name ?? "backlog") : this.status(status),
+        labels: this.taskLabels(labels),
         assignees: [],
         createdAt: now,
         updatedAt: now,
@@ -133,9 +146,13 @@ export class Board {
     }, this.context);
   }
 
-  /** Changes a task's title, description or status; its assignees hear what changed. */
-  async updateTask(id: string, change: Partial<Pick<Task, "title" | "description" | "status">>): Promise<Task> {
+  /** Changes a task's title, description, status or labels; its assignees hear what changed. */
+  async updateTask(
+    id: string,
+    change: Partial<Pick<Task, "title" | "description" | "status" | "labels">>,
+  ): Promise<Task> {
     if (change.status !== undefined) this.status(change.status);
+    if (change.labels !== undefined) change = { ...change, labels: this.taskLabels(change.labels) };
     const { task, event } = await this.harness.commit(async (tx) => {
       const task = findTask(await tx.doc(StateDoc), this.taskId(id));
       const before = copy(task);
@@ -760,6 +777,12 @@ export class Board {
   private status(status: string): string {
     if (!this.config.statuses.some((known) => known.name === status)) throw new BoardError(`No status "${status}".`);
     return status;
+  }
+
+  private taskLabels(labels: string[]): string[] {
+    for (const label of labels)
+      if (!this.config.labels.some((known) => known.name === label)) throw new BoardError(`No label "${label}".`);
+    return unique(labels).sort();
   }
 
   /** Runs `work` once the work queued before it is done. */

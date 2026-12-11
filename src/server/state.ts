@@ -12,31 +12,32 @@ export type State = {
   last: { task: number; sandbox: number; thread: number; sessions: Record<string, number> };
 };
 
-/** The state before version 5: 1 had no pages, 1 and 2 workspaces, 1 to 3 thread subscribers, all of them page links. */
-type Old = Omit<State, "sessions" | "sandboxes" | "pages" | "threads" | "last"> & {
+/** The fields that differ in older versions. */
+type Old = {
+  tasks: (Omit<Task, "labels"> & { labels?: string[] })[];
   sessions: (Session & { workspace?: string })[];
   sandboxes?: Sandbox[];
   pages?: (Page & { links?: string[] })[];
   threads: (Omit<Thread, "members"> & { subscribers?: string[]; members?: string[] })[];
   last: Omit<State["last"], "sandbox"> & { sandbox?: number; workspace?: number };
-  workspaces?: unknown;
 };
 
 export const StateDoc = defineDoc<State>({
   kind: "board.state",
-  version: 5,
+  version: 6,
   scope: "session",
   // 2 adds pages. 3 replaces workspaces with sandboxes: old workspaces are dropped, and their sessions keep their
   // transcripts but get no environment. 4 makes threads' subscribers their members. 5 stops storing page links.
+  // 6 adds task labels.
   migrate: (value) => {
-    const { sessions, sandboxes = [], pages = [], threads, last, workspaces: _, ...rest } = value as unknown as Old;
-    const { workspace: __, sandbox = 0, ...counters } = last;
+    const { tasks, sessions, sandboxes = [], pages = [], threads, last } = value as unknown as Old;
+    const { workspace: _, sandbox = 0, ...counters } = last;
     return {
-      ...rest,
-      sessions: sessions.map(({ workspace: ___, ...session }) => session),
+      tasks: tasks.map(({ labels = [], ...task }) => ({ ...task, labels })),
+      sessions: sessions.map(({ workspace: __, ...session }) => session),
       sandboxes,
       threads: threads.map(({ subscribers = [], members = subscribers, ...thread }) => ({ ...thread, members })),
-      pages: pages.map(({ links: ____, ...page }) => page),
+      pages: pages.map(({ links: ___, ...page }) => page),
       last: { ...counters, sandbox },
     };
   },

@@ -146,8 +146,8 @@ export class App implements Component {
         const tasks = tasksOf(board, section.status.name);
         const { kind } = section.status;
         return [
-          taskList(tasks, kind, this.item, listFocused, section.status.name),
-          taskDetail({ task: tasks[this.item], kind, scroll: this.scroll, focused }),
+          taskList(tasks, kind, this.item, listFocused, section.status.name, board.labels),
+          taskDetail({ task: tasks[this.item], kind, scroll: this.scroll, focused, labels: board.labels }),
         ];
       }
       case "channel": {

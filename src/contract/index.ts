@@ -51,6 +51,10 @@ export type StatusKind = z.infer<typeof StatusKind>;
 export const Status = z.object({ name: z.string(), description: z.string(), kind: StatusKind });
 export type Status = z.infer<typeof Status>;
 
+/** A task label, from `board.yaml`. */
+export const Label = z.object({ name: z.string(), description: z.string(), color: z.string().optional() });
+export type Label = z.infer<typeof Label>;
+
 /** A channel, from `board.yaml`. */
 export const Channel = z.object({ name: z.string(), description: z.string() });
 export type Channel = z.infer<typeof Channel>;
@@ -61,6 +65,8 @@ export const Task = z.object({
   title: z.string(),
   description: z.string(),
   status: z.string(),
+  /** Names, kept even when a label is removed from `board.yaml`. */
+  labels: z.array(z.string()),
   /** Sessions it was assigned to, in order: `frontender-1`. */
   assignees: z.array(z.string()),
   /** Epoch ms. */
@@ -177,6 +183,7 @@ export const Board = z.object({
   /** Absolute: the repository agents work on. */
   cwd: z.string(),
   statuses: z.array(Status),
+  labels: z.array(Label),
   agents: z.array(Agent),
   channels: z.array(Channel),
   templates: z.array(Template),
@@ -214,7 +221,14 @@ export const contract = {
     show: oc.input(id).output(Task),
     /** In the first status unless `status` names one. */
     create: oc
-      .input(z.object({ title: z.string().min(1), description: z.string().default(""), status: z.string().optional() }))
+      .input(
+        z.object({
+          title: z.string().min(1),
+          description: z.string().default(""),
+          status: z.string().optional(),
+          labels: z.array(z.string()).optional(),
+        }),
+      )
       .output(Task),
     /** Changes what's given; the assignees hear what changed. */
     update: oc
@@ -224,6 +238,7 @@ export const contract = {
           title: z.string().min(1).optional(),
           description: z.string().optional(),
           status: z.string().optional(),
+          labels: z.array(z.string()).optional(),
         }),
       )
       .output(Task),

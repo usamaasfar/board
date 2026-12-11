@@ -3,8 +3,9 @@ import type { Message, Page, Task, Thread } from "./contract/index.ts";
 import type { PageNode } from "./pages.ts";
 
 export function taskLine(task: Task): string {
+  const labels = task.labels.length ? `  {${task.labels.join(", ")}}` : "";
   const assignees = task.assignees.length ? `  → ${task.assignees.join(", ")}` : "";
-  return `${task.id}  [${task.status}]  ${task.title}${assignees}`;
+  return `${task.id}  [${task.status}]${labels}  ${task.title}${assignees}`;
 }
 
 /** A task in full. */
@@ -12,6 +13,7 @@ export function taskCard(task: Task): string {
   const lines = [
     `${task.id}  ${task.title}`,
     `status     ${task.status}`,
+    `labels     ${task.labels.join(", ") || "(none)"}`,
     `assignees  ${task.assignees.join(", ") || "nobody"}`,
   ];
   return [...lines, ...(task.description ? ["", task.description] : [])].join("\n");
