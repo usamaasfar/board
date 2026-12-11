@@ -36,18 +36,7 @@ const File = z.strictObject({
       statuses: z
         .record(Name, z.strictObject({ description: z.string().default(""), kind: StatusKind.default("todo") }))
         .optional(),
-      labels: z
-        .record(
-          Name,
-          z.strictObject({
-            description: z.string().default(""),
-            color: z
-              .string()
-              .regex(/^#[0-9a-f]{6}$/i, "Use a hex RGB color, like #eda5bc")
-              .optional(),
-          }),
-        )
-        .optional(),
+      labels: z.record(Name, z.strictObject({ description: z.string().default("") })).optional(),
     })
     .default({}),
   channels: z

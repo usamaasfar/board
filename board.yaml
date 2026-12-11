@@ -61,13 +61,10 @@ tasks:
   labels:
     feature:
       description: New functionality.
-      color: "#a8c5f5"
     bug:
       description: Something that doesn't work as intended.
-      color: "#eda5bc"
     improvement:
       description: Make existing functionality better.
-      color: "#bbe3cf"
 
 channels: # general is always there
   general:

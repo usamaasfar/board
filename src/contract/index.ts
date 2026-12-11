@@ -52,7 +52,7 @@ export const Status = z.object({ name: z.string(), description: z.string(), kind
 export type Status = z.infer<typeof Status>;
 
 /** A task label, from `board.yaml`. */
-export const Label = z.object({ name: z.string(), description: z.string(), color: z.string().optional() });
+export const Label = z.object({ name: z.string(), description: z.string() });
 export type Label = z.infer<typeof Label>;
 
 /** A channel, from `board.yaml`. */

@@ -1,20 +1,13 @@
-import { Markdown, parseColor, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import type { Label, StatusKind, Task } from "../../contract/index.ts";
-import { paint, theme } from "../../theme.ts";
+import { Markdown, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import type { StatusKind, Task } from "../../contract/index.ts";
+import { theme } from "../../theme.ts";
 import { type Column, type Scroll, scrollArea } from "../frame.ts";
-import { author, markdownTheme, statusGlyph, textStyles } from "../style.ts";
+import { author, labelName, markdownTheme, statusGlyph, textStyles } from "../style.ts";
 import { ago, field, spread } from "../text.ts";
 import { listColumn, rowText } from "./list.ts";
 
 /** Tasks with one status: glyph, id, title, labels, then assignee or age. */
-export function taskList(
-  tasks: Task[],
-  kind: StatusKind,
-  selected: number,
-  focused: boolean,
-  status: string,
-  labels: Label[],
-): Column {
+export function taskList(tasks: Task[], kind: StatusKind, selected: number, focused: boolean, status: string): Column {
   return listColumn(tasks, selected, focused, `No ${status} tasks`, (task, width) => {
     const title = kind === "canceled" ? theme.dim(task.title) : rowText(task.title);
     // Design: the assignee in their pastel; an unassigned task shows its age instead, so the column is never empty.
@@ -23,7 +16,7 @@ export function taskList(
     const who = first
       ? author(first) + (more.length ? theme.dim(` +${more.length}`) : "")
       : theme.dim(ago(task.updatedAt).padStart(3));
-    const tags = truncateToWidth(labelText(task, labels), Math.floor(width / 3), "…");
+    const tags = truncateToWidth(labelText(task), Math.floor(width / 3), "…");
     return spread(
       `${statusGlyph(kind)} ${theme.dim(task.id.padEnd(6))}${title}`,
       tags ? `${tags}  ${who}` : who,
@@ -34,20 +27,19 @@ export function taskList(
 
 export interface TaskDetail {
   task?: Task;
-  labels: Label[];
   kind: StatusKind;
   scroll: Scroll;
   focused: boolean;
 }
 
 /** A task as a page: id and status, the title, the description scrolling, and its fields on the bottom edge. */
-export function taskDetail({ task, labels, kind, scroll, focused }: TaskDetail): Column {
+export function taskDetail({ task, kind, scroll, focused }: TaskDetail): Column {
   return {
     width: 0,
     fill: (width, rows) => {
       if (!task) return [];
       const head = header(task, kind, width, focused);
-      const tags = task.labels.length ? [truncateToWidth(field("labels", labelText(task, labels)), width, "…")] : [];
+      const tags = task.labels.length ? [truncateToWidth(field("labels", labelText(task)), width, "…")] : [];
       const foot = ["", ...tags, ...fields(task, width)];
       const description = (w: number) => ["", ...describe(task, w)];
       return [...head, ...scrollArea(description, width, rows - head.length - foot.length, scroll, focused), ...foot];
@@ -94,11 +86,6 @@ function fields(task: Task, width: number): string[] {
   return [truncateToWidth(who, width, "…"), truncateToWidth(dates, width, "…")];
 }
 
-function labelText(task: Task, labels: Label[]): string {
-  return task.labels
-    .map((name) => {
-      const color = labels.find((label) => label.name === name)?.color;
-      return color ? paint({ fg: parseColor(color) })(name) : theme.dim(name);
-    })
-    .join(theme.dim(", "));
+function labelText(task: Task): string {
+  return task.labels.map(labelName).join(theme.dim(", "));
 }

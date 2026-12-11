@@ -29,7 +29,6 @@ tasks:
   labels:
     feature:
       description: New functionality.
-      color: "#a8c5f5"
     bug:
       description: Something that doesn't work as intended.
 

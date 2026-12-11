@@ -1,4 +1,4 @@
-/** The TUI's styling over the shared theme: status glyphs, agent colors, selection, markdown and the spinner. */
+/** The TUI's styling over the shared theme: status glyphs, agent and label colors, selection, markdown and the spinner. */
 import {
   type MarkdownTheme,
   parseColor,
@@ -6,7 +6,7 @@ import {
   styleText,
   truncateToWidth,
 } from "@earendil-works/pi-tui";
-import type { StatusKind } from "../contract/index.ts";
+import type { Board, StatusKind } from "../contract/index.ts";
 import { colorMode, paint, palette, theme } from "../theme.ts";
 
 /** A glyph and a color per status kind. Only the glyph is colored; the status name stays neutral. */
@@ -121,22 +121,28 @@ const PASTELS = [
   "okhsl(340 55% 82%)", // pink
 ].map((color) => parseColor(color));
 
-const agentColors = new Map<string, (typeof PASTELS)[number]>();
+type NameColors = Map<string, (typeof PASTELS)[number]>;
+let agentColors: NameColors = new Map();
+let labelColors: NameColors = new Map();
 
-/**
- * Gives each agent a pastel from its name: a hash picks one, so a name keeps its color with nothing to configure.
- * A name that lands on a taken pastel gets the next free one, in `board.yaml` order, so up to 8 agents never clash.
- */
-export function colorAgents(names: string[]): void {
-  agentColors.clear();
+/** Agents and task labels get pastels independently. */
+export function colorNames({ agents, labels }: Pick<Board, "agents" | "labels">): void {
+  agentColors = pastelsByName(agents);
+  labelColors = pastelsByName(labels);
+}
+
+/** A name's hash picks a pastel; if taken, use the next free one in `board.yaml` order. */
+function pastelsByName(names: { name: string }[]): NameColors {
+  const colors: NameColors = new Map();
   const taken = new Set<number>();
-  for (const name of names) {
+  for (const { name } of names) {
     let slot = hash(name) % PASTELS.length;
     while (taken.has(slot) && taken.size < PASTELS.length) slot = (slot + 1) % PASTELS.length;
     taken.add(slot);
     const color = PASTELS[slot];
-    if (color) agentColors.set(name, color);
+    if (color) colors.set(name, color);
   }
+  return colors;
 }
 
 /** `text` in the color of `name`: an agent or one of its sessions in the agent's pastel, the manager in white. */
@@ -144,6 +150,12 @@ export function author(name: string, text = name, bold = false): string {
   const color = agentColors.get(name.replace(/-\d+$/, ""));
   if (color) return styleText(text, { fg: color, bold }, colorMode);
   return bold ? theme.strong(text) : theme.text(text);
+}
+
+/** A task label in its pastel, or dim if it has been removed from `board.yaml`. */
+export function labelName(name: string): string {
+  const color = labelColors.get(name);
+  return color ? styleText(name, { fg: color }, colorMode) : theme.dim(name);
 }
 
 /** FNV-1a: small and stable across runs and machines. */
