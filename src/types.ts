@@ -1,6 +1,6 @@
 /** A workspace's data, shared by the server, the CLI and the TUI. */
 
-export type Thinking = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+type Thinking = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 /** The manager, or a hire from `board.yaml`. */
 export type Agent = {

@@ -51,7 +51,7 @@ export function managerExtension(workspace: () => Workspace) {
           "final answer comes back to you as [engineer-1]; review it, send it back, or bring in a reviewer. Sessions",
           "never talk to each other: you carry what one needs from another.",
           "",
-          "Everyone in the room works in its sandbox, on branch board/room-" + room.id + ". The coding agent lands it.",
+          `Everyone in the room works in its sandbox, on branch board/room-${room.id}. The coding agent lands it.`,
           `Hires: ${agents.map((agent) => `${agent.name} (${agent.role.trim().split("\n")[0]})`).join("; ") || "none"}.`,
           "",
           "The coding agent creates tasks and gives them to rooms; you move the status of your room's tasks as the work",

@@ -6,14 +6,6 @@ import type { Agent } from "./types.ts";
 /** Every built-in provider, signed in with board's and Pi's logins, or API keys from the environment. */
 export const loadModels = (): Models => builtinModels({ credentials: modelCredentials });
 
-let catalog: Models | undefined;
-
-/** How many tokens fit in a model's context, from pi-ai's catalog; `model` is `provider/model`. */
-export function contextWindow(model: string): number | undefined {
-  catalog ??= builtinModels();
-  return catalog.getModel(...splitModel(model))?.contextWindow;
-}
-
 /** `anthropic/claude-opus-5-5`: `["anthropic", "claude-opus-5-5"]`. */
 export function splitModel(model: string): [provider: string, id: string] {
   const slash = model.indexOf("/");
