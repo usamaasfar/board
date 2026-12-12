@@ -3,8 +3,8 @@ import { type Component, type KeyId, matchesKey, type TUI, truncateToWidth } fro
 import type { Client, ConversationView } from "../contract.ts";
 import { type PageNode, pageNode, pagesUnder } from "../pages.ts";
 import { theme } from "../theme.ts";
-import type { Agent, Board, Room, SandboxPath, Session } from "../types.ts";
-import { managerOf, sandboxState, sessionState, tasksOf } from "./data.ts";
+import type { Board, Room, SandboxPath, Session } from "../types.ts";
+import { managerOf, sandboxState, tasksOf } from "./data.ts";
 import { type Column, renderFrame, type Scroll, scrollBy, scrollEnd, scrollTop } from "./frame.ts";
 import { colorNames, SPINNER_INTERVAL_MS } from "./style.ts";
 import { clamp } from "./text.ts";

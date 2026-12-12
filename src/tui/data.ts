@@ -1,6 +1,6 @@
 /** What the views show, picked out of a board snapshot: the items of each section, and pages by path. */
 import { type PageNode, pageNode, SKILLS } from "../pages.ts";
-import type { Board, Page, Room, Session, StatusKind } from "../types.ts";
+import type { Board, Page, Room, Session } from "../types.ts";
 
 export function tasksOf(board: Board, status: string) {
   return board.tasks.filter((task) => task.status === status);
@@ -31,29 +31,6 @@ export function sandboxState(board: Board, room: Room): SandboxState {
     busy: roomBusy(board, room),
     sessions,
   };
-}
-
-/** What the session list and title need besides the session: whether it runs, and its room's open tasks. */
-export interface SessionState {
-  busy: boolean;
-  tasks: string[];
-}
-
-const CLOSED: ReadonlySet<StatusKind> = new Set(["completed", "canceled"]);
-
-/** A task's room's open tasks, for one of its sessions. */
-function openTasks(board: Board, room: number): string[] {
-  const kinds = new Map(board.statuses.map((status) => [status.name, status.kind]));
-  return board.tasks
-    .filter((task) => {
-      const kind = kinds.get(task.status);
-      return task.room === room && !(kind && CLOSED.has(kind));
-    })
-    .map((task) => task.id);
-}
-
-export function sessionState(board: Board, session: Session): SessionState {
-  return { busy: board.busy.includes(session.id), tasks: openTasks(board, session.room) };
 }
 
 /** The nodes above `path`, from the top: `design`, `design/product` for `design/product/roadmap`. */
