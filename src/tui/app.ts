@@ -8,13 +8,11 @@ import { managerOf, sandboxState, sessionState, tasksOf } from "./data.ts";
 import { type Column, renderFrame, type Scroll, scrollBy, scrollEnd, scrollTop } from "./frame.ts";
 import { colorNames, SPINNER_INTERVAL_MS } from "./style.ts";
 import { clamp } from "./text.ts";
-import { sessionDetail, sessionList } from "./views/agents.ts";
 import { pageDetail, pageList } from "./views/pages.ts";
 import { roomDetail } from "./views/rooms.ts";
 import { type Explorer, explorer, explorerPath, sandboxDetail, sandboxList } from "./views/sandboxes.ts";
 import { type Section, sections, sidebarColumn } from "./views/sidebar.ts";
 import { taskDetail, taskList } from "./views/tasks.ts";
-import type { TranscriptOptions } from "./views/transcript.ts";
 
 /** The sidebar, the middle list, or the detail on the right. */
 type Focus = "sidebar" | "list" | "detail";
@@ -48,7 +46,6 @@ export class App implements Component {
   /** The detail's scrolling part. */
   private scroll: Scroll = scrollEnd();
   private files: Explorer = explorer();
-  private readonly options: TranscriptOptions = { expanded: false, thinking: false };
   private followed: Followed | undefined;
   private readonly connection = new AbortController();
   private ticker?: ReturnType<typeof setInterval>;
@@ -88,9 +85,10 @@ export class App implements Component {
     const sidebarWidth = Math.floor(left * 0.4) - 2;
     const listWidth = left - sidebarWidth - 3;
     const sidebar = sidebarColumn(board, sections(board), this.section, this.focus === "sidebar", sidebarWidth);
+    // A room has no list: its conversation takes the list's place too.
     const [list, detail] = this.columns(board, section);
     const frame = renderFrame(
-      [sidebar, { ...list, width: listWidth } as Column, detail as Column],
+      detail ? [sidebar, { ...list, width: listWidth } as Column, detail] : [sidebar, list as Column],
       width,
       this.tui.terminal.rows - 1,
       {
@@ -119,8 +117,6 @@ export class App implements Component {
     else if (is("right", "l", "enter")) this.forward();
     else if (is("left", "h", "escape")) this.back();
     else if (is("tab")) this.focus = this.nextFocus();
-    else if (is("e")) this.options.expanded = !this.options.expanded;
-    else if (is("t")) this.options.thinking = !this.options.thinking;
     else return;
     this.followSelected();
     this.tui.requestRender();
@@ -143,28 +139,9 @@ export class App implements Component {
           taskDetail({ task: tasks[this.item], kind, scroll: this.scroll, focused }),
         ];
       }
-      case "room": {
-        // Design: a room is its manager's conversation; the list holds the sessions of the agents it runs. On the room
-        // in the sidebar, or with no session, the right shows the room; a selected session shows its transcript.
-        const sessions = this.people(section.room);
-        const session = this.focus === "sidebar" ? undefined : sessions[this.item];
-        const state = (s: Session) => sessionState(board, s);
-        const list = sessionList(sessions, state, this.focus === "sidebar" ? -1 : this.item, listFocused);
-        if (!session) return [list, this.roomColumn(section.room, followed, unavailable, focused)];
-        return [
-          list,
-          sessionDetail({
-            agent: board.agents.find((agent) => agent.name === session.agent) as Agent,
-            session,
-            state: state(session),
-            view: followed?.value as ConversationView | undefined,
-            unavailable,
-            options: this.options,
-            scroll: this.scroll,
-            focused,
-          }),
-        ];
-      }
+      case "room":
+        // Design: no list for a room; the right is its manager's conversation. Agents' sessions aren't shown for now.
+        return [this.roomColumn(section.room, followed, unavailable, focused)];
       case "page":
         return [
           pageList(this.pageNodes(), this.item, listFocused),
@@ -208,17 +185,6 @@ export class App implements Component {
   private keys(section: Section): string {
     const key = (k: string, label: string) => `${theme.muted(k)} ${theme.dim(label)}`;
     const keys: string[] = [];
-    const transcript =
-      section.kind === "room" &&
-      this.target()?.kind === "session" &&
-      this.focus !== "sidebar" &&
-      this.people(section.room).length > 0;
-    const toggles = transcript
-      ? [
-          key("e", `${this.options.expanded ? "Collapse" : "Expand"} output`),
-          key("t", `${this.options.thinking ? "Hide" : "Show"} thinking`),
-        ]
-      : [];
     if (this.focus === "sidebar") keys.push(key("↑↓", "Select"), key("→", "Open"));
     else if (this.focus === "list") {
       const page = section.kind === "page" ? this.pageNodes()[this.item] : undefined;
@@ -226,7 +192,7 @@ export class App implements Component {
       keys.push(key("↑↓", "Select"));
       if (this.hasDetail()) keys.push(key("→", open));
       if (this.selectedTask()?.room !== undefined) keys.push(key("⏎", "Open room"));
-      keys.push(...toggles, key("←", this.inside.length ? "Up" : "Back"));
+      keys.push(key("←", this.inside.length ? "Up" : "Back"));
     } else if (section.kind === "sandbox" && !this.files.open) {
       const entry = this.entries()[this.files.item];
       keys.push(key("↑↓", "Select"));
@@ -234,7 +200,7 @@ export class App implements Component {
       keys.push(key("←", this.files.folders.length ? "Up" : "Back"));
     } else {
       keys.push(key("↑↓", "Scroll"));
-      keys.push(...toggles, key("←", this.files.open ? "Close" : "Back"));
+      keys.push(key("←", this.files.open ? "Close" : "Back"));
     }
     return [...keys, key("q", "Quit")].join(theme.dim(" · "));
   }
@@ -264,7 +230,8 @@ export class App implements Component {
    * a folder of a sandbox opens, and so does a file, to read; anything else focuses the detail, to scroll.
    */
   private forward(): void {
-    if (this.focus === "sidebar") this.focus = "list";
+    // A room has no list: → goes straight to its conversation.
+    if (this.focus === "sidebar") this.focus = this.current()?.kind === "room" ? "detail" : "list";
     else if (this.focus === "detail" && this.current()?.kind === "sandbox" && !this.files.open) {
       const entry = this.entries()[this.files.item];
       if (entry?.kind === "folder") {
@@ -290,7 +257,7 @@ export class App implements Component {
     else if (this.focus === "detail" && ex.folders.length) {
       ex.folders.pop();
       ex.item = ex.cameFrom.pop() ?? 0;
-    } else if (this.focus === "detail") this.focus = "list";
+    } else if (this.focus === "detail") this.focus = this.current()?.kind === "room" ? "sidebar" : "list";
     else if (this.focus === "list" && this.inside.length) {
       this.item = this.inside.pop()?.item ?? 0;
       this.resetDetail();
@@ -299,7 +266,7 @@ export class App implements Component {
 
   /** Tab goes round the columns, through the detail when something is selected. */
   private nextFocus(): Focus {
-    const order: Focus[] = ["sidebar", "list"];
+    const order: Focus[] = this.current()?.kind === "room" ? ["sidebar"] : ["sidebar", "list"];
     if (this.hasDetail()) order.push("detail");
     return order[(order.indexOf(this.focus) + 1) % order.length] ?? "sidebar";
   }
@@ -357,7 +324,7 @@ export class App implements Component {
       case "status":
         return tasksOf(this.board, section.status.name);
       case "room":
-        return this.people(section.room);
+        return [];
       case "page":
         return this.pageNodes();
       case "sandbox":
@@ -482,11 +449,8 @@ export class App implements Component {
     const section = this.current();
     if (!this.board || !section) return undefined;
     switch (section.kind) {
-      case "room": {
-        // The room's manager while the room is selected in the sidebar or has no sessions; else the selected session.
-        const session = this.focus === "sidebar" ? undefined : this.people(section.room)[this.item];
-        return { kind: "session", id: session?.id ?? managerOf(section.room) };
-      }
+      case "room":
+        return { kind: "session", id: managerOf(section.room) };
       case "page": {
         const page = this.selectedPage()?.page;
         return page && { kind: "page", id: page.path };

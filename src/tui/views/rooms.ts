@@ -1,4 +1,4 @@
-import { Markdown } from "@earendil-works/pi-tui";
+import { Markdown, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { ConversationView } from "../../contract.ts";
 import { theme } from "../../theme.ts";
 import { roomMessage } from "../../transcript.ts";
@@ -38,7 +38,7 @@ export function roomDetail(
 
 /**
  * Messages like Slack: every author as `◆ name  time`, a few minutes of one author under one header, and a divider
- * between days.
+ * between days. The coding agent's own messages (`user`) have no header.
  */
 function conversation(messages: Message[], width: number): string[] {
   const lines: string[] = [];
@@ -50,6 +50,11 @@ function conversation(messages: Message[], width: number): string[] {
     if (newDay) {
       if (prev) lines.push("");
       lines.push(dayDivider(message.at, width));
+    }
+    if (message.from === "user") {
+      if (prev || newDay) lines.push("");
+      lines.push(...userText(message, width));
+      return;
     }
     const grouped = !newDay && prev?.from === message.from && message.at - prev.at < GROUP_MS;
     if (!grouped) {
@@ -93,4 +98,19 @@ function messageText(message: Message, width: number): string[] {
   }
   // Mentions are colored after wrapping, so a color never splits across lines; gray resumes after each.
   return text.render(width).map((line) => line.replace(/@[\w-]+/g, (at) => author(at.slice(1), at, true) + MUTED_OPEN));
+}
+
+/**
+ * Design: the user's messages (the coding agent's, and the task notes that reach the manager as theirs) have no `◆ user`
+ * header: they sit behind a `┃` bar, their time dim at the right of the first line.
+ */
+function userText(message: Message, width: number): string[] {
+  const bar = theme.dim("┃ ");
+  const time = theme.dim(clock(message.at));
+  // Every line keeps the bar, blank ones too, so one message reads as one.
+  return message.text
+    .trim()
+    .split("\n")
+    .flatMap((line) => (line.trim() ? wrapTextWithAnsi(line, width - 2 - visibleWidth(time) - 2) : [""]))
+    .map((line, i) => (i ? bar + theme.text(line) : spread(bar + theme.text(line), time, width)));
 }
