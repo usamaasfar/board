@@ -1,10 +1,10 @@
 import { pageNode, pagesUnder } from "../../pages.ts";
 import { theme } from "../../theme.ts";
 import type { Board, Room, Status } from "../../types.ts";
-import { isSkill, managerOf, sandboxState, tasksOf } from "../data.ts";
+import { isSkill, managerOf, tasksOf } from "../data.ts";
 import type { Column } from "../frame.ts";
 import { inView } from "../frame.ts";
-import { icons, invert, sandboxIcon, statusGlyph } from "../style.ts";
+import { icons, invert, statusGlyph } from "../style.ts";
 import { spread } from "../text.ts";
 
 /** One sidebar entry, and what opens when it's selected. */
@@ -13,10 +13,9 @@ export type Section =
   | { kind: "rooms" }
   | { kind: "room"; room: Room }
   | { kind: "status"; status: Status }
-  | { kind: "page"; path: string }
-  | { kind: "sandbox" };
+  | { kind: "page"; path: string };
 
-const GROUPS: Record<Exclude<Section["kind"], "sandbox" | "rooms" | "room">, string> = {
+const GROUPS: Record<Exclude<Section["kind"], "rooms" | "room">, string> = {
   status: "Tasks",
   page: "Pages",
 };
@@ -25,29 +24,24 @@ export function sections(board: Board): Section[] {
   return [
     { kind: "rooms" as const },
     // Design: Rooms, Tasks, Pages, in this order: where the work is, what it is, what they know. Agents work inside
-    // rooms, so they show there. Every open room, newest first; closed ones leave. The sandbox is pinned to the bottom.
+    // rooms, so they show there. Every open room, newest first; closed ones leave.
     ...board.rooms
       .filter((room) => !room.closedAt)
       .toReversed()
       .map((room) => ({ kind: "room" as const, room })),
     ...board.statuses.map((status) => ({ kind: "status" as const, status })),
     ...pagesUnder(board.pages).map(({ path }) => ({ kind: "page" as const, path })),
-    { kind: "sandbox" as const },
   ];
 }
 
 /**
- * Rooms, task statuses, agents and top-level pages, each group under a bold label, every child starting in the same
- * column; the sandbox pinned to the bottom edge. No spinners: `◆` marks a room or an agent at work, and the sandbox
- * square turns.
+ * Rooms, task statuses and top-level pages, each under a bold label.
  */
 export function sidebarColumn(board: Board, all: Section[], selected: number, focused: boolean, width: number): Column {
   const top: string[] = [];
-  const bottom: string[] = [];
   let selectedLine = 0;
   all.forEach((section, i) => {
-    // Design: the sandbox is one row, `Sandbox`, pinned to the bottom, without a label, a count or a rule above.
-    const lines = section.kind === "sandbox" ? bottom : top;
+    const lines = top;
     // Design: the Rooms header is itself a row, selectable like the rooms under it: it lists every room.
     if (section.kind === "rooms") {
       const line = spread(theme.strong("Rooms"), "", width);
@@ -55,7 +49,7 @@ export function sidebarColumn(board: Board, all: Section[], selected: number, fo
       lines.push(i === selected && focused ? invert(line, width) : line);
       return;
     }
-    if (section.kind !== "sandbox" && section.kind !== "room" && all[i - 1]?.kind !== section.kind) {
+    if (section.kind !== "room" && all[i - 1]?.kind !== section.kind) {
       // Design: one blank line between groups, none above the first; no rules or boxes around groups.
       if (lines.length) lines.push("");
       // Design: the label sits in the `›` column (column 0), so its children read as indented under it. Labels are
@@ -66,17 +60,12 @@ export function sidebarColumn(board: Board, all: Section[], selected: number, fo
     // Design: every child starts in the same column (2): icons are part of the name, never a separate gutter.
     // `›` marks the selection everywhere; the row is inverted only while the sidebar has focus.
     const line = spread(`${i === selected ? "›" : " "} ${name}`, count, width);
-    if (i === selected && section.kind !== "sandbox") selectedLine = lines.length;
+    if (i === selected) selectedLine = lines.length;
     lines.push(i === selected && focused ? invert(line, width) : line);
   });
   return {
     width,
-    // The groups above scroll to keep the selection in view; the sandboxes group stays on the bottom edge.
-    fill: (_, rows) => {
-      const room = Math.max(0, rows - bottom.length);
-      const shown = inView(top, selectedLine, room);
-      return [...shown, ...Array<string>(room - shown.length).fill(""), ...bottom];
-    },
+    fill: (_, rows) => inView(top, selectedLine, rows),
   };
 }
 
@@ -105,19 +94,6 @@ function describe(board: Board, section: Exclude<Section, { kind: "rooms" }>): {
       const node = pageNode(board.pages, section.path);
       const icon = theme.dim(isSkill(node.path) ? icons.skill : icons.page);
       return { name: `${icon} ${theme.text(node.title.toLowerCase())}`, count: count(node.below) };
-    }
-    case "sandbox": {
-      // Design: `◧` (white) when any room's sandbox runs, turning while someone works in one; `□` (dim) otherwise.
-      // No count: how many run is in the status bar.
-      const own = board.rooms
-        .filter((room) => board.sandboxes.some((sandbox) => sandbox.room === room.id))
-        .map((room) => sandboxState(board, room));
-      const running = own.filter((state) => state.running).length;
-      const icon = sandboxIcon(
-        running > 0,
-        own.some((state) => state.running && state.busy),
-      );
-      return { name: `${icon} ${label("Sandbox", !own.length)}`, count: "" };
     }
   }
 }

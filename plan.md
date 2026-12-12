@@ -41,16 +41,17 @@ human <-> coding agent <-(MCP)-> manager <-> agents
     replies; `after`/`before` are ages (`30s`, `5m`, `2h`, `3d`). No message ids.
   - `room_send({ workspace, room, message })`; to a closed room it opens it again, the manager told so.
   - `room_close({ workspace, room })`: stops everyone in it, brings its work to `board/room-<n>`, gives back the
-    sandbox; it leaves `view` and the TUI.
+    sandbox; it leaves `view` and the open rooms list.
+  - `sandbox_pull` and `sandbox_push` sync with a local branch explicitly named by the caller. `room_read` does not sync.
   - `task_create`, `task_update` (title, description, status, room; `room: 0` takes it off), `task_delete`.
 - **TUI** (`board open` shows it): view only. It is the user's design from before the rewrite (every `// Design:`
   comment stands). Never replace it; change only what the user asks. Sidebar: Rooms (every open room as `#n title`,
-  its count how many in it run), Tasks, Pages, and `Sandbox` pinned at the bottom (no count, no rule). Selecting the
+  its count how many in it run), Tasks and Pages. Selecting the
   Rooms header lists all rooms, including closed ones, on the right. Open a row to read its conversation. A room has no
   list: the rest of the screen is its manager's conversation; the user's messages sit behind a `┃` bar with no
-  header, everyone else's under `◆ name  time`. Agents' sessions aren't shown for now. Tasks and Sandbox keep
+  header, everyone else's under `◆ name  time`. Agents' sessions aren't shown for now. Tasks and Pages keep
   sidebar, list and detail: two halves, the left half the sidebar (40%) and the list (60%). Status bar: Rooms, Tasks,
-  Sessions, Running, Sandboxes (running).
+  Sessions, Running, Active sandboxes.
 
 ## Architecture
 

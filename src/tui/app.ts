@@ -3,14 +3,13 @@ import { type Component, type KeyId, matchesKey, type TUI, truncateToWidth } fro
 import type { Client, ConversationView } from "../contract.ts";
 import { type PageNode, pageNode, pagesUnder } from "../pages.ts";
 import { theme } from "../theme.ts";
-import type { Board, Room, SandboxPath, Session } from "../types.ts";
-import { managerOf, sandboxState, tasksOf } from "./data.ts";
+import type { Board, Room, Session } from "../types.ts";
+import { managerOf, tasksOf } from "./data.ts";
 import { type Column, renderFrame, type Scroll, scrollBy, scrollEnd, scrollTop } from "./frame.ts";
 import { colorNames, SPINNER_INTERVAL_MS } from "./style.ts";
 import { clamp } from "./text.ts";
 import { pageDetail, pageList } from "./views/pages.ts";
 import { roomDetail, roomList } from "./views/rooms.ts";
-import { type Explorer, explorer, explorerPath, sandboxDetail, sandboxList } from "./views/sandboxes.ts";
 import { type Section, sections, sidebarColumn } from "./views/sidebar.ts";
 import { taskDetail, taskList } from "./views/tasks.ts";
 
@@ -21,17 +20,17 @@ type Focus = "sidebar" | "list" | "detail";
  * What the detail column follows live: a session's transcript, a room's manager (`manager-3`), a page's text or a
  * room's sandbox files.
  */
-type Target = { kind: "session" | "page"; id: string } | { kind: "sandbox"; room: number; path: string };
+type Target = { kind: "session" | "page"; id: string };
 
 interface Followed {
   target: Target;
-  value?: ConversationView | string | SandboxPath;
+  value?: ConversationView | string;
   unavailable?: boolean;
   stop: AbortController;
 }
 
 /**
- * The whole screen, view only. Follows the board, and the selected room, session, page or sandbox folder; owns what is
+ * The whole screen, view only. Follows the board, and the selected room or page; owns what is
  * selected and focused, and turns keys into changes of both.
  * Design: two halves. The left one is the sidebar (40%) and the list (60%); the right one, the selection in full.
  */
@@ -45,7 +44,6 @@ export class App implements Component {
   private inside: { path: string; item: number }[] = [];
   /** The detail's scrolling part. */
   private scroll: Scroll = scrollEnd();
-  private files: Explorer = explorer();
   private followed: Followed | undefined;
   private readonly connection = new AbortController();
   private ticker?: ReturnType<typeof setInterval>;
@@ -94,7 +92,7 @@ export class App implements Component {
       {
         title: `${theme.strong(board.name)} ${theme.dim("·")} ${theme.muted(board.cwd.replace(homedir(), "~"))}`,
         status: theme.dim(
-          `Rooms ${board.rooms.filter((room) => !room.closedAt).length} · Tasks ${board.tasks.length} · Sessions ${board.sessions.length} · Running ${board.busy.length} · Sandboxes ${board.runningSandboxes.length}`,
+          `Rooms ${board.rooms.filter((room) => !room.closedAt).length} · Tasks ${board.tasks.length} · Sessions ${board.sessions.length} · Running ${board.busy.length} · Active sandboxes ${board.runningSandboxes.length}`,
         ),
         dropFirst: this.focus !== "sidebar",
       },
@@ -154,23 +152,6 @@ export class App implements Component {
           pageList(this.pageNodes(), this.item, listFocused),
           pageDetail(this.selectedPage(), board.pages, followed?.value as string | undefined, this.scroll, focused),
         ];
-      case "sandbox": {
-        const sandboxes = this.sandboxes();
-        const sandbox = sandboxes[this.item];
-        const roomOf = (id: number) => board.rooms.find((room) => room.id === id) as Room;
-        return [
-          sandboxList(sandboxes, (s) => sandboxState(board, roomOf(s.room)), this.item, listFocused),
-          sandboxDetail({
-            sandbox,
-            template: board.sandbox,
-            state: sandbox && sandboxState(board, roomOf(sandbox.room)),
-            shown: followed?.value as SandboxPath | undefined,
-            unavailable,
-            explorer: this.files,
-            focused,
-          }),
-        ];
-      }
     }
   }
 
@@ -205,19 +186,14 @@ export class App implements Component {
     if (this.focus === "sidebar") keys.push(key("↑↓", "Select"), key("→", "Open"));
     else if (this.focus === "list") {
       const page = section.kind === "page" ? this.pageNodes()[this.item] : undefined;
-      const open = page?.below ? "Open" : section.kind === "sandbox" ? "Files" : "Read";
+      const open = page?.below ? "Open" : "Read";
       keys.push(key("↑↓", "Select"));
       if (this.hasDetail()) keys.push(key("→", open));
       if (this.selectedTask()?.room !== undefined) keys.push(key("⏎", "Open room"));
       keys.push(key("←", this.inside.length ? "Up" : "Back"));
-    } else if (section.kind === "sandbox" && !this.files.open) {
-      const entry = this.entries()[this.files.item];
-      keys.push(key("↑↓", "Select"));
-      if (entry) keys.push(key("→", entry.kind === "folder" ? "Open" : "Read"));
-      keys.push(key("←", this.files.folders.length ? "Up" : "Back"));
     } else {
       keys.push(key("↑↓", "Scroll"));
-      keys.push(key("←", this.files.open ? "Close" : "Back"));
+      keys.push(key("←", "Back"));
     }
     return [...keys, key("q", "Quit")].join(theme.dim(" · "));
   }
@@ -226,10 +202,7 @@ export class App implements Component {
 
   private move(step: number): void {
     const kind = this.current()?.kind;
-    if (this.focus === "detail" && kind === "sandbox" && !this.files.open)
-      this.files.item = clamp(this.files.item + step, this.entries().length);
-    else if (this.focus === "detail")
-      scrollBy(this.files.open ? this.files.scroll : this.scroll, step, kind === "room" || kind === "rooms");
+    if (this.focus === "detail") scrollBy(this.scroll, step, kind === "room" || kind === "rooms");
     else if (this.focus === "sidebar" && this.board) {
       this.section = clamp(this.section + step, sections(this.board).length);
       this.item = 0;
@@ -244,22 +217,12 @@ export class App implements Component {
 
   /**
    * `→`: from the sidebar to the list; from a row to what it opens. A page with pages under it goes down a level;
-   * a folder of a sandbox opens, and so does a file, to read; anything else focuses the detail, to scroll.
+   * anything else focuses the detail, to scroll.
    */
   private forward(): void {
     // A room has no list: → goes straight to its conversation.
     if (this.focus === "sidebar") this.focus = this.current()?.kind === "room" ? "detail" : "list";
-    else if (this.focus === "detail" && this.current()?.kind === "sandbox" && !this.files.open) {
-      const entry = this.entries()[this.files.item];
-      if (entry?.kind === "folder") {
-        this.files.folders.push(entry.name);
-        this.files.cameFrom.push(this.files.item);
-        this.files.item = 0;
-      } else if (entry) {
-        this.files.open = entry.name;
-        this.files.scroll = scrollTop();
-      }
-    } else if (this.focus !== "list") return;
+    else if (this.focus !== "list") return;
     else if (this.pageNodes()[this.item]?.below) {
       this.inside.push({ path: this.pageNodes()[this.item]?.path ?? "", item: this.item });
       this.item = 0;
@@ -269,12 +232,7 @@ export class App implements Component {
 
   /** `←`: closes a file, goes up a folder or a level of pages, else back a column. */
   private back(): void {
-    const ex = this.files;
-    if (this.focus === "detail" && ex.open) ex.open = undefined;
-    else if (this.focus === "detail" && ex.folders.length) {
-      ex.folders.pop();
-      ex.item = ex.cameFrom.pop() ?? 0;
-    } else if (this.focus === "detail") this.focus = this.current()?.kind === "room" ? "sidebar" : "list";
+    if (this.focus === "detail") this.focus = this.current()?.kind === "room" ? "sidebar" : "list";
     else if (this.focus === "list" && this.inside.length) {
       this.item = this.inside.pop()?.item ?? 0;
       this.resetDetail();
@@ -308,16 +266,6 @@ export class App implements Component {
     return this.board?.sessions.filter((session) => session.room === room.id) ?? [];
   }
 
-  /** Every room's sandbox, running first, then stopped, each newest first. */
-  private sandboxes() {
-    const board = this.board;
-    if (!board) return [];
-    const running = (id: string) => board.runningSandboxes.includes(id);
-    return board.sandboxes.toSorted(
-      (a, b) => Number(running(b.id)) - Number(running(a.id)) || b.createdAt - a.createdAt,
-    );
-  }
-
   /** Whether the right has something to focus: a room, session, task, page or sandbox is selected. */
   private hasDetail(): boolean {
     return Boolean(this.selectedTask() || this.target());
@@ -325,12 +273,11 @@ export class App implements Component {
 
   /**
    * A new selection starts at the top, or at the newest line for transcripts and rooms, which follow it until
-   * scrolled up. A sandbox's files start at its top folder.
+   * scrolled up.
    */
   private resetDetail(): void {
     const kind = this.current()?.kind;
     this.scroll = kind === "room" || kind === "rooms" ? scrollEnd() : scrollTop();
-    this.files = explorer();
   }
 
   // ── selection ──────────────────────────────────────────────────────────────
@@ -351,8 +298,6 @@ export class App implements Component {
         return [];
       case "page":
         return this.pageNodes();
-      case "sandbox":
-        return this.sandboxes();
     }
   }
 
@@ -384,12 +329,6 @@ export class App implements Component {
     if (!this.board || !inside) return undefined;
     const nodes = this.pageNodes();
     return nodes.length ? nodes[this.item] : pageNode(this.board.pages, inside);
-  }
-
-  /** The entries of the sandbox folder the explorer is in, once read. */
-  private entries() {
-    const shown = this.live()?.value as SandboxPath | undefined;
-    return this.current()?.kind === "sandbox" && shown?.kind === "folder" ? shown.entries : [];
   }
 
   // ── live data ──────────────────────────────────────────────────────────────
@@ -463,12 +402,10 @@ export class App implements Component {
         return this.client.session({ workspace, id: target.id }, options);
       case "page":
         return this.client.page({ workspace, path: target.id }, options);
-      case "sandbox":
-        return this.client.sandbox({ workspace, room: target.room, path: target.path }, options);
     }
   }
 
-  /** The selected room's manager, session, page, or the folder or file of the selected sandbox. */
+  /** The selected room's manager or page. */
   private target(): Target | undefined {
     const section = this.current();
     if (!this.board || !section) return undefined;
@@ -482,10 +419,6 @@ export class App implements Component {
       case "page": {
         const page = this.selectedPage()?.page;
         return page && { kind: "page", id: page.path };
-      }
-      case "sandbox": {
-        const sandbox = this.sandboxes()[this.item];
-        return sandbox && { kind: "sandbox", room: sandbox.room, path: explorerPath(this.files) };
       }
       case "status":
         return undefined;
