@@ -90,7 +90,7 @@ export class App implements Component {
       width,
       this.tui.terminal.rows - 1,
       {
-        title: `${theme.strong(`${board.name.charAt(0).toUpperCase()}${board.name.slice(1)}'s Board`)} ${theme.dim("·")} ${theme.muted(board.cwd.replace(homedir(), "~"))}`,
+        title: `${theme.strong(`${board.name.charAt(0).toUpperCase()}${board.name.slice(1)}`)} ${theme.dim("·")} ${theme.muted(board.cwd.replace(homedir(), "~"))}`,
         status: theme.dim(
           `Rooms ${board.rooms.filter((room) => !room.closedAt).length} · Tasks ${board.tasks.length} · Sessions ${board.sessions.length} · Running ${board.busy.length} · Active sandboxes ${board.runningSandboxes.length}`,
         ),
