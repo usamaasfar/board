@@ -39,19 +39,30 @@ export function renderFrame(all: Column[], width: number, height: number, option
   const cells = columns.map((column, i) => visibleLines(column, widths[i] ?? 0, rows));
 
   const rule = (join: string) => widths.map((w) => "─".repeat(w + 2)).join(join);
-  const body = Array.from(
-    { length: rows },
-    (_, row) =>
-      theme.line("│ ") +
-      cells.map((lines, i) => truncateToWidth(lines[row] ?? "", widths[i] ?? 0, "…", true)).join(theme.line(" │ ")) +
-      theme.line(" │"),
-  );
+  const last = cells.length - 1;
+  const body = Array.from({ length: rows }, (_, row) => {
+    // A last-column row that is `RULE` runs edge to edge, joined to the divider and the border: `├────┤`.
+    const ruled = cells[last]?.[row] === RULE;
+    const cell = (lines: string[], i: number) =>
+      i === last && ruled ? "" : truncateToWidth(lines[row] ?? "", widths[i] ?? 0, "…", true);
+    const before = cells.map(cell).slice(0, last);
+    if (!ruled) return theme.line("│ ") + cells.map(cell).join(theme.line(" │ ")) + theme.line(" │");
+    const start = before.length
+      ? theme.line("│ ") + before.join(theme.line(" │ ")) + theme.line(" ├")
+      : theme.line("├");
+    return start + theme.line(`${"─".repeat((widths[last] ?? 0) + 2)}┤`);
+  });
+  const top = `╭${rule("┬")}╮`;
+  const bottom = `╰${rule("┴")}╯`;
   return [
-    overlay(`╭${rule("┬")}╮`, ` ${options.title} `, "start"),
+    options.title ? overlay(top, ` ${options.title} `, "start") : theme.line(top),
     ...body,
-    overlay(`╰${rule("┴")}╯`, ` ${options.status} `, "end"),
+    options.status ? overlay(bottom, ` ${options.status} `, "end") : theme.line(bottom),
   ];
 }
+
+/** A line a column returns to be drawn as a rule across it, joined to the frame on both sides. */
+export const RULE = "\0rule";
 
 /** Each column takes its width and a divider; the box adds a border on each side. */
 function fitting(all: Column[], width: number, dropFirst: boolean): Column[] {
@@ -74,7 +85,7 @@ export function inView(lines: string[], line: number, rows: number): string[] {
 }
 
 /**
- * Where a part of a column is scrolled: a line, or `end` to follow the newest one, as transcripts and threads do
+ * Where a part of a column is scrolled: a line, or `end` to follow the newest one, as transcripts do
  * until scrolled up. `max` is set on render, so keys stay in range.
  */
 export interface Scroll {

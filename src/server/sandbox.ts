@@ -1,9 +1,12 @@
 import { createHash } from "node:crypto";
 import type { NativeWatch } from "@earendil-works/chord/watch";
 import { SandboxNotFoundError, Sandbox as Vm } from "microsandbox";
-import type { Exec, Sandbox, Template } from "../contract/index.ts";
+import type { Sandbox, Template } from "../contract/index.ts";
 import { BoardError } from "./errors.ts";
 import { Live } from "./live.ts";
+
+/** A command's output as it comes, then its exit code. */
+type Exec = { output: string } | { code: number };
 
 /** A VM with no command for this long stops; the next command starts it again. */
 const IDLE_SECONDS = 10 * 60;
@@ -93,11 +96,6 @@ export class Vms {
     const result = await (await this.vm(sandbox)).execWith("git", (exec) => exec.args(args).cwd(sandbox.path));
     if (result.code !== 0) throw new BoardError(result.stderr().trim() || `git ${args.join(" ")} failed.`);
     return result.stdout();
-  }
-
-  /** Writes a file in the sandbox's VM, outside its clone. */
-  async write(sandbox: Sandbox, path: string, data: Uint8Array): Promise<void> {
-    await (await this.vm(sandbox)).fs().write(path, data);
   }
 
   /** Runs `script` like `run`, to its end: its whole output and exit code. */

@@ -18,9 +18,9 @@ export async function git(cwd: string, ...args: string[]): Promise<string> {
   return new TextDecoder().decode(await run(cwd, ["git", ...args]));
 }
 
-/** A bundle of `ref` in `cwd`, without what `base` has. */
-export function bundle(cwd: string, ref: string, base: string): Promise<Uint8Array> {
-  return run(cwd, ["git", "bundle", "create", "-", ref, "--not", base]);
+/** Runs GitHub's `gh` in `cwd`, signed in as the developer. */
+export async function gh(cwd: string, ...args: string[]): Promise<string> {
+  return new TextDecoder().decode(await run(cwd, ["gh", ...args]));
 }
 
 /**

@@ -1,10 +1,13 @@
 import { Markdown, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import type { StatusKind, Task } from "../../contract/index.ts";
+import { type StatusKind, sessionName, type Task } from "../../contract/index.ts";
 import { theme } from "../../theme.ts";
 import { type Column, type Scroll, scrollArea } from "../frame.ts";
 import { author, labelName, markdownTheme, statusGlyph, textStyles } from "../style.ts";
 import { ago, field, spread } from "../text.ts";
 import { listColumn, rowText } from "./list.ts";
+
+/** `tester-2` for the session `sb-8/tester-2`: by its name in the sandbox. */
+const agentOf = (session: string) => sessionName(session);
 
 /** Tasks with one status: glyph, id, title, labels, then assignee or age. */
 export function taskList(tasks: Task[], kind: StatusKind, selected: number, focused: boolean, status: string): Column {
@@ -14,7 +17,7 @@ export function taskList(tasks: Task[], kind: StatusKind, selected: number, focu
     // Tasks never show what the agent is doing; that lives in the session.
     const [first, ...more] = task.assignees;
     const who = first
-      ? author(first) + (more.length ? theme.dim(` +${more.length}`) : "")
+      ? author(agentOf(first)) + (more.length ? theme.dim(` +${more.length}`) : "")
       : theme.dim(ago(task.updatedAt).padStart(3));
     const tags = truncateToWidth(labelText(task), Math.floor(width / 3), "…");
     return spread(
@@ -69,12 +72,12 @@ function describe(task: Task, width: number): string[] {
 }
 
 /**
- * The fields, side by side: `frontender-2, tester-1  ·  created 1h  ·  updated 2m`.
+ * The fields, side by side: `frontender-1, tester-2  ·  created 1h  ·  updated 2m`.
  * When that doesn't fit, the assignees take one line and the dates the next.
  */
 function fields(task: Task, width: number): string[] {
   const who = task.assignees.length
-    ? task.assignees.map((session) => author(session)).join(theme.dim(", "))
+    ? task.assignees.map((session) => author(agentOf(session))).join(theme.dim(", "))
     : theme.dim("unassigned");
   const sep = theme.dim("  ·  ");
   const dates = [

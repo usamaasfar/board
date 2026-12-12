@@ -14,11 +14,10 @@ import { home } from "../paths.ts";
 import { Board } from "./board.ts";
 import { BoardError } from "./errors.ts";
 import { boardExtension } from "./extensions/board.ts";
+import { MANAGER_EXTENSION, managerTools } from "./extensions/manager.ts";
 import { isMcpExtension, mcpExtension } from "./extensions/mcp.ts";
 import { pageTools } from "./extensions/pages.ts";
 import { skillTools } from "./extensions/skills.ts";
-import { taskTools } from "./extensions/tasks.ts";
-import { threadTools } from "./extensions/threads.ts";
 import { Live } from "./live.ts";
 import { lock } from "./lock.ts";
 import { router } from "./router.ts";
@@ -77,14 +76,17 @@ export async function serve(file: string): Promise<void> {
     {
       models,
       registry,
-      // Sessions get MCP and skill tools only as their agent lists them (`Board.createSession`).
+      // Sessions get MCP, skill and manager tools only as their agent has them (`Board.addSession`).
       settings: () => ({
         extensions: registry
           .snapshot()
           .installed()
-          .filter((extension) => !isMcpExtension(extension) && extension.name !== SKILLS_EXTENSION),
+          .filter(
+            (extension) =>
+              !isMcpExtension(extension) && extension.name !== SKILLS_EXTENSION && extension.name !== MANAGER_EXTENSION,
+          ),
       }),
-      // A session's sandbox; sessions without one have no coding tools.
+      // A session's sandbox; only sessions from before sandboxes have none, and with it no coding tools.
       env: async ({ conversationId }) => {
         const sandbox = await opened?.sandboxOf(conversationId);
         return sandbox && new SandboxEnv(sandbox, () => vms.vm(sandbox));
@@ -104,8 +106,7 @@ export async function serve(file: string): Promise<void> {
     console.error(`Moved this board's data from ${data.moved} to ${data.dir}.`);
   }
   registry.install(boardExtension(board));
-  registry.install(taskTools(board));
-  registry.install(threadTools(board));
+  registry.install(managerTools(board));
   registry.install(pageTools(board));
   registry.install(skillTools(board));
   harness.resume();

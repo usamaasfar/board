@@ -1,15 +1,7 @@
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import * as z from "zod";
-import {
-  type Agent,
-  type Channel,
-  type Label,
-  type Status,
-  StatusKind,
-  type Template,
-  Thinking,
-} from "./contract/index.ts";
+import { type Agent, type Label, type Status, StatusKind, type Template, Thinking } from "./contract/index.ts";
 import { PAGE_PATH, PAGE_SCOPE } from "./pages.ts";
 
 const Name = z.string().regex(/^[a-z][a-z0-9-]*$/, "Use lowercase letters, digits and dashes");
@@ -38,15 +30,6 @@ const File = z.strictObject({
         .optional(),
       labels: z.record(Name, z.strictObject({ description: z.string().default("") })).optional(),
     })
-    .default({}),
-  channels: z
-    .record(
-      Name,
-      z
-        .strictObject({ description: z.string().default("") })
-        .nullish()
-        .transform((channel) => channel ?? { description: "" }),
-    )
     .default({}),
   mcp: z.record(Name, z.strictObject({ url: z.url({ protocol: /^https?$/ }) })).default({}),
   sandboxes: z
@@ -84,7 +67,8 @@ const DEFAULT_STATUSES: Status[] = [
   { name: "done", description: "Finished.", kind: "completed" },
 ];
 
-const GENERAL: Channel = { name: "general", description: "Everything else; threads that assigning opens go here." };
+/** The agent every sandbox starts with: it runs the developer's work there, and its answers are for them. */
+export const MANAGER = "manager";
 
 /** An MCP server agents can use, by name. */
 export interface McpServer {
@@ -102,8 +86,6 @@ export interface Config {
   cwd: string;
   statuses: Status[];
   labels: Label[];
-  /** Always has `general`. */
-  channels: Channel[];
   mcp: McpServer[];
   /** Sandbox templates; the first is the default. Always at least one. */
   templates: Template[];
@@ -150,15 +132,15 @@ export async function loadConfig(path: string): Promise<Config> {
     );
   }
 
-  const { name, cwd, tasks, channels, mcp, sandboxes, agents } = parsed.data;
-  const unknown = Object.entries(agents).flatMap(([agent, { mcp: servers }]) =>
+  const { name, cwd, tasks, mcp, sandboxes, agents } = parsed.data;
+  const problems = Object.entries(agents).flatMap(([agent, { mcp: servers }]) =>
     servers.filter((server) => !(server in mcp)).map((server) => `agents.${agent}.mcp: no server "${server}" in mcp`),
   );
-  if (unknown.length) throw new ConfigError(file, unknown);
+  if (!(MANAGER in agents)) problems.push(`agents: add a ${MANAGER}: it runs the work in every sandbox`);
+  if (problems.length) throw new ConfigError(file, problems);
 
   const root = dirname(file);
   const named = <T>(record: Record<string, T>) => Object.entries(record).map(([name, value]) => ({ name, ...value }));
-  const declared = named(channels);
   const templates = named(sandboxes).map(({ resources, ...template }) => ({ ...template, ...resources }));
   if (!templates.length) throw new ConfigError(file, ["sandboxes: name at least one template, or leave it out"]);
   return {
@@ -168,7 +150,6 @@ export async function loadConfig(path: string): Promise<Config> {
     cwd: resolve(root, cwd),
     statuses: tasks.statuses ? named(tasks.statuses) : DEFAULT_STATUSES,
     labels: named(tasks.labels ?? {}),
-    channels: declared.some((channel) => channel.name === GENERAL.name) ? declared : [GENERAL, ...declared],
     mcp: named(mcp),
     templates,
     agents: named(agents),

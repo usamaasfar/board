@@ -1,5 +1,5 @@
 /**
- * A session's transcript, in the shape of factory's dashboard: inputs behind a `┃` bar, one `◆ session` header per
+ * A session's transcript, in the shape of factory's dashboard: inputs behind a `┃` bar, one `◆ agent` header per
  * reply, tool calls as one row each, answers as markdown.
  */
 import { Markdown, truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
@@ -9,52 +9,77 @@ import { author, markdownTheme, spinner, textStyles } from "../style.ts";
 import { clock, duration, fit, spread } from "../text.ts";
 
 export interface TranscriptOptions {
+  /** Show the answers a manager's agents sent it; the desk leaves them to the manager. */
+  replies?: boolean;
   /** Show all output of tool calls, not only the tail of running and failed ones. */
   expanded: boolean;
-  /** Show what the model thinks, not only that it thought. */
+  /** Show what the model thinks. */
   thinking: boolean;
 }
 
 /** Lines of a running or failed tool's output kept in view. */
 const OUTPUT_TAIL = 5;
 
+/**
+ * `name` is the agent's, never the session's: `◆ tester`, not `tester-6`. `from` is who the inputs come from: the
+ * manager, for its agents; none for a manager, whose inputs are yours. While `busy`, the newest reply says so.
+ */
 export function transcriptLines(
-  session: string,
+  name: string,
   { items, compacting }: Transcript,
   width: number,
   options: TranscriptOptions,
+  from?: string,
+  busy = false,
 ): string[] {
   const lines: string[] = [];
-  const header = author(session, `◆ ${session}`, true);
-  let inReply = false;
+  // Design: one header per reply, `◆ manager` and its time; its steps sit under it with no thought labels between
+  // them (`t` shows the thinking itself), and `working…` on the header while it runs.
+  const header = (at: number, working: boolean) => {
+    const status = working ? ` ${spinner()} ${theme.dim(`working… ${duration(Date.now() - at)}`)}` : "";
+    return spread(author(name, `◆ ${name}`, true) + status, theme.dim(clock(at)), width);
+  };
+  let reply: { at: number; line: number } | undefined;
+  let prev: Item["kind"] | undefined;
 
   for (const item of items) {
-    const reply = item.kind !== "input";
-    // A reply's first thought shares its header; anything else starts under it.
-    if (reply && !inReply) {
-      lines.push("", item.kind === "thinking" ? `${header} ${thoughtLabel(item)}` : header);
-      if (item.kind === "thinking") lines.push(...(options.thinking ? markdown(item, "thinking", width) : []));
-      else lines.push(...render(item, width, options));
+    // Design: your chat is you and the manager; its agents' answers are its to read, and a reply's work runs on
+    // under one header until the manager writes to you.
+    if (item.kind === "input" && item.from && !options.replies) continue;
+    if (item.kind === "input" || item.kind === "compacted") {
+      lines.push("", ...(item.kind === "input" ? input(item, width, from) : [theme.dim("  · context compacted")]));
+      reply = undefined;
     } else {
-      // Text starts a paragraph; rows sit directly under what came before.
-      if (item.kind === "input" || item.kind === "text" || (item.kind === "thinking" && options.thinking))
-        lines.push("");
-      lines.push(...render(item, width, options));
+      if (!reply) {
+        reply = { at: item.at, line: lines.length + 1 };
+        lines.push("", header(item.at, false));
+        prev = undefined;
+      }
+      const shown = render(item, width, options);
+      // Text after a row starts a paragraph, and so does a row after text; rows sit together.
+      if (shown.length && prev && (item.kind === "text") !== (prev === "text")) lines.push("");
+      lines.push(...shown);
     }
-    inReply = reply;
+    if (item.kind !== "thinking" || options.thinking) prev = item.kind;
   }
+  if (busy && reply) lines[reply.line] = header(reply.at, true);
+  else if (busy) lines.push("", header(Date.now(), true));
+  // Design: compacting is one spinner line while it runs and one dim line after; no summary, no box.
   if (compacting) lines.push(`  ${spinner()} ${theme.dim("compacting context")}`);
 
   if (lines[0] === "") lines.shift();
   return lines.length ? lines : [theme.dim("  No messages yet")];
 }
 
-function render(item: Item, width: number, options: TranscriptOptions): string[] {
+/** A reply's step: thinking only when shown. */
+function render(
+  item: Exclude<Item, { kind: "input" | "compacted" }>,
+  width: number,
+  options: TranscriptOptions,
+): string[] {
   switch (item.kind) {
-    case "input":
-      return input(item, width);
     case "thinking":
-      return [`  ${thoughtLabel(item)}`, ...(options.thinking ? markdown(item, "thinking", width) : [])];
+      return options.thinking ? markdown(item, "thinking", width) : [];
     case "text":
       return markdown(item, "answer", width);
     case "tool":
@@ -63,26 +88,19 @@ function render(item: Item, width: number, options: TranscriptOptions): string[]
       return wrapTextWithAnsi(item.text, width - 4).map(
         (line, i) => `  ${i ? "  " : `${theme.red("✗")} `}${theme.red(line)}`,
       );
-    case "compacted":
-      // Design: compacting is one spinner line while it runs and this one dim line after; no summary, no box.
-      return [theme.dim("  · context compacted")];
   }
 }
 
-/** `┃ manager · general/3    14:02`, then the message behind the bar. */
-function input({ by, where, text, at }: Extract<Item, { kind: "input" }>, width: number): string[] {
+/**
+ * `┃ manager    14:02`, then the message behind the bar.
+ * Design: no name on your messages: the `┃` bar is what tells them from the agents'.
+ */
+function input(item: Extract<Item, { kind: "input" }>, width: number, sender?: string): string[] {
+  const { text, at } = item;
+  const from = item.from ?? sender;
   const bar = theme.dim("┃ ");
-  const from = `${bar}${author(by, by, true)}${where ? ` ${theme.dim("·")} ${theme.muted(where)}` : ""}`;
-  return [
-    spread(from, theme.dim(clock(at)), width),
-    ...wrapTextWithAnsi(text, width - 2).map((line) => bar + theme.text(line)),
-  ];
-}
-
-/** `| thinking… 2s` while the model thinks, then `· Thought`. */
-function thoughtLabel(item: Extract<Item, { kind: "thinking" }>): string {
-  if (item.since === undefined) return theme.dim("· Thought");
-  return `${spinner()} ${theme.dim(`thinking… ${duration(Date.now() - item.since)}`)}`;
+  const head = from ? [spread(`${bar}${author(from, from, true)}`, theme.dim(clock(at)), width)] : [];
+  return [...head, ...wrapTextWithAnsi(text, width - 2).map((line) => bar + theme.text(line))];
 }
 
 /**

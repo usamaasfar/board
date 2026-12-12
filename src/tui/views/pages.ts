@@ -1,5 +1,5 @@
 import { Markdown, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import type { Page } from "../../contract/index.ts";
+import { type Page, sessionName } from "../../contract/index.ts";
 import { invalidSkill, isSkillPage, linksOf, type PageNode, pageNode } from "../../pages.ts";
 import { theme } from "../../theme.ts";
 import { isSkill, parentsOf } from "../data.ts";
@@ -9,7 +9,7 @@ import { ago, spread } from "../text.ts";
 import { listColumn, rowText } from "./list.ts";
 
 /**
- * The middle column for pages: the pages one level under the one you're inside, one per row, like threads and
+ * The middle column for pages: the pages one level under the one you're inside, one per row, like tasks and
  * sessions. A row with pages under it shows how many; `→` goes into it, `←` comes back up. Where you are shows in
  * the page's header on the right.
  */
@@ -90,7 +90,7 @@ function links(text: string, pages: Page[], width: number): string {
 /** `edited 5m by tester-2  ·  created 3d by manager`, split in two when it doesn't fit. */
 function meta(page: Page, width: number): string[] {
   const by = (verb: string, at: number, who: string) =>
-    `${theme.dim(verb)} ${theme.muted(ago(at))} ${theme.dim("by")} ${author(who)}`;
+    `${theme.dim(verb)} ${theme.muted(ago(at))} ${theme.dim("by")} ${author(sessionName(who))}`;
   const edited = by("edited", page.editedAt, page.editedBy);
   const created = by("created", page.createdAt, page.createdBy);
   const line = `${edited}${theme.dim("  ·  ")}${created}`;

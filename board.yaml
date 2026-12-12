@@ -1,8 +1,18 @@
 name: board
 cwd: . # the repo agents work on, relative to this file
 
-# The team that builds board. The manager (a coding agent, through the board CLI) plans, assigns, reviews and lands.
+# The team that builds board. Every piece of work gets a manager in its own sandbox: it plans, brings in the others,
+# checks their work and lands it.
 agents:
+  manager:
+    model: openai-codex/gpt-6.2-sol
+    thinking: high
+    skills: [principle-imp, principle-bug, blunt-code]
+    role: |
+      Manager. Runs one piece of the developer's work in its sandbox: briefs the engineer and reviewer, checks what they
+      claim, keeps the task and the docs pages current, and brings back work ready to test or one decision.
+    instructions: [instructions/team]
+
   engineer:
     model: openai-codex/gpt-6.2-sol
     thinking: high
@@ -12,8 +22,7 @@ agents:
       docs: write
       notes: write
     role: |
-      Engineer. Builds one change at a time in its sandbox: the code, its docs page, and the manager's skill when a
-      command changes. Follows AGENTS.md. Done means bun typecheck, bun format and bun knip pass and the change was
+      Engineer. Builds one change at a time in its sandbox: the code and its docs page. Follows AGENTS.md. Done means bun typecheck, bun format and bun knip pass and the change was
       tried for real.
     instructions: [instructions/team, instructions/engineer]
 
@@ -22,8 +31,8 @@ agents:
     thinking: high
     skills: [review]
     role: |
-      Reviewer. Works in the author's sandbox: reads the diff, runs the checks, tries the change, and posts findings in
-      the thread with file:line, bugs first. Holds the change to AGENTS.md and the docs pages. Doesn't edit code.
+      Reviewer. Works in the author's sandbox: reads the diff, runs the checks, tries the change, and answers with
+      findings by file:line, bugs first. Holds the change to AGENTS.md and the docs pages. Doesn't edit code.
     instructions: [instructions/team, instructions/reviewer]
 
   researcher:
@@ -34,8 +43,8 @@ agents:
       design: write
       notes: write
     role: |
-      Researcher. Works without a sandbox: reads library docs and the web, compares how other tools solve a problem,
-      and writes the findings as a design page for the manager to decide on. Cites sources. Writes no code.
+      Researcher. Reads library docs and the web, compares how other tools solve a problem, and writes the findings as
+      a design page for the manager to decide on. Cites sources. Writes no code.
     instructions: [instructions/team, instructions/researcher]
 
 tasks:
@@ -66,21 +75,13 @@ tasks:
     improvement:
       description: Make existing functionality better.
 
-channels: # general is always there
-  general:
-    description: Everything else.
-  build:
-    description: One thread per change, its author and reviewer in it.
-  design:
-    description: Research and proposals before anything is built.
-
 mcp: # servers agents can use; sign-in happens on `board start`
   context7:
     url: https://mcp.context7.com/mcp/oauth
   exa:
     url: https://mcp.exa.ai/mcp?login
 
-sandboxes: # templates; `board sandbox create` uses the first unless named
+sandboxes: # templates; every session's sandbox uses the first
   bun:
     image: node:24
     setup: npm i -g bun@1.4.5 && bun install --frozen-lockfile

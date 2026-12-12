@@ -4,6 +4,12 @@ cwd: . # the repo agents work on, relative to this file
 # The board `bun board` runs: for trying changes to board itself, beside the real board in board.yaml. Cheap models,
 # small sandboxes; its data stays in the repo's .board/.
 agents:
+  manager:
+    model: opencode-go/deepseek-v4.1-flash
+    thinking: low
+    role: |
+      Manager for trying board. Runs one piece of work in its sandbox, bringing in the tester when it helps.
+
   tester:
     model: opencode-go/deepseek-v4.1-flash
     thinking: low
@@ -31,10 +37,6 @@ tasks:
       description: New functionality.
     bug:
       description: Something that doesn't work as intended.
-
-channels:
-  general:
-    description: Everything else.
 
 mcp:
   context7:

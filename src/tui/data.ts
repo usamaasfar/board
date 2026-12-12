@@ -1,42 +1,14 @@
 /** What the views show, picked out of a board snapshot: the items of each section, and pages by path. */
-import type { Board, Page, Sandbox, Session, StatusKind } from "../contract/index.ts";
+import type { Board, Page, Session, StatusKind } from "../contract/index.ts";
 import { type PageNode, pageNode, SKILLS } from "../pages.ts";
 
 export function tasksOf(board: Board, status: string) {
   return board.tasks.filter((task) => task.status === status);
 }
 
-/** Newest activity first. */
-export function threadsOf(board: Board, channel: string) {
-  return board.threads.filter((thread) => thread.channel === channel).toSorted((a, b) => b.updatedAt - a.updatedAt);
-}
-
+/** An agent's sessions, each in one of your sessions; ones from before sandboxes had none and aren't shown. */
 export function sessionsOf(board: Board, agent: string) {
-  return board.sessions.filter((session) => session.agent === agent);
-}
-
-/** A template's sandboxes, running first, then stopped, each newest first. */
-export function sandboxesOf(board: Board, template: string) {
-  const running = (sandbox: Sandbox) => board.runningSandboxes.includes(sandbox.id);
-  return board.sandboxes
-    .filter((sandbox) => sandbox.template === template)
-    .toSorted((a, b) => Number(running(b)) - Number(running(a)) || b.createdAt - a.createdAt);
-}
-
-/** What the sandbox views need besides the sandbox: whether its VM runs, whether a session in it works, and its sessions. */
-export interface SandboxState {
-  running: boolean;
-  busy: boolean;
-  sessions: Session[];
-}
-
-export function sandboxState(board: Board, sandbox: Sandbox): SandboxState {
-  const sessions = board.sessions.filter((session) => session.sandbox === sandbox.id);
-  return {
-    running: board.runningSandboxes.includes(sandbox.id),
-    busy: sessions.some((session) => board.busy.includes(session.id)),
-    sessions,
-  };
+  return board.sessions.filter((session) => session.agent === agent && session.sandbox);
 }
 
 /** What the session list and title need besides the session: whether it runs, and its open tasks. */

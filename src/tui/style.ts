@@ -31,9 +31,6 @@ export function invert(line: string, width: number): string {
   return styleText(truncateToWidth(stripTerminalSequences(line), width, "…", true), { inverse: true }, colorMode);
 }
 
-/** The opening code of `theme.muted`, to resume gray text after an inline color ends. */
-export const MUTED_OPEN = theme.muted("\0").split("\0")[0] ?? "";
-
 export const markdownTheme: MarkdownTheme = {
   heading: theme.strong,
   link: paint({ underline: true }),
@@ -50,9 +47,6 @@ export const markdownTheme: MarkdownTheme = {
   strikethrough: paint({ strikethrough: true }),
   underline: paint({ underline: true }),
 };
-
-/** Thread messages: muted text with inline code in plain white, so code stands out without shouting. */
-export const messageTheme: MarkdownTheme = { ...markdownTheme, code: theme.text };
 
 export const textStyles = {
   answer: { color: theme.text },
@@ -72,8 +66,8 @@ export function spinner(): string {
 }
 
 /**
- * Design: every kind of thing has its own icon shape, used by nothing else: `#` channels, circles task statuses,
- * diamonds agents and sessions, `§` skill pages and `¶` the others, squares sandboxes. Amber stays with task statuses.
+ * Design: every kind of thing has its own icon shape, used by nothing else: circles task statuses, diamonds agents
+ * and sessions, `§` skill pages and `¶` the others. Amber stays with task statuses.
  */
 export const icons = {
   /** An agent or session at work: filled, in the agent's pastel. */
@@ -84,30 +78,7 @@ export const icons = {
   skill: "§",
   /** Every other page. Design: `¶` pairs with `§`, both typesetting marks, so skills read as special pages. */
   page: "¶",
-  /** A sandbox whose VM runs: white. */
-  running: "◧",
-  /** A sandbox whose VM is stopped: dim. */
-  stopped: "□",
 };
-
-/** The filled half flips between left and right. */
-const TURNING = ["◧", "◨"];
-const TURNING_INTERVAL_MS = 4 * SPINNER_INTERVAL_MS;
-
-/**
- * A sandbox's icon: white `◧` while its VM runs, flipping to `◨` and back every 600 ms while a session in it works;
- * dim `□` while stopped.
- * Design: neutral, not amber: amber means a working task status, and the square's shape and motion already say
- * active, so a color would only repeat it.
- * Design: both glyphs come from the same Unicode block (Geometric Shapes), so the terminal draws them in one font
- * with the same size and baseline. `◧ ⬒ ◨ ⬓` was tried: `⬒ ⬓` come from another block, fall back to another font,
- * and the icon shook. The flip is slow on purpose; at the spinner's 150 ms it was too busy. Task statuses never move.
- */
-export function sandboxIcon(running: boolean, busy: boolean): string {
-  if (!running) return theme.dim(icons.stopped);
-  if (!busy) return theme.text(icons.running);
-  return theme.text(TURNING[Math.floor(Date.now() / TURNING_INTERVAL_MS) % TURNING.length] ?? icons.running);
-}
 
 /** Soft pastels, none near red or green, so a name never reads as a failure or a success. */
 const PASTELS = [
@@ -147,7 +118,7 @@ function pastelsByName(names: { name: string }[]): NameColors {
 
 /** `text` in the color of `name`: an agent or one of its sessions in the agent's pastel, the manager in white. */
 export function author(name: string, text = name, bold = false): string {
-  const color = agentColors.get(name.replace(/-\d+$/, ""));
+  const color = agentColors.get(name.slice(name.indexOf("/") + 1).replace(/-\d+$/, ""));
   if (color) return styleText(text, { fg: color, bold }, colorMode);
   return bold ? theme.strong(text) : theme.text(text);
 }

@@ -40,16 +40,6 @@ export function clock(time: number): string {
   return new Date(time).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 }
 
-/** `Today`, or the day: `Mon, Dec 7`. */
-export function dayLabel(time: number): string {
-  if (sameDay(time, Date.now())) return "Today";
-  return new Date(time).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
-}
-
-export function sameDay(a: number, b: number): boolean {
-  return new Date(a).toDateString() === new Date(b).toDateString();
-}
-
 export function clamp(index: number, length: number): number {
   return Math.max(0, Math.min(index, length - 1));
 }

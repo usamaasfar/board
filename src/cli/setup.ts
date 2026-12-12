@@ -59,7 +59,6 @@ export async function check(screen: Screen, path: string): Promise<Config | unde
     screen.section("board.yaml");
     const counts = [
       count(config.agents.length, "agent"),
-      count(config.channels.length, "channel"),
       count(config.statuses.length, "status", "statuses"),
       count(config.labels.length, "label"),
       count(config.mcp.length, "MCP server"),

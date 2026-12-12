@@ -1,41 +1,42 @@
 import { homedir } from "node:os";
-import { type Component, type KeyId, matchesKey, type TUI, truncateToWidth } from "@earendil-works/pi-tui";
-import type { Board, BoardClient, ConversationView, Message, SandboxPath, Session } from "../contract/index.ts";
-import { address } from "../format.ts";
+import { type Component, Editor, type KeyId, matchesKey, type TUI, truncateToWidth } from "@earendil-works/pi-tui";
+import type { Board, BoardClient, ConversationView, Session } from "../contract/index.ts";
 import { type PageNode, pageNode, pagesUnder } from "../pages.ts";
 import { theme } from "../theme.ts";
-import { sandboxesOf, sandboxState, sessionState, sessionsOf, tasksOf, threadsOf } from "./data.ts";
+import { sessionState, sessionsOf, tasksOf } from "./data.ts";
+import { allSessions, deskColumn, inbox, managerIn } from "./desk/view.ts";
 import { type Column, renderFrame, type Scroll, scrollBy, scrollEnd, scrollTop } from "./frame.ts";
 import { colorNames, SPINNER_INTERVAL_MS } from "./style.ts";
-import { clamp } from "./text.ts";
+import { clamp, spread } from "./text.ts";
 import { sessionDetail, sessionList } from "./views/agents.ts";
-import { threadDetail, threadList } from "./views/channels.ts";
 import { pageDetail, pageList } from "./views/pages.ts";
-import { type Explorer, explorer, explorerPath, sandboxDetail, sandboxList } from "./views/sandboxes.ts";
 import { type Section, sections, sidebarColumn } from "./views/sidebar.ts";
 import { taskDetail, taskList } from "./views/tasks.ts";
 import type { TranscriptOptions } from "./views/transcript.ts";
 
-/** The sidebar, the middle list, or the detail on the right. */
+/** What the screen shows: the board, your sessions, or both side by side. */
+export type Mode = "board" | "desk" | "both";
+
+/** The sidebar, the middle list, or what's open from it. */
 type Focus = "sidebar" | "list" | "detail";
 
-/** What the detail column follows live: a session's transcript, a thread's messages, a page's text or a sandbox's files. */
-type Target = { kind: "session" | "thread" | "page"; id: string } | { kind: "sandbox"; id: string; path: string };
+/** What a column follows live: a session's transcript, or a page's text. */
+type Target = { kind: "session" | "page"; id: string };
 
 interface Followed {
   target: Target;
-  value?: ConversationView | Message[] | string | SandboxPath;
+  value?: ConversationView | string;
   unavailable?: boolean;
   stop: AbortController;
 }
 
 /**
- * The whole screen. Follows the board, and the selected session, thread, page or sandbox folder; owns what is selected
- * and focused, and turns keys into changes of both.
+ * The board, to watch; your sessions with their managers, to work in; or both, the board on the left.
+ * Follows the board, the selected session or page, and the open session's manager; turns keys into changes of what's
+ * selected and focused, and into messages to managers.
  */
 export class App implements Component {
   private board: Board | undefined;
-  // Design: the TUI opens on the first agent's sessions with the list focused, so `↑↓` work at once.
   private focus: Focus = "list";
   private section = 0;
   private item = 0;
@@ -43,24 +44,57 @@ export class App implements Component {
   private inside: { path: string; item: number }[] = [];
   /** The detail's scrolling part. */
   private scroll: Scroll = scrollEnd();
-  private files: Explorer = explorer();
   private readonly options: TranscriptOptions = { expanded: false, thinking: false };
   private followed: Followed | undefined;
   private readonly connection = new AbortController();
   private ticker?: ReturnType<typeof setInterval>;
   private disconnected = false;
+  /** What the last message, new session or settle failed with, until the next key. */
+  private notice = "";
+
+  // Design: with both, keys go to your sessions on the right; ctrl+l moves them to the board on the left, view only.
+  private desking: boolean;
+  /** The open session's sandbox id. */
+  private open?: string;
+  /** Its manager's transcript. */
+  private manager: Followed | undefined;
+  private deskScroll: Scroll = scrollEnd();
+  /** Moving through the inbox with ↑↓, until a session opens or you type. */
+  private browsing = false;
+  private selected = 0;
+  private drafting = false;
+  /** The first message of a session whose sandbox is being set up. */
+  private starting?: string;
+  private picking = false;
+  private pick = 0;
+  private readonly input: Editor;
 
   constructor(
     private readonly tui: TUI,
     private readonly client: BoardClient,
     private readonly quit: () => void,
-  ) {}
+    private readonly mode: Mode,
+  ) {
+    this.desking = mode !== "board";
+    // Design: pi's own editor, so writing to a manager feels like writing to pi.
+    this.input = new Editor(tui, {
+      borderColor: theme.line,
+      selectList: {
+        selectedPrefix: theme.text,
+        selectedText: theme.text,
+        description: theme.dim,
+        scrollInfo: theme.dim,
+        noMatch: theme.dim,
+      },
+    });
+    this.input.onSubmit = (text) => void this.send(text);
+  }
 
   start(): void {
     void this.followBoard();
     // Spinners turn only while something is busy.
     this.ticker = setInterval(() => {
-      if (!this.disconnected && this.board?.busy.length) this.tui.requestRender();
+      if (!this.disconnected && (this.board?.busy.length || this.starting !== undefined)) this.tui.requestRender();
     }, SPINNER_INTERVAL_MS);
   }
 
@@ -68,57 +102,203 @@ export class App implements Component {
     clearInterval(this.ticker);
     this.connection.abort();
     this.followed?.stop.abort();
+    this.manager?.stop.abort();
   }
 
   invalidate(): void {}
 
   render(width: number): string[] {
     if (this.disconnected)
-      return [truncateToWidth("Disconnected from the board server. Reconnecting… (q to quit)", width)];
+      return [truncateToWidth("Disconnected from the board server. Reconnecting… (ctrl+c to quit)", width)];
     const board = this.board;
+    if (!board) return [];
     const section = this.current();
-    if (!board || !section) return [];
-    const sidebar = sidebarColumn(board, sections(board), this.section, this.focus === "sidebar");
-    const frame = renderFrame([sidebar, ...this.columns(board, section)], width, this.tui.terminal.rows - 1, {
-      title: `${theme.strong(board.name)} ${theme.dim("·")} ${theme.muted(board.cwd.replace(homedir(), "~"))}`,
-      status: theme.dim(
-        `Tasks ${board.tasks.length} · Sessions ${board.sessions.length} · Running ${board.busy.length} · Sandboxes ${board.sandboxes.length}`,
-      ),
-      dropFirst: this.focus !== "sidebar",
+    const sidebar = sidebarColumn(board, sections(board), this.section, !this.desking && this.focus === "sidebar");
+    const desk = deskColumn({
+      board,
+      open: this.open,
+      view: this.manager?.value as ConversationView | undefined,
+      drafting: this.drafting,
+      starting: this.starting,
+      picking: this.picking,
+      pick: this.pick,
+      selected: this.browsing ? this.selected : undefined,
+      editor: this.input,
+      scroll: this.deskScroll,
+      options: this.options,
     });
-    return [...frame, ` ${this.keys(section)}`].map((line) => truncateToWidth(line, width, ""));
+    const columns = this.layout(board, section, sidebar, desk, width);
+    const frame = renderFrame(columns, width, this.tui.terminal.rows - 1, {
+      title: "",
+      status: "",
+      dropFirst: this.mode === "board" && this.focus !== "sidebar",
+    });
+    const where = `${board.name} · ${board.cwd.replace(homedir(), "~")}`;
+    const info = this.notice
+      ? theme.red(this.notice)
+      : theme.dim(`${where} · Tasks ${board.tasks.length} · Running ${board.busy.length}`);
+    const keys = this.desking ? this.deskKeys() : section ? this.keys(section) : "";
+    return [...frame, ` ${spread(info, keys, width - 2)}`].map((line) => truncateToWidth(line, width, ""));
   }
 
   handleInput(data: string): void {
     const is = (...keys: KeyId[]) => keys.some((key) => matchesKey(data, key));
-    if (is("q", "ctrl+c")) {
+    if (is("ctrl+c")) {
       this.quit();
       return;
     }
     if (!this.board) return;
+    this.notice = "";
+    if (is("ctrl+l") && this.mode === "both") this.desking = !this.desking;
+    else if (this.desking) this.deskInput(data, is);
+    else {
+      this.boardInput(is);
+      this.followSelected();
+    }
+    this.tui.requestRender();
+  }
+
+  /**
+   * The board alone: the sidebar, the list and what's open from it. Your sessions alone: the desk. Both: the board is
+   * the left half, the sidebar then one column showing the list, or what's open from it; your sessions the right half.
+   * Design: exactly 50/50.
+   */
+  private layout(board: Board, section: Section | undefined, sidebar: Column, desk: Column, width: number): Column[] {
+    if (this.mode === "desk") return [desk];
+    const [list, detail] = section ? this.columns(board, section) : [];
+    if (this.mode === "board") return [sidebar, ...(list ? [list] : []), ...(detail ? [detail] : [])];
+    const half = Math.floor((width - 1) / 2);
+    const middle = this.focus === "detail" ? detail : list;
+    return [sidebar, ...(middle ? [{ ...middle, width: Math.max(10, half - sidebar.width - 5) }] : []), desk];
+  }
+
+  // ── your sessions ──────────────────────────────────────────────────────────
+
+  private deskInput(data: string, is: (...keys: KeyId[]) => boolean): void {
+    const board = this.board;
+    if (!board) return;
+    const waiting = inbox(board, this.open);
+    const typing = this.input.getText() !== "";
+    if (is("ctrl+o")) {
+      this.picking = !this.picking;
+      this.pick = 0;
+    } else if (this.picking) {
+      const all = allSessions(board);
+      if (is("up")) this.pick = Math.max(0, this.pick - 1);
+      else if (is("down")) this.pick = clamp(this.pick + 1, all.length);
+      else if (is("enter")) this.openSession(all[this.pick]?.id);
+      else if (is("escape")) this.picking = false;
+    } else if (is("ctrl+n")) {
+      this.openSession(undefined);
+      this.drafting = true;
+    } else if (is("ctrl+e") && this.open) void this.settle(this.open);
+    else if (is("pageUp", "shift+up", "pageDown", "shift+down")) {
+      // A page is most of what the conversation shows: the screen less the inbox, the rules, the input and the keys.
+      const page = Math.max(1, this.tui.terminal.rows - waiting.length - 8);
+      const step = is("pageUp") ? -page : is("pageDown") ? page : is("shift+up") ? -1 : 1;
+      scrollBy(this.deskScroll, step, true);
+    } else if (!typing && is("up", "down") && waiting.length) {
+      const step = is("up") ? -1 : 1;
+      this.selected = this.browsing ? clamp(this.selected + step, waiting.length) : 0;
+      this.browsing = true;
+    } else if (!typing && this.browsing && is("enter")) this.openSession(waiting[this.selected]?.id);
+    else if (is("escape")) this.openSession(undefined);
+    else if (this.open || this.drafting) {
+      this.browsing = false;
+      this.input.handleInput(data);
+    }
+  }
+
+  /** Opens a session on the right, following its manager; none closes it. */
+  private openSession(id: string | undefined): void {
+    this.browsing = false;
+    this.picking = false;
+    this.drafting = false;
+    this.deskScroll = scrollEnd();
+    this.open = id;
+    this.followManager();
+    this.markRead();
+  }
+
+  /** An answer of the open session's manager is read once it's on screen: it leaves the inbox for good. */
+  private markRead(): void {
+    if (this.open && this.board && this.open in this.board.waiting)
+      void this.client.sandbox.read({ id: this.open }).catch(() => {});
+  }
+
+  /** Follows the open session's manager, once it has one, and stops following the one before. */
+  private followManager(): void {
+    const manager = this.board && this.open !== undefined ? managerIn(this.board, this.open) : undefined;
+    const target: Target | undefined = manager && { kind: "session", id: manager.id };
+    if (same(target, this.manager?.target)) return;
+    this.manager?.stop.abort();
+    this.manager = target && { target, stop: new AbortController() };
+    if (this.manager) void this.follow(this.manager);
+  }
+
+  /** Your message: to the open session's manager, or the first of a new session. */
+  private async send(text: string): Promise<void> {
+    if (!text.trim() || this.starting !== undefined) return;
+    this.input.setText("");
+    try {
+      if (this.open) await this.client.sandbox.send({ id: this.open, text });
+      else if (this.drafting) {
+        this.starting = text;
+        this.drafting = false;
+        const sandbox = await this.client.sandbox.create({ text });
+        this.openSession(sandbox.id);
+      }
+    } catch (error) {
+      this.notice = error instanceof Error ? error.message : String(error);
+    } finally {
+      this.starting = undefined;
+      this.tui.requestRender();
+    }
+  }
+
+  /** Settles a session: its sandbox goes, once its work is on its branch. */
+  private async settle(id: string): Promise<void> {
+    try {
+      await this.client.sandbox.delete({ id });
+      if (this.open === id) this.openSession(undefined);
+    } catch (error) {
+      this.notice = error instanceof Error ? error.message : String(error);
+    }
+    this.tui.requestRender();
+  }
+
+  private deskKeys(): string {
+    const key = (k: string, label: string) => `${theme.muted(k)} ${theme.dim(label)}`;
+    const keys = this.picking
+      ? [key("↑↓", "Select"), key("⏎", "Open"), key("esc", "Close")]
+      : [
+          key("ctrl+o", "Sessions"),
+          key("ctrl+n", "New"),
+          ...(this.open ? [key("pgup pgdn", "Scroll"), key("ctrl+e", "Settle")] : []),
+        ];
+    return [...keys, ...(this.mode === "both" ? [key("ctrl+l", "Board")] : [])].join(theme.dim(" · "));
+  }
+
+  // ── the board ──────────────────────────────────────────────────────────────
+
+  private boardInput(is: (...keys: KeyId[]) => boolean): void {
     const session = this.focus === "list" ? this.selectedTask()?.assignees[0] : undefined;
 
     if (is("up", "k")) this.move(-1);
     else if (is("down", "j")) this.move(1);
-    else if (is("enter") && session) this.openSession(session);
+    else if (is("enter") && session) this.showSession(session);
     else if (is("right", "l", "enter")) this.forward();
     else if (is("left", "h", "escape")) this.back();
     else if (is("tab")) this.focus = this.nextFocus();
     else if (is("e")) this.options.expanded = !this.options.expanded;
     else if (is("t")) this.options.thinking = !this.options.thinking;
-    else return;
-    this.followSelected();
-    this.tui.requestRender();
   }
-
-  // ── columns ────────────────────────────────────────────────────────────────
 
   /** The list and detail columns for the selected sidebar entry. */
   private columns(board: Board, section: Section): Column[] {
     const listFocused = this.focus === "list";
     const focused = this.focus === "detail";
-    const followed = this.current() && this.live();
-    const unavailable = Boolean(followed?.unavailable);
+    const followed = this.live();
     switch (section.kind) {
       case "agent": {
         const sessions = sessionsOf(board, section.agent.name);
@@ -126,7 +306,13 @@ export class App implements Component {
         const state = (s: Session) => sessionState(board, s);
         const profile = this.focus === "sidebar" || !session;
         return [
-          sessionList(sessions, state, this.item, listFocused),
+          sessionList(
+            sessions,
+            state,
+            (s) => board.sandboxes.find((sandbox) => sandbox.id === s.sandbox),
+            this.item,
+            listFocused,
+          ),
           sessionDetail({
             agent: section.agent,
             sessions: { all: sessions.length, running: sessions.filter((s) => board.busy.includes(s.id)).length },
@@ -134,7 +320,7 @@ export class App implements Component {
             session,
             state: session && state(session),
             view: followed?.value as ConversationView | undefined,
-            unavailable,
+            unavailable: Boolean(followed?.unavailable),
             options: this.options,
             // The profile reads from its top; the transcript keeps its own scroll.
             scroll: profile ? scrollTop() : this.scroll,
@@ -150,42 +336,11 @@ export class App implements Component {
           taskDetail({ task: tasks[this.item], kind, scroll: this.scroll, focused }),
         ];
       }
-      case "channel": {
-        const threads = threadsOf(board, section.channel.name);
-        return [
-          threadList(threads, this.item, listFocused),
-          threadDetail(
-            section.channel,
-            threads[this.item],
-            followed?.value as Message[] | undefined,
-            new Set(board.busy),
-            unavailable,
-            this.scroll,
-            focused,
-          ),
-        ];
-      }
       case "page":
         return [
           pageList(this.pageNodes(), this.item, listFocused),
           pageDetail(this.selectedPage(), board.pages, followed?.value as string | undefined, this.scroll, focused),
         ];
-      case "template": {
-        const sandboxes = sandboxesOf(board, section.template.name);
-        const sandbox = sandboxes[this.item];
-        return [
-          sandboxList(sandboxes, (s) => sandboxState(board, s), this.item, listFocused),
-          sandboxDetail({
-            sandbox,
-            template: section.template,
-            state: sandbox && sandboxState(board, sandbox),
-            shown: followed?.value as SandboxPath | undefined,
-            unavailable,
-            explorer: this.files,
-            focused,
-          }),
-        ];
-      }
     }
   }
 
@@ -193,41 +348,26 @@ export class App implements Component {
   private keys(section: Section): string {
     const key = (k: string, label: string) => `${theme.muted(k)} ${theme.dim(label)}`;
     const keys: string[] = [];
-    const transcript = section.kind === "agent" && this.target();
-    const toggles = transcript
-      ? [
-          key("e", `${this.options.expanded ? "Collapse" : "Expand"} output`),
-          key("t", `${this.options.thinking ? "Hide" : "Show"} thinking`),
-        ]
-      : [];
+    const toggles =
+      section.kind === "agent" && this.target()
+        ? [
+            key("e", `${this.options.expanded ? "Collapse" : "Expand"} output`),
+            key("t", `${this.options.thinking ? "Hide" : "Show"} thinking`),
+          ]
+        : [];
     if (this.focus === "sidebar") keys.push(key("↑↓", "Select"), key("→", "Open"));
     else if (this.focus === "list") {
       const page = section.kind === "page" ? this.pageNodes()[this.item] : undefined;
-      const open = page?.below ? "Open" : section.kind === "template" ? "Files" : "Read";
       keys.push(key("↑↓", "Select"));
-      if (this.hasDetail()) keys.push(key("→", open));
+      if (this.hasDetail()) keys.push(key("→", page?.below ? "Open" : "Read"));
       if (this.selectedTask()?.assignees.length) keys.push(key("⏎", "Open session"));
       keys.push(...toggles, key("←", this.inside.length ? "Up" : "Back"));
-    } else if (section.kind === "template" && !this.files.open) {
-      const entry = this.entries()[this.files.item];
-      keys.push(key("↑↓", "Select"));
-      if (entry) keys.push(key("→", entry.kind === "folder" ? "Open" : "Read"));
-      keys.push(key("←", this.files.folders.length ? "Up" : "Back"));
-    } else {
-      keys.push(key("↑↓", "Scroll"));
-      keys.push(...toggles, key("←", this.files.open ? "Close" : "Back"));
-    }
-    return [...keys, key("q", "Quit")].join(theme.dim(" · "));
+    } else keys.push(key("↑↓", "Scroll"), ...toggles, key("←", "Back"));
+    return [...keys, ...(this.mode === "both" ? [key("ctrl+l", "Sessions")] : [])].join(theme.dim(" · "));
   }
 
-  // ── navigation ─────────────────────────────────────────────────────────────
-
   private move(step: number): void {
-    const kind = this.current()?.kind;
-    if (this.focus === "detail" && kind === "template" && !this.files.open)
-      this.files.item = clamp(this.files.item + step, this.entries().length);
-    else if (this.focus === "detail")
-      scrollBy(this.files.open ? this.files.scroll : this.scroll, step, kind === "agent" || kind === "channel");
+    if (this.focus === "detail") scrollBy(this.scroll, step, this.current()?.kind === "agent");
     else if (this.focus === "sidebar" && this.board) {
       this.section = clamp(this.section + step, sections(this.board).length);
       this.item = 0;
@@ -239,23 +379,10 @@ export class App implements Component {
     }
   }
 
-  /**
-   * `→`: from the sidebar to the list; from a row to what it opens. A page with pages under it goes down a level;
-   * a folder of a sandbox opens, and so does a file, to read; anything else focuses the detail, to scroll.
-   */
+  /** `→`: from the sidebar to the list; from a row to what it opens. A page with pages under it goes down a level. */
   private forward(): void {
     if (this.focus === "sidebar") this.focus = "list";
-    else if (this.focus === "detail" && this.current()?.kind === "template" && !this.files.open) {
-      const entry = this.entries()[this.files.item];
-      if (entry?.kind === "folder") {
-        this.files.folders.push(entry.name);
-        this.files.cameFrom.push(this.files.item);
-        this.files.item = 0;
-      } else if (entry) {
-        this.files.open = entry.name;
-        this.files.scroll = scrollTop();
-      }
-    } else if (this.focus !== "list") return;
+    else if (this.focus !== "list") return;
     else if (this.pageNodes()[this.item]?.below) {
       this.inside.push({ path: this.pageNodes()[this.item]?.path ?? "", item: this.item });
       this.item = 0;
@@ -263,14 +390,9 @@ export class App implements Component {
     } else if (this.hasDetail()) this.focus = "detail";
   }
 
-  /** `←`: closes a file, goes up a folder or a level of pages, else back a column. */
+  /** `←`: up a level of pages, else back a column. */
   private back(): void {
-    const ex = this.files;
-    if (this.focus === "detail" && ex.open) ex.open = undefined;
-    else if (this.focus === "detail" && ex.folders.length) {
-      ex.folders.pop();
-      ex.item = ex.cameFrom.pop() ?? 0;
-    } else if (this.focus === "detail") this.focus = "list";
+    if (this.focus === "detail") this.focus = "list";
     else if (this.focus === "list" && this.inside.length) {
       this.item = this.inside.pop()?.item ?? 0;
       this.resetDetail();
@@ -285,7 +407,7 @@ export class App implements Component {
   }
 
   /** From a task to its assignee's session. */
-  private openSession(id: string): void {
+  private showSession(id: string): void {
     const board = this.board;
     const session = board?.sessions.find((s) => s.id === id);
     if (!board || !session) return;
@@ -295,22 +417,15 @@ export class App implements Component {
     this.resetDetail();
   }
 
-  /** Whether the right has something to focus: a session, thread, task, page or sandbox is selected. */
+  /** Whether there's something to open: a session, task or page is selected. */
   private hasDetail(): boolean {
     return Boolean(this.selectedTask() || this.target());
   }
 
-  /**
-   * A new selection starts at the top, or at the newest line for transcripts and threads, which follow it until
-   * scrolled up. A sandbox's files start at its top folder.
-   */
+  /** A new selection starts at the top, or at the newest line for transcripts, which follow it until scrolled up. */
   private resetDetail(): void {
-    const kind = this.current()?.kind;
-    this.scroll = kind === "agent" || kind === "channel" ? scrollEnd() : scrollTop();
-    this.files = explorer();
+    this.scroll = this.current()?.kind === "agent" ? scrollEnd() : scrollTop();
   }
-
-  // ── selection ──────────────────────────────────────────────────────────────
 
   private current(): Section | undefined {
     return this.board && sections(this.board)[this.section];
@@ -324,12 +439,8 @@ export class App implements Component {
         return sessionsOf(this.board, section.agent.name);
       case "status":
         return tasksOf(this.board, section.status.name);
-      case "channel":
-        return threadsOf(this.board, section.channel.name);
       case "page":
         return this.pageNodes();
-      case "template":
-        return sandboxesOf(this.board, section.template.name);
     }
   }
 
@@ -353,7 +464,7 @@ export class App implements Component {
   /**
    * The page on the right: the selected one, as in every other section; the page the list is inside when it has
    * none under it.
-   * Design: landing on a top-level page selects its first page (with `›`), like threads or sessions; showing the
+   * Design: landing on a top-level page selects its first page (with `›`), like sessions or tasks; showing the
    * top-level page itself with nothing selected was tried and read as broken.
    */
   private selectedPage(): PageNode | undefined {
@@ -361,12 +472,6 @@ export class App implements Component {
     if (!this.board || !inside) return undefined;
     const nodes = this.pageNodes();
     return nodes.length ? nodes[this.item] : pageNode(this.board.pages, inside);
-  }
-
-  /** The entries of the sandbox folder the explorer is in, once read. */
-  private entries() {
-    const shown = this.live()?.value as SandboxPath | undefined;
-    return this.current()?.kind === "template" && shown?.kind === "folder" ? shown.entries : [];
   }
 
   // ── live data ──────────────────────────────────────────────────────────────
@@ -378,7 +483,13 @@ export class App implements Component {
     while (!signal.aborted) {
       try {
         for await (const board of await this.client.board(undefined, { signal })) {
+          // A settled session closes, wherever it was settled; one just made may not be on the board yet.
+          const gone = (id: string) =>
+            this.board?.sandboxes.some((sandbox) => sandbox.id === id) &&
+            !board.sandboxes.some((sandbox) => sandbox.id === id);
+          if (this.open && gone(this.open)) this.openSession(undefined);
           this.board = board;
+          this.markRead();
           this.disconnected = false;
           colorNames(board);
           if (first) this.resetDetail();
@@ -388,8 +499,10 @@ export class App implements Component {
           // A page the list was inside may be gone: go back up to one that still has pages.
           while (this.inside.length && !this.pageNodes().length) this.item = this.inside.pop()?.item ?? 0;
           this.item = clamp(this.item, this.items().length);
+          this.selected = clamp(this.selected, inbox(board, this.open).length);
           if (!this.hasDetail() && this.focus !== "sidebar") this.focus = "list";
           this.followSelected();
+          this.followManager();
           this.tui.requestRender();
         }
       } catch {
@@ -398,16 +511,17 @@ export class App implements Component {
       if (signal.aborted) return;
       if (!this.disconnected) {
         this.disconnected = true;
-        // Follow the selection again once the board is back.
-        this.followed?.stop.abort();
+        // Follow again once the board is back.
+        for (const followed of [this.followed, this.manager]) followed?.stop.abort();
         this.followed = undefined;
+        this.manager = undefined;
         this.tui.requestRender();
       }
       await Bun.sleep(1000);
     }
   }
 
-  /** Follows the selected session, thread, page or sandbox folder, and stops following the one before. */
+  /** Follows the selected session or page, and stops following the one before. */
   private followSelected(): void {
     const target = this.target();
     if (same(target, this.followed?.target)) return;
@@ -420,7 +534,11 @@ export class App implements Component {
     const { target, stop } = followed;
     const options = { signal: stop.signal };
     try {
-      for await (const value of await this.watch(target, options)) {
+      const values =
+        target.kind === "session"
+          ? await this.client.session.watch({ id: target.id }, options)
+          : await this.client.page.watch({ path: target.id }, options);
+      for await (const value of values) {
         if (stop.signal.aborted) return;
         followed.value = value;
         this.tui.requestRender();
@@ -433,20 +551,7 @@ export class App implements Component {
     this.tui.requestRender();
   }
 
-  private watch(target: Target, options: { signal: AbortSignal }): Promise<AsyncIterable<Followed["value"]>> {
-    switch (target.kind) {
-      case "session":
-        return this.client.session.watch({ id: target.id }, options);
-      case "thread":
-        return this.client.thread.watch({ id: target.id }, options);
-      case "page":
-        return this.client.page.watch({ path: target.id }, options);
-      case "sandbox":
-        return this.client.sandbox.watch({ id: target.id, path: target.path }, options);
-    }
-  }
-
-  /** The selected session, thread, page, or the folder or file of the selected sandbox. */
+  /** The selected session or page. */
   private target(): Target | undefined {
     const section = this.current();
     if (!this.board || !section) return undefined;
@@ -455,17 +560,9 @@ export class App implements Component {
         const session = sessionsOf(this.board, section.agent.name)[this.item];
         return session && { kind: "session", id: session.id };
       }
-      case "channel": {
-        const thread = threadsOf(this.board, section.channel.name)[this.item];
-        return thread && { kind: "thread", id: address(thread) };
-      }
       case "page": {
         const page = this.selectedPage()?.page;
         return page && { kind: "page", id: page.path };
-      }
-      case "template": {
-        const sandbox = sandboxesOf(this.board, section.template.name)[this.item];
-        return sandbox && { kind: "sandbox", id: sandbox.id, path: explorerPath(this.files) };
       }
       case "status":
         return undefined;

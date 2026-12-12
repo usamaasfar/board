@@ -1,5 +1,6 @@
 import { Markdown, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import type { Agent, ConversationView, Session } from "../../contract/index.ts";
+import { MANAGER } from "../../config.ts";
+import { type Agent, type ConversationView, type Sandbox, type Session, sessionName } from "../../contract/index.ts";
 import { contextWindow, splitModel } from "../../models.ts";
 import { theme } from "../../theme.ts";
 import { contextTokens, cost, transcript } from "../../transcript.ts";
@@ -11,26 +12,29 @@ import { listColumn } from "./list.ts";
 import { type TranscriptOptions, transcriptLines } from "./transcript.ts";
 
 /**
- * An agent's sessions: `◆` while running, `◇` idle, in the agent's pastel like the sidebar; the name, running or idle,
- * then its first open task and age. Design: no spinner; the diamond already says it's working.
+ * An agent's sessions: `◆` while running, `◇` idle, in the agent's pastel like the sidebar; its name in your session,
+ * the session (`#6`) and its title, then its age.
+ * Design: sessions are numbered in your session (`tester-2` in `#6`), as its manager names them; no spinner, the
+ * diamond says it works.
  */
 export function sessionList(
   sessions: Session[],
   state: (session: Session) => SessionState,
+  sandbox: (session: Session) => Sandbox | undefined,
   selected: number,
   focused: boolean,
 ): Column {
   return listColumn(sessions, selected, focused, "No sessions", (session, width) => {
-    const { busy, tasks } = state(session);
-    const icon = author(session.id, busy ? icons.working : icons.resting);
-    const status = busy ? theme.text("Running") : theme.dim("Idle");
-    const [first, ...more] = tasks;
-    const open = first ? `${first}${more.length ? ` +${more.length}` : ""}` : "";
-    const right = theme.dim(`${open}  ${ago(session.startedAt).padStart(3)}`);
-    // Design: the name pads to 14 so `Running`/`Idle` line up down the list; Idle is dim, Running white.
-    return spread(`${icon} ${author(session.id, session.id.padEnd(14))}${status}`, right, width);
+    const { busy } = state(session);
+    const icon = author(session.agent, busy ? icons.working : icons.resting);
+    const where = sandbox(session);
+    const name = `${author(session.agent, sessionName(session.id).padEnd(12))}${theme.dim(sessionNumber(session).padEnd(4))}${theme.text(where?.title ?? "")}`;
+    return spread(`${icon} ${name}`, theme.dim(ago(session.startedAt).padStart(3)), width);
   });
 }
+
+/** `#6`: the session an agent's session works in. */
+const sessionNumber = (session: Session) => (session.sandbox ? `#${session.sandbox.replace(/^sb-/, "")}` : "");
 
 export interface SessionDetail {
   agent: Agent;
@@ -59,7 +63,10 @@ export function sessionDetail(detail: SessionDetail): Column {
     return {
       head: [title(agent, session, state?.tasks ?? [], view, width), ""],
       body: (w) => [
-        ...(view ? transcriptLines(session.id, transcript(view), w, options) : []),
+        // An agent's messages come from its manager; a manager's are yours, unnamed.
+        ...(view
+          ? transcriptLines(sessionName(session.id), transcript(view), w, options, MANAGER, Boolean(state?.busy))
+          : []),
         ...(unavailable ? ["", theme.dim("Transcript disconnected. Reselect the session to retry.")] : []),
       ],
     };
@@ -67,12 +74,13 @@ export function sessionDetail(detail: SessionDetail): Column {
 }
 
 /**
- * `frontender-2 · t-12, t-14      claude-sonnet-5 · medium · 58% · $0.42`. On narrow columns the model gives way,
+ * `frontender-2 · #6 · t-12, t-14      claude-sonnet-5 · medium · 58% · $0.42`. On narrow columns the model gives way,
  * then the thinking level; the name, the context and the cost stay.
  */
 function title(agent: Agent, session: Session, tasks: string[], view: ConversationView | undefined, width: number) {
+  const where = [sessionNumber(session), ...tasks].filter(Boolean).join(", ");
   const name =
-    author(session.id, session.id, true) + (tasks.length ? ` ${theme.dim("·")} ${theme.muted(tasks.join(", "))}` : "");
+    author(session.agent, sessionName(session.id), true) + (where ? ` ${theme.dim("·")} ${theme.muted(where)}` : "");
   if (!view) return name;
   const sep = theme.dim(" · ");
   const used = contextTokens(view);
@@ -101,7 +109,7 @@ function profile(agent: Agent, sessions: SessionDetail["sessions"], width: numbe
   const { instructions } = agent;
   const count = sessions.all
     ? `${sessions.all} session${sessions.all > 1 ? "s" : ""} · ${sessions.running} running. → to see them.`
-    : "No sessions yet. Assign a task to start one.";
+    : "No sessions yet. A manager starts one when it brings the agent in.";
   return [
     author(agent.name, agent.name, true),
     "",

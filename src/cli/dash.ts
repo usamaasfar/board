@@ -1,11 +1,7 @@
 import { defineCommand } from "citty";
-import { client } from "./client.ts";
+import { open } from "./desk.ts";
 
 export default defineCommand({
-  meta: { name: "dash", description: "Open the dashboard of the running board" },
-  run: async () => {
-    await client();
-    const { openTui } = await import("../tui/index.ts");
-    await openTui();
-  },
+  meta: { name: "dash", description: "The board and your sessions, side by side" },
+  run: () => open("both"),
 });

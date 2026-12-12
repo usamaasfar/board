@@ -1,5 +1,6 @@
 import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
 import { arr, obj, opt, str } from "@earendil-works/pi-schema";
+import { MANAGER } from "../../config.ts";
 import { nodeLine, pageLine } from "../../format.ts";
 import { canWrite, pagesUnder } from "../../pages.ts";
 import type { Board } from "../board.ts";
@@ -8,12 +9,14 @@ import { text } from "./output.ts";
 
 /**
  * The board's pages, for every session: it reads them all, and writes where its agent's `pages` say, checked on every
- * call against `board.yaml` as loaded now, so `board reload` changes it for running sessions too.
+ * call against `board.yaml` as loaded now, so `board reload` changes it for running sessions too. Managers write
+ * everywhere, and delete.
  */
 export function pageTools(board: Board) {
   const writer = async (conversation: number, path: string) => {
     const session = await board.sessionOf(conversation);
-    if (!canWrite(board.agentOf(session), path)) throw new BoardError(`You can't write ${path}.`);
+    if (session.agent !== MANAGER && !canWrite(board.agentOf(session), path))
+      throw new BoardError(`You can't write ${path}.`);
     return session.id;
   };
 
@@ -23,9 +26,10 @@ export function pageTools(board: Board) {
       section("pages", async ({ conversationId }) => {
         const session = await board.sessionOf(conversationId).catch(() => undefined);
         if (!session) return undefined;
-        const scopes = Object.keys(board.agentOf(session)?.pages ?? {}).map((path) =>
-          path === "*" ? "every page" : path,
-        );
+        const scopes =
+          session.agent === MANAGER
+            ? ["every page"]
+            : Object.keys(board.agentOf(session)?.pages ?? {}).map((path) => (path === "*" ? "every page" : path));
         return [
           "Pages are the board's docs: markdown, by path (design/product), shared by every session and kept between",
           "them. Read the ones your work touches with page_read before you start; [[path]] in a page links to another.",
@@ -77,6 +81,17 @@ export function pageTools(board: Board) {
         execute: async ({ path, edits }, api) => {
           await board.editPage(await writer(api.conversationId, path), path, edits);
           return text(`Edited ${path}.`);
+        },
+      }),
+      defineTool({
+        name: "page_delete",
+        description: "Delete a page; the pages under it stay. Only managers can.",
+        parameters: obj({ path: str() }),
+        execute: async ({ path }, api) => {
+          if ((await board.sessionOf(api.conversationId)).agent !== MANAGER)
+            throw new BoardError("Only managers delete pages.");
+          await board.deletePage(path);
+          return text(`Deleted ${path}.`);
         },
       }),
     ],
