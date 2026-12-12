@@ -4,163 +4,167 @@
 
 **A persistent workspace for coding agents.**
 
-[![CI](https://github.com/usamaasfar/board/actions/workflows/ci.yml/badge.svg)](https://github.com/usamaasfar/board/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[Get started](#get-started) · [Agent guide](skills/board/SKILL.md) · [Releases](https://github.com/usamaasfar/board/releases)
 
 </div>
 
----
+Ask your coding agent to take care of a bug while you work together on something else. Close the chat. Come back tomorrow with a different agent and ask, **“Where did we leave off?”**
 
-Your coding agent opens rooms, hands each one an outcome, and keeps working with you. Every room has its own manager,
-which runs its own team of agents in its own sandbox and keeps the shared pages. Work goes on when conversations end:
-any coding agent picks up a room where another left it.
+Board keeps the work going on your machine. Each **room** has its own AI manager, a team it can call on, and an isolated copy of your repo. The conversation, decisions, and code stay with the room.
 
+## One conversation, several rooms
+
+Here's what you might ask your coding agent:
+
+> Put a room on the login redirect bug. Reproduce it, fix it, and add a regression test. In another room, find out why startup got slower. No changes there yet. Let's keep working on the dashboard here.
+
+The two rooms run in parallel. Each manager decides how to approach the work, which agents to bring in, and what to send back for another pass. You and your coding agent keep your checkout to yourselves.
+
+Later, even in a fresh session, your agent can read both rooms and catch you up:
+
+```text
+#1  Login redirect      Fix ready for review. The new test failed before the fix and passes now.
+#2  Slow startup        Found two calls to load the same config. No files changed.
 ```
-you <-> your coding agent <-(MCP)-> room managers <-> agents
-```
 
-Board runs on your machine. Agents work in microVMs, each room in its own clone of your repo, never in your checkout.
-You watch it all in the terminal; your coding agent lands the work.
+> Show me the login diff. Tell the startup room to fix the duplicate read and measure the difference.
 
-![Board's terminal view](docs/assets/dashboard-preview.png)
+The startup manager already knows what it tried. And when a finding matters beyond one room, managers can write it down on **shared pages** that every agent in the workspace can read.
 
-## Why board
+## Get started
 
-- **Never blocked.** Hand work off and keep talking. Run as many rooms at once as you like, from one session or
-  many.
-- **Managers that manage.** A room's manager decides how the work gets done: one agent or several, who reviews, what's
-  good enough. Your coding agent only says what to work on.
-- **Memory that outlives sessions.** Rooms keep their conversations, tasks track the work, and pages keep what the
-  managers learn. A new session reads the board and carries on.
-- **Real isolation.** Each room gets a microVM with its own clone on `board/room-<n>`. Model and MCP credentials stay
-  outside it.
-- **Easy on your machine.** A sandbox stops after five idle minutes and goes after fourteen days unused.
-- **Durable, any model.** Built on [Pi Durable](https://github.com/earendil-works/pi/tree/main/packages/durable):
-  runs survive restarts. Each agent picks its own provider, model and MCP servers.
+You'll need Git, a coding agent that supports HTTP MCP, and a machine that can run microVMs: Apple silicon on macOS, Linux with KVM (x64 or arm64), or WSL2 with nested virtualization on Windows.
 
-## How it works
-
-- **Rooms** (`#3`) are where work happens. Your coding agent opens one with a brief; its manager plans, starts agent
-  sessions, briefs them, and reviews what they hand back. Agents never talk to each other or to you: only to the
-  manager.
-- **Tasks** have a title, a description and a status. Your coding agent creates them and gives them to rooms; managers
-  move them along.
-- **Agents** are hires in `board.yaml`. Each running instance is a session (`engineer-1`) in one room.
-- **Pages** are markdown docs by path (`design/product`). Every agent reads them; managers write them.
-- **Sandboxes** are microVMs ([microsandbox](https://github.com/superradcompany/microsandbox)), one per room.
-
-## Quick start
-
-**Requirements:** git, and a machine that can run microVMs: macOS on Apple silicon, or Linux (x64 or arm64) with
-KVM. On Windows, use WSL2 with nested virtualization.
+### 1. Install Board and the agent skill
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/usamaasfar/board/main/install.sh | sh
-npx skills add usamaasfar/board      # teaches your coding agent to use rooms
+npx skills add usamaasfar/board
 ```
 
-Add a `board.yaml` to your project:
+The [skill](skills/board/SKILL.md) teaches your coding agent how to brief a room, pick up existing work, and bring changes back for review.
+
+### 2. Give your repo a team
+
+Create `board.yaml` at the root of your repo. Here's a starting point for an npm project. Choose models you have access to and adjust the sandbox image and setup command for your project.
 
 ```yaml
 name: acme
 
 manager:
-  model: anthropic/claude-opus-5-5
+  model: openai/gpt-5.5
   thinking: high
 
 agents:
   engineer:
-    model: anthropic/claude-sonnet-5
-    thinking: medium
-    role: Engineer. Builds and tests changes.
-  reviewer:
     model: openai/gpt-5.5
-    thinking: high
-    role: Reviews changes for bugs and missing tests.
+    thinking: medium
+    role: Reproduce bugs, implement fixes, and run tests.
 
 sandbox:
   image: node:24
-  setup: npm ci # runs once in each room's clone
+  setup: npm ci
 ```
 
-Open it, and connect your coding agent to `http://127.0.0.1:7373/mcp`:
+From that directory, run:
 
 ```bash
-board open           # checks board.yaml, signs in, starts the server, and shows the workspace
+board open
 ```
 
-Then ask your coding agent to put a room on something.
+Board checks your config, prompts for missing sign-ins, starts the local server, and opens a read-only terminal view. Quit the view with `q`. The server keeps running.
 
-## The CLI
+### 3. Connect your coding agent
+
+Add `http://127.0.0.1:7373/mcp` as an HTTP MCP server named `board` in your coding agent. One connection gives it access to all open workspaces on this machine.
+
+Try a read-only first assignment:
+
+> Open a room in acme. Find the best place to add a regression test for a login bug. Show me a similar test and the command to run it. Don't change any files.
+
+Start a new chat and ask **“What did the login room find?”**
+
+## What stays on your machine
+
+- **Your checkout.** Each room starts from your checked-out commit in a separate clone and [microVM](https://github.com/superradcompany/microsandbox). Uncommitted changes in your checkout aren't included.
+- **Your branches.** Your coding agent can pull a room's changes into a named local branch for review. Reading a room never moves code. Board's Git sync tools never push to a remote.
+- **Your workspace.** Board stores room history, tasks, pages, and sandbox clones under `~/.board/boards/<name>/`. Give each repo a unique `name` in `board.yaml`.
+
+Board runs locally. The models and MCP services you configure can still receive code and context. Their credentials stay outside the room's VM.
+
+## Reference
+
+<details>
+<summary><strong>Workspaces and CLI</strong></summary>
+
+Run `board open` in another repo with its own `board.yaml` to add a workspace. One server runs them side by side.
 
 ```bash
-board open [name]    # open a workspace (the board.yaml here, or one by name) and watch it
-board list           # the workspaces, open or stopped
-board stop [name]    # stop one workspace, or the server with all of them
-board login [name]   # sign in again to a model provider or MCP server
-board update         # install the newest release
+board open [name]    # Watch this workspace or open one by name
+board list           # List open and stopped workspaces
+board stop [name]    # Stop one workspace, or the whole server if no name is given
+board login [name]   # Sign in again to a model provider or MCP server
+board update         # Install the latest release
 ```
 
-Several workspaces run at once, one per repo, on one server.
+</details>
 
-## MCP tools
+<details>
+<summary><strong>Rooms, sandboxes, and Git</strong></summary>
 
-Coding agents use `view`, `room_create`, `room_read` (by age: `after: "10m"`, `before: "1d"`), `room_send`,
-`room_close`, `task_create`, `task_update` and `task_delete`. Reading a room does not sync Git work.
+A room's VM stops after five idle minutes. Closing a room or leaving its sandbox unused for 14 days saves the work on `board/room-<n>` in your repo and removes the sandbox. Sending a message to a closed room reopens it with its history and a fresh sandbox from that branch.
 
-Use `sandbox_pull({ workspace, room, branch })` to bring sandbox work into the named local branch, and
-`sandbox_push({ workspace, room, branch })` to merge a named local branch into the sandbox. Both require an explicit
-branch name and leave your checkout alone. Neither pushes to a remote.
+Your coding agent can move changes in either direction over MCP:
 
-## Configuration
+- `sandbox_pull({ workspace, room, branch })` commits pending sandbox changes and creates or fast-forwards the local branch you name.
+- `sandbox_push({ workspace, room, branch })` merges a named local branch into the sandbox. Conflicts stay there for the room to resolve.
+
+See the [agent guide](skills/board/SKILL.md) for the full MCP workflow, including how to assign tasks and steer a manager mid-run.
+
+</details>
+
+<details>
+<summary><strong>Models, pages, tools, and sandbox settings</strong></summary>
+
+Each manager and agent can use a different provider, model, thinking level, set of skills, and HTTP MCP servers. Board accepts Pi logins or a `.env` beside `board.yaml`. It saves sign-ins in `~/.board/auth.json`. Keep secrets out of `board.yaml`.
+
+These optional settings extend the example above. Add them to the corresponding sections rather than duplicating keys.
 
 ```yaml
 manager:
-  # …
-  skills: [review] # the page skills/review
+  skills: [review] # Reads the skills/review page
+  instructions: [instructions/manager] # Reads this page on every request
+  pages: [design, notes] # Limits where managers can write
   mcp: [context7]
-  pages: [design, notes] # where managers may write; every agent reads every page
-  instructions: [instructions/manager] # pages, read on every request
 
-statuses: # in order; new tasks start in the first
+mcp:
+  context7: { url: https://mcp.context7.com/mcp/oauth }
+
+statuses: # New tasks start in the first status
   backlog: { description: Not started., kind: backlog }
   in-progress: { description: A room is on it., kind: working }
   done: { description: Finished., kind: completed }
 
-mcp: # HTTP MCP servers; `board open` handles sign-in
-  context7: { url: https://mcp.context7.com/mcp/oauth }
-
 sandbox:
-  image: node:24
   cpus: 2
   memory: 2GiB
   disk: 8GiB
 ```
 
-Keys never go in `board.yaml`. `board open` asks for missing logins (API key or OAuth) and saves them in
-`~/.board/auth.json`; `board login` changes one later. Pi's logins and a `.env` next to `board.yaml` work too.
+</details>
 
-## Where your data lives
+## Development
 
-Board preserves closed or expired sandboxes on `board/room-<n>` branches. Explicit pulls update the local branch you name. Each workspace keeps its rooms, tasks, pages,
-transcripts and sandbox clones in `~/.board/boards/<name>/`, by the `name` in its `board.yaml`.
+Board is built on [Pi Durable](https://github.com/earendil-works/pi/tree/main/packages/durable). It's early: remote access, stdio MCP servers, and spending limits aren't supported yet.
 
-## Status
-
-Board is early and moving fast. Not yet: remote access, stdio MCP servers, budgets and limits.
-
-## Contributing
+Read [AGENTS.md](AGENTS.md) before contributing. With Bun 1.4.5 or later:
 
 ```bash
-bun install        # needs Bun 1.4.5 or later
-bun board open     # board-dev.yaml from source, beside an installed board: its own home (.board/) and port
+bun install
+bun board open     # Uses board-dev.yaml, a separate .board/ directory, and a separate port
 bun typecheck
 bun format
-bun knip           # unused files, exports and dependencies
+bun knip
 ```
 
-Read [`AGENTS.md`](AGENTS.md) first. Issues and pull requests are welcome.
-
-## License
-
-[MIT](LICENSE)
+[MIT License](LICENSE)
