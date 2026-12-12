@@ -6,45 +6,24 @@ import { type Config, ConfigError, loadConfig, loadEnv, type McpServer } from ".
 import { isPulled, pull } from "../images.ts";
 import { connectMcp, McpSignInRequired, signInMcp } from "../mcp.ts";
 import { loadModels, providersOf, splitModel } from "../models.ts";
-import { home, nameTakenBy, taken } from "../paths.ts";
+import { home } from "../paths.ts";
 import { cancelled, Screen } from "./screen.ts";
-import { launch, runningBoard, stop } from "./server-process.ts";
 
 /**
- * The board a command means: the path given, else the running board, else `BOARD_FILE` (`bun board` sets it to
- * `board-dev.yaml`), else the `board.yaml` here.
+ * Gets the workspace of `path` (a `board.yaml`, or a directory with one) ready to open: checks `board.yaml`, signs in
+ * to every model provider and MCP server its agents use, asking where something is missing, and pulls the sandbox
+ * image. Shows every step; undefined when something isn't ready.
  */
-export async function boardPath(path: string | undefined): Promise<string> {
-  return path ?? (await runningBoard())?.file ?? process.env.BOARD_FILE ?? ".";
-}
-
-/**
- * Starts the board of `path` (a `board.yaml`, or a directory with one): checks `board.yaml`, signs in to every model
- * provider and MCP server its agents use, asking where something is missing, then starts the server. A board already
- * running for the same file is left as it is; another one is stopped first. False when it didn't start.
- */
-export async function startBoard(path: string, { restart = false } = {}): Promise<boolean> {
+export async function prepare(path: string): Promise<Config | undefined> {
   const screen = new Screen();
   try {
     const config = await check(screen, path);
-    if (!config) return false;
-    const running = (await runningBoard())?.file;
-    if (running === config.file && !restart) {
-      screen.ok("Already running");
-      return true;
-    }
-    if (!(await signIn(screen, config))) return false;
-    if (!(await pullImages(screen, config))) return false;
-    screen.section("Server");
-    if (running) await stop();
-    if (running && running !== config.file) screen.ok("Stopped", shortPath(running));
-    await launch(config.file);
-    screen.ok(running === config.file ? "Restarted" : "Started", shortPath(home.log));
-    return true;
+    if (!config || !(await signIn(screen, config)) || !(await pullImage(screen, config))) return undefined;
+    return config;
   } catch (error) {
     if (error === cancelled || screen.signal.aborted) screen.note("Cancelled.");
     else screen.fail(error instanceof Error ? error.message : String(error));
-    return false;
+    return undefined;
   } finally {
     await screen.close();
   }
@@ -57,19 +36,8 @@ export async function check(screen: Screen, path: string): Promise<Config | unde
     loadEnv(config);
     screen.title(`board · ${config.name}`, shortPath(config.file));
     screen.section("board.yaml");
-    const counts = [
-      count(config.agents.length, "agent"),
-      count(config.channels.length, "channel"),
-      count(config.statuses.length, "status", "statuses"),
-      count(config.labels.length, "label"),
-      count(config.mcp.length, "MCP server"),
-      count(config.templates.length, "sandbox template"),
-    ];
-    screen.ok(counts.join(" · "));
-    const owner = nameTakenBy(config.name, config.file);
-    if (!owner) return config;
-    screen.fail(taken(config.name, shortPath(owner)));
-    return undefined;
+    screen.ok([count(config.agents.length, "agent"), count(config.mcp.length, "MCP server")].join(" · "));
+    return config;
   } catch (error) {
     if (!(error instanceof ConfigError)) throw error;
     screen.title("board", shortPath(error.file));
@@ -84,13 +52,14 @@ async function signIn(screen: Screen, config: Config): Promise<boolean> {
   let ok = true;
   const models = loadModels();
   screen.section("Models");
-  for (const agent of config.agents) {
+  const hires = [config.manager, ...config.agents];
+  for (const agent of hires) {
     if (!models.getModel(...splitModel(agent.model))) {
       screen.fail(agent.model, `${agent.name} · unknown model`);
       ok = false;
     }
   }
-  for (const [provider, agents] of providersOf(config.agents)) {
+  for (const [provider, agents] of providersOf(hires)) {
     const auth = (await models.checkAuth(provider)) ?? (await login(screen, models, provider));
     if (auth) screen.ok(provider, `${agents.join(", ")} · ${auth.source ?? auth.type}`);
     else {
@@ -101,7 +70,7 @@ async function signIn(screen: Screen, config: Config): Promise<boolean> {
 
   if (config.mcp.length) screen.section("MCP");
   for (const server of config.mcp) {
-    const users = config.agents.filter((agent) => agent.mcp.includes(server.name)).map((agent) => agent.name);
+    const users = hires.filter((agent) => agent.mcp.includes(server.name)).map((agent) => agent.name);
     try {
       await connect(screen, server).then((client) => client.close());
       screen.ok(server.name, users.join(", ") || "no agent uses it");
@@ -114,24 +83,20 @@ async function signIn(screen: Screen, config: Config): Promise<boolean> {
   return ok;
 }
 
-/** Every template's image, pulled, which also shows that sandboxes run here. False when one couldn't be. */
-async function pullImages(screen: Screen, config: Config): Promise<boolean> {
-  screen.section("Sandboxes");
-  let ok = true;
-  for (const image of new Set(config.templates.map((template) => template.image))) {
-    const users = config.templates.filter((template) => template.image === image).map((template) => template.name);
-    try {
-      if (!(await isPulled(image))) {
-        screen.note(`Pulling ${image}…`);
-        await pull(image);
-      }
-      screen.ok(image, users.join(", "));
-    } catch (error) {
-      screen.fail(image, error instanceof Error ? error.message : String(error));
-      ok = false;
+/** The sandbox image, pulled, which also shows that sandboxes run here. False when it couldn't be. */
+async function pullImage(screen: Screen, { sandbox }: Config): Promise<boolean> {
+  screen.section("Sandbox");
+  try {
+    if (!(await isPulled(sandbox.image))) {
+      screen.note(`Pulling ${sandbox.image}…`);
+      await pull(sandbox.image);
     }
+    screen.ok(sandbox.image);
+    return true;
+  } catch (error) {
+    screen.fail(sandbox.image, error instanceof Error ? error.message : String(error));
+    return false;
   }
-  return ok;
 }
 
 /** Signs in to `provider`, asking how when it offers more than one way. Undefined when it can't here. */

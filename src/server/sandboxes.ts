@@ -28,8 +28,7 @@ export class Sandboxes {
   constructor(
     /** Where the clones live, a real path: the VM mounts it as is. */
     private readonly dir: string,
-    /** Read at each use: `board.yaml` as loaded now. */
-    private readonly config: () => Config,
+    private readonly config: Config,
   ) {
     // VM names are global to the machine: tell workspaces apart by where their data lives.
     this.prefix = `board-${createHash("sha256").update(dir).digest("hex").slice(0, 8)}`;
@@ -82,7 +81,7 @@ export class Sandboxes {
 
   private async make(room: Room): Promise<void> {
     if (existsSync(this.marker(room))) return;
-    const { cwd, sandbox } = this.config();
+    const { cwd, sandbox } = this.config;
     const path = this.path(room);
     const branch = this.branch(room);
     await rm(path, { recursive: true, force: true });
@@ -105,7 +104,7 @@ export class Sandboxes {
   }
 
   private async boot(room: Room): Promise<Vm> {
-    const { sandbox } = this.config();
+    const { sandbox } = this.config;
     const path = this.path(room);
     const vm = await Vm.builder(this.name(room))
       .image(sandbox.image)
@@ -130,7 +129,7 @@ export class Sandboxes {
       await git(path, "add", "--all");
       await git(path, "commit", "--quiet", "--message", `Work left in #${room.id}`);
     }
-    await git(this.config().cwd, "fetch", "--quiet", path, `${branch}:${branch}`);
+    await git(this.config.cwd, "fetch", "--quiet", path, `${branch}:${branch}`);
   }
 
   private async remove(room: Room): Promise<void> {

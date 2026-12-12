@@ -1,7 +1,7 @@
 import type { Models } from "@earendil-works/pi-ai";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import { modelCredentials } from "./auth.ts";
-import type { Agent } from "./contract/index.ts";
+import type { Agent } from "./types.ts";
 
 /** Every built-in provider, signed in with board's and Pi's logins, or API keys from the environment. */
 export const loadModels = (): Models => builtinModels({ credentials: modelCredentials });

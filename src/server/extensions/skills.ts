@@ -1,20 +1,25 @@
 import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
-import { SKILLS_EXTENSION, skillPath, skillProblem } from "../../pages.ts";
-import type { Board } from "../board.ts";
+import { skillPath, skillProblem } from "../../pages.ts";
 import { BoardError } from "../errors.ts";
-import { text } from "./output.ts";
+import type { Workspace } from "../workspace.ts";
+import { text } from "./text.ts";
+
+/** The extension of agents with skills: their list in the prompt, and the skill tool. */
+export const SKILLS = "board-skills";
 
 /**
  * Skills as Pi has them (agentskills.io): each skill's name and description in the prompt, its instructions loaded
  * when the work matches. A skill is the page `skills/<name>`, with frontmatter; the pages under it are its files.
  * An agent gets the skills `board.yaml` gives it, and only those that are valid (`skillProblem`).
  */
-export function skillTools(board: Board) {
+export function skillsExtension(workspace: () => Workspace) {
   /** The agent's skills that are valid now, with their pages. */
   const skillsOf = async (conversation: number) => {
-    const names = board.agentOf(await board.sessionOf(conversation))?.skills ?? [];
-    const { pages } = await board.state();
+    const ws = workspace();
+    const found = await ws.whoIs(conversation);
+    const names = (found && ws.agentOf(found.session)?.skills) ?? [];
+    const { pages } = await ws.state();
     return names.flatMap((name) => {
       const page = skillProblem(name, pages) ? undefined : pages.find((p) => p.path === skillPath(name));
       return page ? [{ name, page, files: pages.filter((p) => p.path.startsWith(`${page.path}/`)) }] : [];
@@ -22,7 +27,7 @@ export function skillTools(board: Board) {
   };
 
   return defineExtension({
-    name: SKILLS_EXTENSION,
+    name: SKILLS,
     sections: [
       section("skills", async ({ conversationId }) => {
         const skills = await skillsOf(conversationId).catch(() => []);
@@ -50,7 +55,7 @@ export function skillTools(board: Board) {
         execute: async ({ name }, api) => {
           const skill = (await skillsOf(api.conversationId)).find((known) => known.name === name);
           if (!skill) throw new BoardError(`No skill "${name}" for you.`);
-          const { text: instructions } = await board.page(skill.page.path);
+          const { text: instructions } = await workspace().page(skill.page.path);
           // A skill's files are the pages under it, read with page_read.
           const files = skill.files.map((file) => `- ${file.path}: ${file.title}`);
           return text(files.length ? `${instructions}\n\nIts files (page_read):\n${files.join("\n")}` : instructions);

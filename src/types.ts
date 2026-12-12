@@ -3,7 +3,7 @@
 export type Thinking = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 /** The manager, or a hire from `board.yaml`. */
-export interface Agent {
+export type Agent = {
   name: string;
   role: string;
   /** `provider/model`: `anthropic/claude-opus-5-5`. */
@@ -15,15 +15,15 @@ export interface Agent {
   skills: string[];
   /** MCP servers it gets the tools of, by name. */
   mcp: string[];
-}
+};
 
 /** The manager: an agent that may write pages, where `pages` says (`design`, `*`). Every agent reads every page. */
-export interface Manager extends Agent {
+export type Manager = Agent & {
   pages: string[];
-}
+};
 
 /** The sandbox every room gets one of, from `board.yaml`. Sizes in MiB. */
-export interface Template {
+export type Template = {
   /** An OCI image: `node:24`. */
   image: string;
   /** Runs once in the repo clone, before anyone works in it. */
@@ -31,22 +31,22 @@ export interface Template {
   cpus: number;
   memory: number;
   disk: number;
-}
+};
 
 /** What a status means: whether its tasks are open or closed. */
 export type StatusKind = "backlog" | "todo" | "working" | "completed" | "canceled";
 
-export interface Status {
+export type Status = {
   name: string;
   description: string;
   kind: StatusKind;
-}
+};
 
 /**
  * One line of work with its own manager, its sessions and its sandbox: a clone of the repo on `board/room-<id>`,
  * from `base`. The manager's conversation is the room's conversation.
  */
-export interface Room {
+export type Room = {
   /** `#3` is 3. Numbers are never reused. */
   id: number;
   title: string;
@@ -57,9 +57,9 @@ export interface Room {
   createdAt: number;
   /** The last message in or out of the room, or its last use of the sandbox. */
   activeAt: number;
-}
+};
 
-export interface Task {
+export type Task = {
   /** `t-3`. Numbers are never reused. */
   id: string;
   title: string;
@@ -70,10 +70,10 @@ export interface Task {
   /** Epoch ms. */
   createdAt: number;
   updatedAt: number;
-}
+};
 
 /** A running instance of an agent in one room: one Pi Durable conversation, reached only by the room's manager. */
-export interface Session {
+export type Session = {
   /** Agent name and instance number: `engineer-1`. Numbers are never reused. */
   id: string;
   agent: string;
@@ -81,10 +81,10 @@ export interface Session {
   conversation: number;
   /** Epoch ms. */
   startedAt: number;
-}
+};
 
 /** A markdown page: a Pi Durable conversation without a model, whose entries are its versions. */
-export interface Page {
+export type Page = {
   /** Lowercase segments joined by `/`: `design/product`. */
   path: string;
   /** Its first `# ` heading, else the last segment of its path. */
@@ -98,4 +98,23 @@ export interface Page {
   editedBy: string;
   /** Epoch ms. */
   editedAt: number;
-}
+};
+
+/** A workspace now, as the TUI shows it. */
+export type Snapshot = {
+  name: string;
+  cwd: string;
+  manager: Manager;
+  agents: Agent[];
+  statuses: Status[];
+  rooms: Room[];
+  tasks: Task[];
+  sessions: Session[];
+  pages: Page[];
+  /** Conversations with a run under way. */
+  busy: number[];
+  /** Rooms whose sandbox VM runs. */
+  running: number[];
+  /** Rooms that have a sandbox. */
+  sandboxes: number[];
+};

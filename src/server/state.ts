@@ -2,14 +2,14 @@ import { defineDoc, defineEntry } from "@earendil-works/pi-durable";
 import type { Page, Room, Session, Task } from "../types.ts";
 
 /** Everything a workspace keeps besides transcripts and page versions, in one Pi Durable document. */
-export interface State {
+export type State = {
   rooms: Room[];
   tasks: Task[];
   sessions: Session[];
   pages: Page[];
   /** The last numbers used, so ids are never reused; sessions count per agent. */
   last: { room: number; task: number; sessions: Record<string, number> };
-}
+};
 
 export const StateDoc = defineDoc<State>({
   kind: "board.state",
@@ -20,12 +20,12 @@ export const StateDoc = defineDoc<State>({
 });
 
 /** What reaches a manager or a session: from `user` (the coding agent), `manager`, or a session id. */
-export interface Message {
+export type Message = {
   from: string;
   text: string;
   /** Epoch ms. */
   at: number;
-}
+};
 
 /** A message as the transcript of the one it reached shows it. */
 export const MessageEntry = defineEntry<Message>("board.message");
