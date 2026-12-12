@@ -1,4 +1,4 @@
-name: Board
+name: board
 cwd: . # the repo agents work on, relative to this file
 
 # The team that builds board. A coding agent opens rooms over MCP; each room's manager runs this team.
