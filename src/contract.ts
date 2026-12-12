@@ -5,9 +5,9 @@
 import type { ConversationView } from "@earendil-works/pi-durable";
 import { asyncIteratorObject, oc, type RouterContractClient, type } from "@orpc/contract";
 import * as z from "zod";
-import type { Snapshot } from "./types.ts";
+import type { Board, SandboxPath } from "./types.ts";
 
-export type { ConversationView, Snapshot };
+export type { ConversationView };
 
 /** A workspace this machine knows: its name, its `board.yaml`, and whether the server runs it. */
 export interface WorkspaceInfo {
@@ -16,20 +16,25 @@ export interface WorkspaceInfo {
   open: boolean;
 }
 
-const name = z.object({ name: z.string() });
+const workspace = z.object({ workspace: z.string() });
+const View = type<ConversationView>();
 
 export const contract = {
   list: oc.output(type<WorkspaceInfo[]>()),
   /** Opens the workspace of a checked `board.yaml`; its sign-ins are done. Returns its name. */
   open: oc.input(z.object({ file: z.string() })).output(z.string()),
   /** Stops a workspace: its runs pause until it opens again. */
-  stop: oc.input(name).output(z.void()),
+  stop: oc.input(workspace).output(z.void()),
   /** A workspace now, then after every change. */
-  watch: oc.input(name).output(asyncIteratorObject(type<Snapshot>())),
-  /** A conversation of a workspace now, then after every change: a room's, a session's or a page's. */
-  conversation: oc
-    .input(z.object({ name: z.string(), id: z.number() }))
-    .output(asyncIteratorObject(type<ConversationView>())),
+  board: oc.input(workspace).output(asyncIteratorObject(type<Board>())),
+  /** A room's manager (`manager-3`) or a session (`engineer-1`), now and after every change. */
+  session: oc.input(workspace.extend({ id: z.string() })).output(asyncIteratorObject(View)),
+  /** A page's text now, then after every edit. */
+  page: oc.input(workspace.extend({ path: z.string() })).output(asyncIteratorObject(z.string())),
+  /** A folder or file in a room's sandbox (`src/auth`; the top by default) now, then after every change. */
+  sandbox: oc
+    .input(workspace.extend({ room: z.number(), path: z.string().default("") }))
+    .output(asyncIteratorObject(type<SandboxPath>())),
 };
 
 export type Client = RouterContractClient<typeof contract>;

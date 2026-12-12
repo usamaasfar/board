@@ -15,10 +15,7 @@ export type Agent = {
   skills: string[];
   /** MCP servers it gets the tools of, by name. */
   mcp: string[];
-};
-
-/** The manager: an agent that may write pages, where `pages` says (`design`, `*`). Every agent reads every page. */
-export type Manager = Agent & {
+  /** Where it may write pages (`design`, `*`): only the manager writes. Every agent reads every page. */
   pages: string[];
 };
 
@@ -95,26 +92,62 @@ export type Page = {
   description?: string;
   conversation: number;
   /** `user`, or the manager of a room: `#3`. */
+  createdBy: string;
   editedBy: string;
   /** Epoch ms. */
+  createdAt: number;
   editedAt: number;
 };
 
+/** What reaches a manager or a session: from `user` (the coding agent), `manager`, or a session id. */
+export type Message = {
+  from: string;
+  text: string;
+  /** Epoch ms. */
+  at: number;
+};
+
+/** A room's sandbox, as the TUI shows it. */
+export type Sandbox = {
+  /** `room-3`. */
+  id: string;
+  room: number;
+  /** `board/room-3`. */
+  branch: string;
+  /** Absolute: the clone on the host, mounted at the same path in the VM. */
+  path: string;
+  /** Epoch ms. */
+  createdAt: number;
+};
+
+/** An entry of a folder in a sandbox's clone; `files` counts what a folder holds at any depth. */
+export type FileEntry =
+  | { kind: "folder"; name: string; files: number }
+  | { kind: "file"; name: string; size: number; modifiedAt: number };
+
+/**
+ * A path in a sandbox's clone: a folder's entries (folders first, then files, each by name), or a file's text, missing
+ * when it's binary, a symbolic link or too large, as `skipped` says. Only the repo's files show, never ignored ones.
+ */
+export type SandboxPath =
+  | { kind: "folder"; entries: FileEntry[] }
+  | { kind: "file"; size: number; text?: string; skipped?: "binary" | "link" | "large" };
+
 /** A workspace now, as the TUI shows it. */
-export type Snapshot = {
+export type Board = {
   name: string;
   cwd: string;
-  manager: Manager;
-  agents: Agent[];
   statuses: Status[];
+  /** The manager first, then the hires. */
+  agents: Agent[];
+  sandbox: Template;
   rooms: Room[];
   tasks: Task[];
   sessions: Session[];
+  sandboxes: Sandbox[];
   pages: Page[];
-  /** Conversations with a run under way. */
-  busy: number[];
-  /** Rooms whose sandbox VM runs. */
-  running: number[];
-  /** Rooms that have a sandbox. */
-  sandboxes: number[];
+  /** Sessions with a run under way, and rooms whose manager has one: `manager-3`. */
+  busy: string[];
+  /** Sandboxes whose VM runs. */
+  runningSandboxes: string[];
 };

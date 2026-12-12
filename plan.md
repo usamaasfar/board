@@ -41,10 +41,11 @@ human <-> coding agent <-(MCP)-> manager <-> agents
     replies; `after`/`before` are ages (`30s`, `5m`, `2h`, `3d`). No message ids.
   - `room_send({ workspace, room, message })`.
   - `task_create`, `task_update` (title, description, room), `task_delete`.
-- **TUI** (`board open` shows it): view only. 50/50 split: left half is the section bar (40%) and the list (60%);
-  right half is the detail (room/session transcript, task, page). Sections in order: Rooms, Tasks, Agents, Pages.
-  Rooms list as `#n title`. Bottom of the section bar: `Sandbox n/n` (running/total). Elegant and minimal; the user
-  tweaks the design after.
+- **TUI** (`board open` shows it): view only. It is the user's design from before the rewrite, kept as it was (every
+  `// Design:` comment stands). Never replace it; change only what the data forces. Changes: Channels became Rooms
+  (`# all` lists every room; each room at work is listed under it like a channel's threads, showing its manager and
+  sessions), groups in order Rooms, Tasks, Agents, Pages, and `Sandbox n/n` pinned at the bottom (its files explorer
+  kept). Sizes: two halves; the left half is the sidebar (40%) and the list (60%), the right half the detail.
 
 ## Architecture
 
@@ -82,14 +83,13 @@ src/
 - [x] workspace operations + extensions (prompt, manager tools, pages, skills); answers forwarded as plain inputs
 - [x] MCP server, oRPC contract, serve
 - [x] CLI: open, list, stop, login, update
-- [x] TUI (first pass; the user tweaks the design next)
+- [x] TUI: the user's design restored from f76a41d, rooms instead of channels, the sizes above
 - [x] board.yaml, board-dev.yaml, README, AGENTS.md, skills/board/SKILL.md (docs/ is gitignored and empty here)
 - [x] typecheck, format, knip; real run over MCP on a scratch repo: room → manager → engineer → commit → answer,
       a task queued on a busy room and moved to done, branch brought to the repo, list/stop.
 
 ## Next
 
-- TUI design pass with the user.
 - `instructions/manager` page for the board team (board.yaml names it).
 
 ## Open, for later

@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import * as z from "zod";
 import { PAGE_PATH, PAGE_SCOPE } from "./pages.ts";
-import type { Agent, Manager, Status, Template } from "./types.ts";
+import type { Agent, Status, Template } from "./types.ts";
 
 const Name = z.string().regex(/^[a-z][a-z0-9-]*$/, "Use lowercase letters, digits and dashes");
 const PAGE_PATH_HINT = "Use a page path: lowercase letters, digits and dashes, joined by /";
@@ -74,7 +74,7 @@ export interface Config {
   /** Absolute: the repository agents work on. */
   cwd: string;
   /** Every room's manager. */
-  manager: Manager;
+  manager: Agent;
   /** The hires managers start sessions of. */
   agents: Agent[];
   /** In order; new tasks start in the first. */
@@ -143,7 +143,7 @@ export async function loadConfig(path: string): Promise<Config> {
     root,
     cwd: resolve(root, cwd),
     manager: { name: "manager", ...manager },
-    agents: named(agents),
+    agents: named(agents).map((agent) => ({ ...agent, pages: [] })),
     statuses: statuses ? named(statuses) : DEFAULT_STATUSES,
     sandbox,
     mcp: named(mcp),

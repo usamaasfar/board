@@ -71,10 +71,15 @@ export async function serve(): Promise<void> {
         Object.entries(await readWorkspaces()).map(([name, { file }]) => ({ name, file, open: open.has(name) })),
       ),
       open: os.open.handler(({ input }) => openFile(input.file)),
-      stop: os.stop.handler(({ input }) => stop(input.name)),
-      watch: os.watch.handler(({ input, signal }) => find(input.name).watch(signal)),
-      conversation: os.conversation.handler(({ input, signal }) =>
-        find(input.name).watchConversation(input.id, signal),
+      stop: os.stop.handler(({ input }) => stop(input.workspace)),
+      board: os.board.handler(({ input, signal }) => find(input.workspace).watch(signal)),
+      session: os.session.handler(async ({ input, signal }) => {
+        const workspace = find(input.workspace);
+        return workspace.watchConversation(await workspace.conversationOf(input.id), signal);
+      }),
+      page: os.page.handler(({ input, signal }) => find(input.workspace).watchPage(input.path, signal)),
+      sandbox: os.sandbox.handler(({ input, signal }) =>
+        find(input.workspace).watchSandbox(input.room, input.path, signal),
       ),
     }),
     {

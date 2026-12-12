@@ -1,8 +1,6 @@
 import { mkdir, realpath } from "node:fs/promises";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { AssistantMessage } from "@earendil-works/pi-ai";
 import {
-  AssistantEntry,
   type Conversation,
   type ConversationId,
   configure,
@@ -19,16 +17,18 @@ import { connectMcp } from "../mcp.ts";
 import { loadModels, modelProblems, splitModel } from "../models.ts";
 import { PAGE_PATH, pageMeta } from "../pages.ts";
 import { workspaceHome } from "../paths.ts";
-import type { Agent, Page, Room, Session, Snapshot, Task } from "../types.ts";
+import { MessageEntry, roomMessage } from "../transcript.ts";
+import type { Agent, Board, Message, Page, Room, SandboxPath, Session, Task } from "../types.ts";
 import { changes } from "./changes.ts";
 import { BoardError } from "./errors.ts";
 import { agentExtension } from "./extensions/agent.ts";
 import { MANAGER, managerExtension } from "./extensions/manager.ts";
 import { mcpExtension, mcpExtensionName } from "./extensions/mcp.ts";
 import { SKILLS, skillsExtension } from "./extensions/skills.ts";
+import { watchPath } from "./files.ts";
 import { git } from "./git.ts";
 import { Sandboxes } from "./sandboxes.ts";
-import { copy, type Message, MessageEntry, PageEntry, type State, StateDoc } from "./state.ts";
+import { copy, PageEntry, type State, StateDoc } from "./state.ts";
 
 const context = BACKGROUND_CONTEXT;
 const DAY = 24 * 60 * 60 * 1000;
@@ -156,7 +156,7 @@ export class Workspace {
     do {
       const page = await conversation.entries({}, 200, cursor, context);
       for (const entry of page.items) {
-        const message = MessageEntry.is(entry) ? entry.data : AssistantEntry.is(entry) ? answer(entry) : undefined;
+        const message = roomMessage(entry);
         if (!message || message.at >= before) continue;
         if (message.at < after) return found.reverse();
         found.push(message);
@@ -301,7 +301,16 @@ export class Workspace {
       let page = state.pages.find((known) => known.path === path);
       if (!page) {
         const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
-        state.pages.push({ path, title: path, conversation: conversation.id, editedBy: by, editedAt: Date.now() });
+        const now = Date.now();
+        state.pages.push({
+          path,
+          title: path,
+          conversation: conversation.id,
+          createdBy: by,
+          editedBy: by,
+          createdAt: now,
+          editedAt: now,
+        });
         state.pages.sort((a, b) => a.path.localeCompare(b.path));
         // Only changes to drafts are recorded, so take the page from the draft array.
         page = state.pages.find((known) => known.path === path) as Page;
@@ -342,33 +351,65 @@ export class Workspace {
   // ── watching ─────────────────────────────────────────────────────────────────
 
   /** The workspace now, then again after every change. */
-  async *watch(signal?: AbortSignal): AsyncGenerator<Snapshot> {
+  async *watch(signal?: AbortSignal): AsyncGenerator<Board> {
     const state = await this.harness.watchDoc(StateDoc, context);
     if (!state) return;
     const graph = await this.harness.watchTaskGraph(context);
     const running = this.sandboxes.running.watch();
-    const { name, cwd, manager, agents, statuses } = this.config;
+    const { name, cwd, manager, agents, statuses, sandbox } = this.config;
     for await (const _ of changes([state, graph, running], signal)) {
       const { rooms, tasks, sessions, pages } = state.value;
-      const busy = Object.values(graph.value.tasks).flatMap((task) => (task.background ? [] : [task.conversationId]));
+      const working = new Set(
+        Object.values(graph.value.tasks).flatMap((task) => (task.background ? [] : [task.conversationId as number])),
+      );
+      const busy = [
+        ...rooms.filter((room) => working.has(room.conversation)).map((room) => `manager-${room.id}`),
+        ...sessions.filter((session) => working.has(session.conversation)).map((session) => session.id),
+      ];
       yield {
         name,
         cwd,
-        manager,
-        agents,
         statuses,
+        agents: [manager, ...agents],
+        sandbox,
         rooms,
         tasks,
         sessions,
+        sandboxes: this.sandboxes.made(rooms).map((room) => this.sandboxes.of(room)),
         pages,
-        busy: [...new Set(busy as number[])],
-        running: running.value,
-        sandboxes: this.sandboxes.made(rooms).map((room) => room.id),
+        busy,
+        runningSandboxes: running.value.map((id) => `room-${id}`),
       };
     }
   }
 
-  /** A conversation's view now, then again after every change: a manager's, a session's, or a page's versions. */
+  /** A folder or file in a room's sandbox now, then again after every change. */
+  async watchSandbox(room: number, path: string, signal?: AbortSignal): Promise<AsyncGenerator<SandboxPath>> {
+    return watchPath(this.sandboxes.of(await this.room(room)).path, path, signal);
+  }
+
+  /** A room's manager or a session's conversation, by its id: `manager-3` or `engineer-1`. */
+  async conversationOf(id: string): Promise<number> {
+    const { rooms, sessions } = await this.state();
+    const room = id.match(/^manager-(\d+)$/)?.[1];
+    const conversation =
+      room === undefined
+        ? sessions.find((session) => session.id === id)?.conversation
+        : rooms.find((known) => known.id === Number(room))?.conversation;
+    if (conversation === undefined) throw new BoardError(`No session "${id}".`);
+    return conversation;
+  }
+
+  /** A page's text now, then again after every edit. */
+  async watchPage(path: string, signal?: AbortSignal): Promise<AsyncGenerator<string>> {
+    const watch = await (await this.conversation(findPage(await this.state(), path).conversation)).watch(context);
+    return (async function* () {
+      for await (const _ of changes([watch], signal))
+        yield watch.value.entries.filter(PageEntry.is).at(-1)?.data.text ?? "";
+    })();
+  }
+
+  /** A manager's or a session's conversation now, then again after every change. */
   async watchConversation(id: number, signal?: AbortSignal) {
     const watch = await (await this.conversation(id)).watch(context);
     return (async function* () {
@@ -433,7 +474,7 @@ export class Workspace {
         await this.conversation(session.conversation)
       ).entries({ minEntryId: settled.answer, maxEntryId: settled.answer }, 1, undefined, context)
     ).items[0];
-    const text = (entry && AssistantEntry.is(entry) && answer(entry)?.text) || "(an empty answer)";
+    const text = (entry && roomMessage(entry)?.text) || "(an empty answer)";
     await this.send(room, session.id, text, `answer-${session.conversation}-${settled.answer}`);
   }
 
@@ -473,20 +514,6 @@ export function taskCard(task: Task): string {
     `${task.id}  [${task.status}]${room}  ${task.title}`,
     ...(task.description ? ["", task.description] : []),
   ].join("\n");
-}
-
-/** An assistant entry as a room message: its text when it ended its run, or why it failed. */
-function answer(entry: { model?: readonly unknown[] }): Message | undefined {
-  const message = entry.model?.[0] as AssistantMessage | undefined;
-  if (!message) return undefined;
-  if (message.stopReason === "error" || message.stopReason === "aborted")
-    return { from: "manager", text: `(${message.errorMessage ?? message.stopReason})`, at: message.timestamp };
-  if (message.stopReason !== "stop") return undefined;
-  const text = message.content
-    .flatMap((part) => (part.type === "text" ? [part.text] : []))
-    .join("\n")
-    .trim();
-  return text ? { from: "manager", text, at: message.timestamp } : undefined;
 }
 
 function findTask(state: Pick<State, "tasks">, id: string): Task {

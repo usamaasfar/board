@@ -4,7 +4,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { SandboxNotFoundError, Sandbox as Vm } from "microsandbox";
 import type { Config } from "../config.ts";
-import type { Room } from "../types.ts";
+import type { Room, Sandbox } from "../types.ts";
 import { BoardError } from "./errors.ts";
 import { clone, git } from "./git.ts";
 import { Live } from "./live.ts";
@@ -43,6 +43,17 @@ export class Sandboxes {
   async vm(room: Room): Promise<Vm> {
     await this.prepare(room);
     return this.boot(room);
+  }
+
+  /** The room's sandbox, as the TUI shows it. */
+  of(room: Room): Sandbox {
+    return {
+      id: `room-${room.id}`,
+      room: room.id,
+      branch: this.branch(room),
+      path: this.path(room),
+      createdAt: room.createdAt,
+    };
   }
 
   /** The rooms whose sandbox exists now. */

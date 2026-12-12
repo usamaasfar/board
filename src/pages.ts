@@ -1,4 +1,4 @@
-/** Pages' rules: paths, write access, titles, levels and skills. */
+/** Pages' rules, shared by the server, the CLI and the TUI: paths, write access, titles, links, levels and skills. */
 import type { Page } from "./types.ts";
 
 const SEGMENT = "[a-z0-9][a-z0-9-]*";
@@ -10,19 +10,31 @@ export const PAGE_PATH = new RegExp(`^${SEGMENT}(/${SEGMENT})*$`);
 export const PAGE_SCOPE = new RegExp(`^(\\*|${SEGMENT}(/${SEGMENT})*)$`);
 
 /** Skills are the pages under this one: `skills/react`. */
-const SKILLS = "skills";
+export const SKILLS = "skills";
 
-/** Whether `scopes` (the manager's `pages`) cover `path`. */
+/** Whether `scopes` (the manager's `pages`) cover `path`: a path covers the pages under it, `*` every page. */
 export function canWrite(scopes: string[], path: string): boolean {
   return scopes.some((scope) => scope === "*" || path === scope || path.startsWith(`${scope}/`));
 }
 
+/** The pages `text` links to with `[[path]]`, in order, once each. Links are only text: nothing stores them. */
+export function linksOf(text: string): string[] {
+  const paths = [...text.matchAll(/\[\[([^\]\s]+)\]\]/g)].map((match) => match[1] ?? "");
+  return [...new Set(paths.filter((path) => PAGE_PATH.test(path)))];
+}
+
 /** A path in the page tree: the page there, if there is one, and how many pages sit under it at any depth. */
-interface PageNode {
+export interface PageNode {
   path: string;
   title: string;
   page?: Page;
   below: number;
+}
+
+export function pageNode(pages: Page[], path: string): PageNode {
+  const page = pages.find((p) => p.path === path);
+  const below = pages.filter((p) => p.path.startsWith(`${path}/`)).length;
+  return { path, title: page?.title ?? path.split("/").at(-1) ?? path, page, below };
 }
 
 /** The paths one level under `parent`, the top level when undefined; `skills` first at the top. */
@@ -31,11 +43,7 @@ export function pagesUnder(pages: Page[], parent?: string): PageNode[] {
   const under = parent ? pages.filter((page) => page.path.startsWith(`${parent}/`)) : pages;
   const paths = [...new Set(under.map((page) => page.path.split("/").slice(0, depth).join("/")))].toSorted();
   const ordered = parent ? paths : [...paths.filter((p) => p === SKILLS), ...paths.filter((p) => p !== SKILLS)];
-  return ordered.map((path) => {
-    const page = pages.find((p) => p.path === path);
-    const below = pages.filter((p) => p.path.startsWith(`${path}/`)).length;
-    return { path, title: page?.title ?? path.split("/").at(-1) ?? path, page, below };
-  });
+  return ordered.map((path) => pageNode(pages, path));
 }
 
 /** What a page's text says about it: its title, and the `name` and `description` in its frontmatter, as skills have. */
@@ -62,13 +70,24 @@ function field(yaml: string, key: string): string | undefined {
 export const skillPath = (name: string) => `${SKILLS}/${name}`;
 
 /**
- * Why the page for the skill `name` isn't one, as the Agent Skills format has it (agentskills.io): it must exist, and
- * its frontmatter must have a `description`, the text that says when to load it. A `name` there must match.
+ * Why the page for the skill `name` isn't one, as the Agent Skills format has it (agentskills.io, as Pi loads
+ * `SKILL.md`): it must exist, and its frontmatter must have a `description`, the text that says when to load it. A
+ * `name` there must match. Undefined when it's a skill.
  */
 export function skillProblem(name: string, pages: Page[]): string | undefined {
   const page = pages.find((p) => p.path === skillPath(name));
   if (!page) return `${skillPath(name)} doesn't exist`;
-  if (!page.description) return `${page.path} has no description in its frontmatter`;
-  if (page.name && page.name !== name) return `${page.path} is named "${page.name}" in its frontmatter`;
+  const why = invalidSkill(page);
+  return why && `${skillPath(name)} ${why}`;
+}
+
+/** Why a skill's page isn't a valid skill: `has no description in its frontmatter`; undefined when it is. */
+export function invalidSkill(page: Page): string | undefined {
+  if (!page.description) return "has no description in its frontmatter";
+  const name = page.path.slice(SKILLS.length + 1);
+  if (page.name && page.name !== name) return `is named "${page.name}" in its frontmatter`;
   return undefined;
 }
+
+/** Whether `path` is a skill: a page right under `skills/`. The pages under a skill are its files. */
+export const isSkillPage = (path: string) => path.startsWith(`${SKILLS}/`) && path.split("/").length === 2;
