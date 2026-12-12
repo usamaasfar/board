@@ -4,7 +4,7 @@ import type { Board, Room, Status } from "../../types.ts";
 import { isSkill, managerOf, tasksOf } from "../data.ts";
 import type { Column } from "../frame.ts";
 import { inView } from "../frame.ts";
-import { icons, invert, statusGlyph } from "../style.ts";
+import { icons, invert, spinner, statusGlyph } from "../style.ts";
 import { spread } from "../text.ts";
 
 /** One sidebar entry, and what opens when it's selected. */
@@ -77,11 +77,14 @@ function describe(board: Board, section: Exclude<Section, { kind: "rooms" }>): {
   const label = (text: string, empty: boolean) => (empty ? theme.dim(text) : theme.text(text));
   switch (section.kind) {
     case "room": {
-      // Design: `#3 title`, like a channel; its count how many in it (manager and sessions) are running.
+      // Design: the shared spinner goes before a running room; idle rooms keep the slot so numbers align.
       const { room } = section;
       const people = [managerOf(room), ...board.sessions.filter((s) => s.room === room.id).map((s) => s.id)];
       const running = people.filter((id) => board.busy.includes(id)).length;
-      return { name: label(`#${room.id} ${room.title}`, !running), count: count(running) };
+      return {
+        name: `${running ? spinner() : " "} ${label(`#${room.id} ${room.title}`, !running)}`,
+        count: count(running),
+      };
     }
     case "status": {
       const n = tasksOf(board, section.status.name).length;
