@@ -1,7 +1,7 @@
 import { pageNode, pagesUnder } from "../../pages.ts";
 import { theme } from "../../theme.ts";
-import type { Agent, Board, Room, Status } from "../../types.ts";
-import { isSkill, managerOf, sandboxState, sessionsOf, tasksOf } from "../data.ts";
+import type { Board, Room, Status } from "../../types.ts";
+import { isSkill, managerOf, sandboxState, tasksOf } from "../data.ts";
 import type { Column } from "../frame.ts";
 import { inView } from "../frame.ts";
 import { author, icons, invert, sandboxIcon, statusGlyph } from "../style.ts";
@@ -11,25 +11,21 @@ import { spread } from "../text.ts";
 export type Section =
   | { kind: "room"; room: Room }
   | { kind: "status"; status: Status }
-  | { kind: "agent"; agent: Agent }
   | { kind: "page"; path: string }
   | { kind: "sandbox" };
 
 const GROUPS: Record<Exclude<Section["kind"], "sandbox">, string> = {
   room: "Rooms",
   status: "Tasks",
-  agent: "Agents",
   page: "Pages",
 };
 
 export function sections(board: Board): Section[] {
   return [
-    // Design: Rooms, Tasks, Agents, Pages, in this order: where the work is, what it is, who does it, what they know.
-    // Every room, newest first. The sandbox is pinned to the bottom.
+    // Design: Rooms, Tasks, Pages, in this order: where the work is, what it is, what they know. Agents work inside
+    // rooms, so they show there. Every room, newest first. The sandbox is pinned to the bottom.
     ...board.rooms.toReversed().map((room) => ({ kind: "room" as const, room })),
     ...board.statuses.map((status) => ({ kind: "status" as const, status })),
-    // Design: Agents are the hires managers run; a room's manager is the room itself, so it shows under Rooms.
-    ...board.agents.filter((agent) => agent.name !== "manager").map((agent) => ({ kind: "agent" as const, agent })),
     ...pagesUnder(board.pages).map(({ path }) => ({ kind: "page" as const, path })),
     { kind: "sandbox" as const },
   ];
@@ -86,13 +82,6 @@ function describe(board: Board, section: Section): { name: string; count: string
       const people = [managerOf(room), ...board.sessions.filter((s) => s.room === room.id).map((s) => s.id)];
       const running = people.filter((id) => board.busy.includes(id)).length;
       return { name: label(`#${room.id} ${room.title}`, !running), count: count(running) };
-    }
-    case "agent": {
-      // Design: `◆` while a session works, `◇` otherwise, the icon and the name in the agent's pastel.
-      const { name } = section.agent;
-      const own = sessionsOf(board, name);
-      const icon = own.some((session) => board.busy.includes(session.id)) ? icons.working : icons.resting;
-      return { name: author(name, `${icon} ${name}`), count: count(own.length) };
     }
     case "status": {
       const n = tasksOf(board, section.status.name).length;

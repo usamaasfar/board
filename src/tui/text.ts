@@ -14,11 +14,6 @@ export function fit(text: string, suffix: string, width: number): string {
   return truncateToWidth(truncateToWidth(text, room, "…") + suffix, width, "…");
 }
 
-/** A dim label and a value, for detail views: `model     anthropic/claude-opus-5-5`. */
-export function field(label: string, value: string): string {
-  return theme.dim(label.padEnd(10)) + value;
-}
-
 /** Elapsed time in its two largest units: `45s`, `4m 12s`. */
 export function duration(ms: number): string {
   const seconds = Math.max(0, Math.floor(ms / 1000));

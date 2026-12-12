@@ -9,25 +9,12 @@ export function tasksOf(board: Board, status: string) {
 /** A room's manager, as the TUI shows it among sessions: `manager-3`. */
 export const managerOf = (room: Room) => `manager-${room.id}`;
 
-/** A room's manager as a session of the agent `manager`. */
-export const managerSession = (room: Room): Session => ({
-  id: managerOf(room),
-  agent: "manager",
-  room: room.id,
-  conversation: room.conversation,
-  startedAt: room.createdAt,
-});
-
 /** Whether the room's manager or one of its sessions works now. */
 function roomBusy(board: Board, room: Room): boolean {
   return (
     board.busy.includes(managerOf(room)) ||
     board.sessions.some((session) => session.room === room.id && board.busy.includes(session.id))
   );
-}
-
-export function sessionsOf(board: Board, agent: string): Session[] {
-  return board.sessions.filter((session) => session.agent === agent);
 }
 
 /** What the sandbox views need besides the sandbox: whether its VM runs, whether a session in it works, and its sessions. */
