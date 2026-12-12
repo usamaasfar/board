@@ -44,7 +44,7 @@ export function sidebarColumn(board: Board, all: Section[], selected: number, fo
   const bottom: string[] = [];
   let selectedLine = 0;
   all.forEach((section, i) => {
-    // Design: the sandbox is one row, `Sandbox n/n`, pinned to the bottom, without a label or a rule above.
+    // Design: the sandbox is one row, `Sandbox`, pinned to the bottom, without a label, a count or a rule above.
     const lines = section.kind === "sandbox" ? bottom : top;
     if (section.kind !== "sandbox" && all[i - 1]?.kind !== section.kind) {
       // Design: one blank line between groups, none above the first; no rules or boxes around groups.
@@ -99,7 +99,7 @@ function describe(board: Board, section: Section): { name: string; count: string
     }
     case "sandbox": {
       // Design: `◧` (white) when any room's sandbox runs, turning while someone works in one; `□` (dim) otherwise.
-      // On the right `1/2`, running out of all, so it reads without a legend.
+      // No count: how many run is in the status bar.
       const own = board.rooms
         .filter((room) => board.sandboxes.some((sandbox) => sandbox.room === room.id))
         .map((room) => sandboxState(board, room));
@@ -108,7 +108,7 @@ function describe(board: Board, section: Section): { name: string; count: string
         running > 0,
         own.some((state) => state.running && state.busy),
       );
-      return { name: `${icon} ${label("Sandbox", !own.length)}`, count: theme.dim(`${running}/${own.length}`) };
+      return { name: `${icon} ${label("Sandbox", !own.length)}`, count: "" };
     }
   }
 }

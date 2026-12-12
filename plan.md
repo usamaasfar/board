@@ -39,13 +39,17 @@ human <-> coding agent <-(MCP)-> manager <-> agents
   - `room_create({ workspace, message })`: opens `#n` with its manager; `message` is the brief.
   - `room_read({ workspace, room, after?, before?, limit? })`: user messages, agents' final answers and manager
     replies; `after`/`before` are ages (`30s`, `5m`, `2h`, `3d`). No message ids.
-  - `room_send({ workspace, room, message })`.
-  - `task_create`, `task_update` (title, description, room), `task_delete`.
-- **TUI** (`board open` shows it): view only. It is the user's design from before the rewrite, kept as it was (every
-  `// Design:` comment stands). Never replace it; change only what the data forces. Changes: Channels became Rooms
-  (`# all` lists every room; each room at work is listed under it like a channel's threads, showing its manager and
-  sessions), groups in order Rooms, Tasks, Agents, Pages, and `Sandbox n/n` pinned at the bottom (its files explorer
-  kept). Sizes: two halves; the left half is the sidebar (40%) and the list (60%), the right half the detail.
+  - `room_send({ workspace, room, message })`; to a closed room it opens it again, the manager told so.
+  - `room_close({ workspace, room })`: stops everyone in it, brings its work to `board/room-<n>`, gives back the
+    sandbox; it leaves `view` and the TUI.
+  - `task_create`, `task_update` (title, description, status, room; `room: 0` takes it off), `task_delete`.
+- **TUI** (`board open` shows it): view only. It is the user's design from before the rewrite (every `// Design:`
+  comment stands). Never replace it; change only what the user asks. Sidebar: Rooms (every open room as `#n title`,
+  its count how many in it run), Tasks, Pages, and `Sandbox` pinned at the bottom (no count, no rule). A room has no
+  list: the rest of the screen is its manager's conversation; the user's messages sit behind a `┃` bar with no
+  header, everyone else's under `◆ name  time`. Agents' sessions aren't shown for now. Tasks and Sandbox keep
+  sidebar, list and detail: two halves, the left half the sidebar (40%) and the list (60%). Status bar: Rooms, Tasks,
+  Sessions, Running, Sandboxes (running).
 
 ## Architecture
 
@@ -92,8 +96,10 @@ src/
 
 Tested on the real workspace `board` on deepseek (board.yaml; switch back to the real models after): the MCP tools,
 the manager loop, room_close (closing mid-run commits pending work as "Work left in #n"; room_send reopens in a fresh
-sandbox from the branch), the VM idle stop (~5 min). The room_read/task bugs rooms #1 and #2 found are fixed.
-Still to test: the 14-day sweep (fake `activeAt`).
+sandbox from the branch, the manager told), the VM idle stop (~5 min), the 14-day sweep (`/tmp/sweep.ts`: kept at
+13 days, at 15 the pending work committed as "Work left in #2" and the clone and VM gone). The room_read/task bugs
+rooms #1 and #2 found are fixed. Not tested: an engineer committing on deepseek here, managers writing pages, two
+workspaces at once, the TUI in a real terminal.
 
 - `instructions/manager` page for the board team (board.yaml names it).
 

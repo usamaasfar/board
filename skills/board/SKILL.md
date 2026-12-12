@@ -54,7 +54,7 @@ Several independent outcomes are several rooms; they run at once. Related work g
 ## Tasks
 
 Tasks track the work across rooms. `task_create` (with `room` to hand it over), `task_update` (title, description,
-status, another room, or `room: null` to take it off its room), `task_delete`. A room's manager moves its tasks' status as the work goes; it hears when
+status, another room, or `room: 0` to take it off its room), `task_delete`. A room's manager moves its tasks' status as the work goes; it hears when
 you give it a task, change it or take it away. You can queue several tasks on a busy room: its manager takes them on.
 
 ## Landing

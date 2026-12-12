@@ -126,17 +126,19 @@ export function mcpHandler(workspaces: () => Map<string, Workspace>) {
       "task_update",
       {
         description:
-          "Change a task's title, description or status, give it to a room, or take it off its room (room: null). The rooms it leaves and joins hear of it.",
+          "Change a task's title, description or status, give it to a room, or take it off its room (room: 0). The rooms it leaves and joins hear of it.",
         inputSchema: z.object({
           workspace: Name,
           task: z.string().describe("t-3"),
           title: z.string().min(1).optional(),
           description: z.string().optional(),
           status: z.string().optional(),
-          room: Room.nullable().optional(),
+          // 0, not null: some MCP clients drop nulls.
+          room: z.number().int().nonnegative().describe("A room's number: 3 for #3; 0 for none").optional(),
         }),
       },
-      async ({ workspace, task, ...change }) => reply(taskCard(await find(workspace).updateTask(task, change))),
+      async ({ workspace, task, room, ...change }) =>
+        reply(taskCard(await find(workspace).updateTask(task, { ...change, room: room === 0 ? null : room }))),
     );
     server.registerTool(
       "task_delete",

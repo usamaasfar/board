@@ -94,7 +94,7 @@ export class App implements Component {
       {
         title: `${theme.strong(board.name)} ${theme.dim("·")} ${theme.muted(board.cwd.replace(homedir(), "~"))}`,
         status: theme.dim(
-          `Rooms ${board.rooms.length} · Tasks ${board.tasks.length} · Sessions ${board.sessions.length} · Running ${board.busy.length}`,
+          `Rooms ${board.rooms.filter((room) => !room.closedAt).length} · Tasks ${board.tasks.length} · Sessions ${board.sessions.length} · Running ${board.busy.length} · Sandboxes ${board.runningSandboxes.length}`,
         ),
         dropFirst: this.focus !== "sidebar",
       },

@@ -158,6 +158,9 @@ export class Workspace {
 
   /** Gives `text` to the room's manager: it steers the run under way, or starts one. */
   async send(room: Room, from: string, text: string, requestId?: string): Promise<void> {
+    // The manager didn't see its room close: the user's next message tells it, as it opens the room again.
+    if (room.closedAt && from === "user")
+      text = `(This room was closed ${new Date(room.closedAt).toISOString()} and is open again: its sessions were stopped, and its sandbox is a fresh clone of board/room-${room.id}.)\n\n${text}`;
     await this.deliver(room.conversation, { from, text, at: Date.now() }, requestId);
     await this.touch(room.id, from === "user");
   }
@@ -236,7 +239,7 @@ export class Workspace {
       return { before, task: copy(task) };
     }, context);
     if (before.room !== undefined && before.room !== task.room)
-      await this.tell(before.room, `${task.id} isn't yours anymore: ${task.title}.`);
+      await this.tell(before.room, `${task.id} isn't yours anymore: ${task.title}.`, { wake: false });
     if (task.room === undefined) return task;
     if (before.room !== task.room) await this.tell(task.room, `${task.id} is yours.\n\n${taskCard(task)}`);
     else if (before.title !== task.title || before.description !== task.description)
@@ -251,7 +254,7 @@ export class Workspace {
       state.tasks = state.tasks.filter((known) => known.id !== task.id);
       return task;
     }, context);
-    if (task.room !== undefined) await this.tell(task.room, `${task.id} was deleted: ${task.title}.`);
+    if (task.room !== undefined) await this.tell(task.room, `${task.id} was deleted: ${task.title}.`, { wake: false });
     return task;
   }
 
@@ -511,9 +514,14 @@ export class Workspace {
     }
   }
 
-  /** Tells a room's manager something about its tasks, as the user. The change is made either way. */
-  private async tell(id: number, text: string): Promise<void> {
-    await this.send(await this.room(id), "user", text).catch((error) => console.error(`[${this.config.name}]`, error));
+  /**
+   * Tells a room's manager something about its tasks, as the user. The change is made either way. A task taken away
+   * doesn't open a closed room (`wake: false`); one given to it does.
+   */
+  private async tell(id: number, text: string, { wake = true } = {}): Promise<void> {
+    const room = await this.room(id);
+    if (room.closedAt && !wake) return;
+    await this.send(room, "user", text).catch((error) => console.error(`[${this.config.name}]`, error));
   }
 
   /** Marks the room used now; the user's messages open it again when it was closed. */
