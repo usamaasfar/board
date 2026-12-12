@@ -208,7 +208,7 @@ export class Sandboxes {
     const ref = `refs/heads/${branch}`;
     const before = (await git(cwd, "rev-parse", "--verify", "--quiet", ref).catch(() => "")).trim();
     const head = (await git(this.path(room), "rev-parse", "HEAD")).trim();
-    if (before !== head) await git(cwd, "fetch", "--quiet", this.path(room), `HEAD:${ref}`);
+    if (before !== head) await git(cwd, "fetch", this.path(room), `HEAD:${ref}`);
     return `${before || room.base}..${ref}`;
   }
 
