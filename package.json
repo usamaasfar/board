@@ -22,6 +22,7 @@
     "@earendil-works/pi-mcp": "1.8.0",
     "@earendil-works/pi-schema": "1.8.0",
     "@earendil-works/pi-tui": "1.8.0",
+    "@modelcontextprotocol/server": "2.5.0",
     "@orpc/client": "2.0.0-beta.55",
     "@orpc/contract": "2.0.0-beta.55",
     "@orpc/server": "2.0.0-beta.55",

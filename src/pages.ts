@@ -1,5 +1,5 @@
 /** Pages' rules, shared by the server, the CLI and the TUI: paths, write access, titles, links, levels and skills. */
-import type { Agent, Page } from "./contract/index.ts";
+import type { Agent, Page } from "./types.ts";
 
 const SEGMENT = "[a-z0-9][a-z0-9-]*";
 
@@ -9,23 +9,12 @@ export const PAGE_PATH = new RegExp(`^${SEGMENT}(/${SEGMENT})*$`);
 /** A key of an agent's `pages`: a path, which covers the pages under it, or `*` for every page. */
 export const PAGE_SCOPE = new RegExp(`^(\\*|${SEGMENT}(/${SEGMENT})*)$`);
 
-/** The extension only agents with `skills` get: the skill tool. */
-export const SKILLS_EXTENSION = "board-skills";
-
 /** Skills are the pages under this one: `skills/react`. */
 export const SKILLS = "skills";
 
-/** Whether `agent` may write the page at `path`: a path in its `pages` covers it, or `*` does. Every agent reads all. */
-export function canWrite(agent: Pick<Agent, "pages"> | undefined, path: string): boolean {
-  return Object.keys(agent?.pages ?? {}).some(
-    (scope) => scope === "*" || path === scope || path.startsWith(`${scope}/`),
-  );
-}
-
-/** The pages `text` links to with `[[path]]`, in order, once each. Links are only text: nothing stores them. */
-export function linksOf(text: string): string[] {
-  const paths = [...text.matchAll(/\[\[([^\]\s]+)\]\]/g)].map((match) => match[1] ?? "");
-  return [...new Set(paths.filter((path) => PAGE_PATH.test(path)))];
+/** Whether `scopes` (the manager's `pages`) cover `path`: a path covers the pages under it, `*` every page. */
+export function canWrite(scopes: string[], path: string): boolean {
+  return scopes.some((scope) => scope === "*" || path === scope || path.startsWith(`${scope}/`));
 }
 
 /** A path in the page tree: the page there, if there is one, and how many pages sit under it at any depth. */

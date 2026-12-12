@@ -16,13 +16,9 @@ import {
   StreamDecoder,
 } from "@earendil-works/pi-durable/env";
 import type { Sandbox as Vm } from "microsandbox";
-import type { Sandbox } from "../contract/index.ts";
 
 /** Longest a command may run when the call sets no timeout. */
 const MAX_TIMEOUT_SECONDS = 60 * 60;
-
-/** The coding tools' extension: only sessions in a sandbox have it. */
-export const CODING_TOOLS = "coding-tools";
 
 /**
  * A sandbox as Pi Durable's execution environment: commands and files in its VM, never on the host. It implements what
@@ -30,17 +26,13 @@ export const CODING_TOOLS = "coding-tools";
  * the clone is at the same path there as on the host.
  */
 export class SandboxEnv implements ExecutionEnv {
-  readonly id: string;
-  cwd: string;
-
   constructor(
-    sandbox: Sandbox,
+    readonly id: string,
+    /** The clone, at the same path on the host and in the VM. */
+    readonly cwd: string,
     /** The running VM, started when it isn't. */
     private readonly vm: () => Promise<Vm>,
-  ) {
-    this.id = `sandbox:${sandbox.id}`;
-    this.cwd = sandbox.path;
-  }
+  ) {}
 
   async absolutePath(path: string, _context: Context): Promise<Result<string, FileError>> {
     return ok(this.resolve(path));
