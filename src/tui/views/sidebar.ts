@@ -22,15 +22,15 @@ const GROUPS: Record<Exclude<Section["kind"], "rooms" | "room">, string> = {
 
 export function sections(board: Board): Section[] {
   return [
-    // Design: Tasks, Rooms, Pages. New rooms don't push the task statuses down.
+    // Design: Tasks, Pages, Rooms. New rooms don't push other groups down.
     ...board.statuses.map((status) => ({ kind: "status" as const, status })),
+    ...pagesUnder(board.pages).map(({ path }) => ({ kind: "page" as const, path })),
     { kind: "rooms" as const },
     // Every open room, newest first; closed ones leave the sidebar list.
     ...board.rooms
       .filter((room) => !room.closedAt)
       .toReversed()
       .map((room) => ({ kind: "room" as const, room })),
-    ...pagesUnder(board.pages).map(({ path }) => ({ kind: "page" as const, path })),
   ];
 }
 
