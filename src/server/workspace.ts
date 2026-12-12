@@ -33,9 +33,6 @@ import { copy, type Message, MessageEntry, PageEntry, type State, StateDoc } fro
 const context = BACKGROUND_CONTEXT;
 const DAY = 24 * 60 * 60 * 1000;
 
-/** A message in a room, as `room_read` shows it: the user, a session's final answer, or the manager's. */
-export type RoomMessage = Message;
-
 /**
  * One `board.yaml`: its own Harness, where every room's manager and every session is a conversation, and the
  * operations on its rooms, tasks, sessions and pages.
@@ -152,9 +149,9 @@ export class Workspace {
    * The room's messages, oldest first: what the user and the sessions sent its manager, and the manager's answers. Only
    * those at or after `after` and before `before` (epoch ms), and of those the newest `limit`.
    */
-  async messages(room: Room, { after = 0, before = Infinity, limit = 20 } = {}): Promise<RoomMessage[]> {
+  async messages(room: Room, { after = 0, before = Infinity, limit = 20 } = {}): Promise<Message[]> {
     const conversation = await this.conversation(room.conversation);
-    const found: RoomMessage[] = [];
+    const found: Message[] = [];
     let cursor: Parameters<Conversation["entries"]>[2];
     do {
       const page = await conversation.entries({}, 200, cursor, context);
@@ -479,7 +476,7 @@ export function taskCard(task: Task): string {
 }
 
 /** An assistant entry as a room message: its text when it ended its run, or why it failed. */
-function answer(entry: { model?: readonly unknown[] }): RoomMessage | undefined {
+function answer(entry: { model?: readonly unknown[] }): Message | undefined {
   const message = entry.model?.[0] as AssistantMessage | undefined;
   if (!message) return undefined;
   if (message.stopReason === "error" || message.stopReason === "aborted")

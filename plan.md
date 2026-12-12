@@ -77,14 +77,20 @@ src/
 - [x] Read the old code, Pi Durable and MCP SDK v2 docs (`@modelcontextprotocol/server` 2.5: `McpServer`,
       `registerTool`, `createMcpHandler(factory).fetch`, host/origin guards).
 - [x] Removed TUI, oRPC contract/router, threads, inbox, resource commands.
-- [ ] types, config, state, paths, workspaces registry
-- [ ] sandboxes (one per room, idle 5m, sweep 14d)
-- [ ] workspace operations + extensions (prompt, manager tools, report task, pages, skills)
-- [ ] MCP server, oRPC contract/router, serve
-- [ ] CLI: open, list, stop, login, update
-- [ ] TUI
-- [ ] board.yaml, board-dev.yaml, README, AGENTS.md, skills/board/SKILL.md, docs
-- [ ] typecheck, format, knip; real run with a coding agent over MCP
+- [x] types, config, state, paths, workspaces registry
+- [x] sandboxes (one per room, idle 5m, sweep 14d; reading a room brings its branch to the repo)
+- [x] workspace operations + extensions (prompt, manager tools, pages, skills); answers forwarded as plain inputs
+- [x] MCP server, oRPC contract, serve
+- [x] CLI: open, list, stop, login, update
+- [x] TUI (first pass; the user tweaks the design next)
+- [x] board.yaml, board-dev.yaml, README, AGENTS.md, skills/board/SKILL.md (docs/ is gitignored and empty here)
+- [x] typecheck, format, knip; real run over MCP on a scratch repo: room → manager → engineer → commit → answer,
+      a task queued on a busy room and moved to done, branch brought to the repo, list/stop.
+
+## Next
+
+- TUI design pass with the user.
+- `instructions/manager` page for the board team (board.yaml names it).
 
 ## Open, for later
 

@@ -1,20 +1,25 @@
 name: board
 cwd: . # the repo agents work on, relative to this file
 
-# The team that builds board. The manager (a coding agent, through the board CLI) plans, assigns, reviews and lands.
+# The team that builds board. A coding agent opens rooms over MCP; each room's manager runs this team.
+manager:
+  model: openai-codex/gpt-6.2-sol
+  thinking: high
+  mcp: [context7]
+  skills: [principle-imp, principle-bug, blunt-code]
+  pages: ["*"]
+  instructions: [instructions/team, instructions/manager]
+
 agents:
   engineer:
     model: openai-codex/gpt-6.2-sol
     thinking: high
     mcp: [context7]
     skills: [principle-imp, principle-bug, blunt-code]
-    pages:
-      docs: write
-      notes: write
     role: |
-      Engineer. Builds one change at a time in its sandbox: the code, its docs page, and the manager's skill when a
-      command changes. Follows AGENTS.md. Done means bun typecheck, bun format and bun knip pass and the change was
-      tried for real.
+      Engineer. Builds one change at a time in the room's sandbox: the code, its docs, and the board skill when a tool
+      changes. Follows AGENTS.md. Done means bun typecheck, bun format and bun knip pass and the change was tried for
+      real.
     instructions: [instructions/team, instructions/engineer]
 
   reviewer:
@@ -22,66 +27,48 @@ agents:
     thinking: high
     skills: [review]
     role: |
-      Reviewer. Works in the author's sandbox: reads the diff, runs the checks, tries the change, and posts findings in
-      the thread with file:line, bugs first. Holds the change to AGENTS.md and the docs pages. Doesn't edit code.
+      Reviewer. Reads the diff in the room's sandbox, runs the checks, tries the change, and reports findings with
+      file:line, bugs first. Holds the change to AGENTS.md and the docs. Doesn't edit code.
     instructions: [instructions/team, instructions/reviewer]
 
   researcher:
     model: opencode-go/deepseek-v4.1-flash
     thinking: high
     mcp: [context7, exa]
-    pages:
-      design: write
-      notes: write
     role: |
-      Researcher. Works without a sandbox: reads library docs and the web, compares how other tools solve a problem,
-      and writes the findings as a design page for the manager to decide on. Cites sources. Writes no code.
+      Researcher. Reads library docs and the web, compares how other tools solve a problem, and reports findings with
+      sources for the manager to decide on. Writes no code.
     instructions: [instructions/team, instructions/researcher]
 
-tasks:
-  statuses: # in order; new tasks start in the first
-    backlog:
-      description: Not planned yet.
-      kind: backlog
-    planned:
-      description: Agreed with the user; up next.
-      kind: todo
-    in-progress:
-      description: A session is on it.
-      kind: working
-    in-review:
-      description: Built; the reviewer or the manager is checking it.
-      kind: working
-    done:
-      description: Landed on main.
-      kind: completed
-    canceled:
-      description: Won't be done.
-      kind: canceled
-  labels:
-    feature:
-      description: New functionality.
-    bug:
-      description: Something that doesn't work as intended.
-    improvement:
-      description: Make existing functionality better.
+statuses: # in order; new tasks start in the first
+  backlog:
+    description: Not planned yet.
+    kind: backlog
+  planned:
+    description: Agreed with the user; up next.
+    kind: todo
+  in-progress:
+    description: A room is on it.
+    kind: working
+  in-review:
+    description: Built; being checked.
+    kind: working
+  done:
+    description: Landed on main.
+    kind: completed
+  canceled:
+    description: Won't be done.
+    kind: canceled
 
-channels: # general is always there
-  general:
-    description: Everything else.
-  build:
-    description: One thread per change, its author and reviewer in it.
-  design:
-    description: Research and proposals before anything is built.
+sandbox: # every room gets one: a clone of the repo on board/room-<n>
+  image: node:24
+  setup: npm i -g bun@1.4.5 && bun install --frozen-lockfile
+  cpus: 4
+  memory: 4GiB
+  disk: 16GiB
 
-mcp: # servers agents can use; sign-in happens on `board start`
+mcp: # servers agents can use; sign-in happens on `board open`
   context7:
     url: https://mcp.context7.com/mcp/oauth
   exa:
     url: https://mcp.exa.ai/mcp?login
-
-sandboxes: # templates; `board sandbox create` uses the first unless named
-  bun:
-    image: node:24
-    setup: npm i -g bun@1.4.5 && bun install --frozen-lockfile
-    resources: { cpus: 4, memory: 4GiB, disk: 16GiB }
