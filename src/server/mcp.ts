@@ -71,11 +71,11 @@ export function mcpHandler(workspaces: () => Map<string, Workspace>) {
         });
         const state = (await ws.busy(found.conversation)) ? "working" : "waiting for you";
         const branch = await ws.sandboxes.bring(found).then(
-          () => `board/room-${found.id} in the repo has the room's commits.`,
-          (error: Error) => `board/room-${found.id} in the repo is behind the room's: ${error.message}`,
+          (brought) => (brought ? `\nboard/room-${found.id} in the repo has the room's commits.` : ""),
+          (error: Error) => `\nboard/room-${found.id} in the repo is behind the room's: ${error.message}`,
         );
         const lines = messages.map((message) => `── ${message.from} · ${ago(message.at)}\n${message.text}`);
-        return reply([`#${found.id} ${found.title} · ${state}\n${branch}`, ...lines].join("\n\n"));
+        return reply([`#${found.id} ${found.title} · ${state}${branch}`, ...lines].join("\n\n"));
       },
     );
     server.registerTool(
@@ -108,14 +108,14 @@ export function mcpHandler(workspaces: () => Map<string, Workspace>) {
       "task_update",
       {
         description:
-          "Change a task's title, description or status, or give it to a room. The rooms it leaves and joins hear of it.",
+          "Change a task's title, description or status, give it to a room, or take it off its room (room: null). The rooms it leaves and joins hear of it.",
         inputSchema: z.object({
           workspace: Name,
           task: z.string().describe("t-3"),
           title: z.string().min(1).optional(),
           description: z.string().optional(),
           status: z.string().optional(),
-          room: Room.optional(),
+          room: Room.nullable().optional(),
         }),
       },
       async ({ workspace, task, ...change }) => reply(taskCard(await find(workspace).updateTask(task, change))),

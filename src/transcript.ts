@@ -25,14 +25,16 @@ export function roomMessage(
   if (MessageEntry.is(entry as never)) return entry.data as Message;
   const message = entry.model?.[0] as AssistantMessage | undefined;
   if (!AssistantEntry.is(entry as never) || !message) return undefined;
+  // When it was written: `timestamp` is when its request started.
+  const at = message.timestamp + (message.durationMs ?? 0);
   if (message.stopReason === "error" || message.stopReason === "aborted")
-    return { from: answerer, text: `(${message.errorMessage ?? message.stopReason})`, at: message.timestamp };
+    return { from: answerer, text: `(${message.errorMessage ?? message.stopReason})`, at };
   if (message.stopReason !== "stop") return undefined;
   const text = message.content
     .flatMap((part) => (part.type === "text" ? [part.text] : []))
     .join("\n")
     .trim();
-  return text ? { from: answerer, text, at: message.timestamp } : undefined;
+  return text ? { from: answerer, text, at } : undefined;
 }
 
 export interface ToolCall {

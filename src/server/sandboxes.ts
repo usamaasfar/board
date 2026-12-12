@@ -134,18 +134,23 @@ export class Sandboxes {
   /**
    * Brings the room's branch from its clone to the repo, fast-forward only, with what's pending committed first when
    * `commit` (only once its VM is gone: git that writes in the clone runs in the VM otherwise). Git refuses when the
-   * branch is checked out in the repo or moved on there. Nothing to bring without a sandbox.
+   * branch is checked out in the repo or moved on there. False when there's no sandbox, so nothing to bring.
    */
-  async bring(room: Room, { commit = false } = {}): Promise<void> {
-    if (!existsSync(this.marker(room))) return;
+  async bring(room: Room, { commit = false } = {}): Promise<boolean> {
+    if (!existsSync(this.marker(room))) return false;
     const path = this.path(room);
     const branch = this.branch(room);
     if (commit && (await git(path, "status", "--porcelain")).trim()) {
       await git(path, "add", "--all");
       await git(path, "commit", "--quiet", "--message", `Work left in #${room.id}`);
     }
+    const head = (await git(path, "rev-parse", "HEAD")).trim();
+    const there = await git(this.config.cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`).catch(
+      () => "",
+    );
     // Reads the clone from the host; nothing writes in it.
-    await git(this.config.cwd, "fetch", "--quiet", path, `${branch}:${branch}`);
+    if (there.trim() !== head) await git(this.config.cwd, "fetch", "--quiet", path, `${branch}:${branch}`);
+    return true;
   }
 
   private async remove(room: Room): Promise<void> {

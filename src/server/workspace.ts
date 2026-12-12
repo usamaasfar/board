@@ -157,8 +157,8 @@ export class Workspace {
       const page = await conversation.entries({}, 200, cursor, context);
       for (const entry of page.items) {
         const message = roomMessage(entry);
-        if (!message || message.at >= before) continue;
-        if (message.at < after) return found.reverse();
+        // Entries are in the order they were written, which isn't quite `at`'s: a steered message waits for its turn.
+        if (!message || message.at >= before || message.at < after) continue;
         found.push(message);
         if (found.length === limit) return found.reverse();
       }
@@ -199,17 +199,22 @@ export class Workspace {
   /** Changes a task; the rooms it leaves and joins hear of it, and its room hears what changed. */
   async updateTask(
     id: string,
-    change: Partial<Pick<Task, "title" | "description" | "status" | "room">>,
+    change: Partial<Pick<Task, "title" | "description" | "status">> & { room?: number | null },
+    { of }: { of?: Room } = {},
   ): Promise<Task> {
     if (change.status !== undefined && !this.config.statuses.some((status) => status.name === change.status))
       throw new BoardError(
         `No status "${change.status}". Statuses: ${this.config.statuses.map((s) => s.name).join(", ")}.`,
       );
-    if (change.room !== undefined) await this.room(change.room);
+    if (typeof change.room === "number") await this.room(change.room);
+    const { room, ...rest } = change;
     const { before, task } = await this.harness.commit(async (tx) => {
       const task = findTask(await tx.doc(StateDoc), id);
+      if (of && task.room !== of.id) throw new BoardError(`${id} isn't #${of.id}'s.`);
       const before = copy(task);
-      Object.assign(task, change);
+      Object.assign(task, rest);
+      if (room === null) delete task.room;
+      else if (room !== undefined) task.room = room;
       task.updatedAt = Date.now();
       return { before, task: copy(task) };
     }, context);
@@ -488,9 +493,9 @@ export class Workspace {
     }
   }
 
-  /** Tells a room's manager something about its tasks, as the user. */
+  /** Tells a room's manager something about its tasks, as the user. The change is made either way. */
   private async tell(id: number, text: string): Promise<void> {
-    await this.send(await this.room(id), "user", text);
+    await this.send(await this.room(id), "user", text).catch((error) => console.error(`[${this.config.name}]`, error));
   }
 
   private async touch(id: number): Promise<void> {

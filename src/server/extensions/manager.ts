@@ -111,11 +111,8 @@ export function managerExtension(workspace: () => Workspace) {
         description: "Move one of this room's tasks to another status.",
         parameters: obj({ task: str({ description: "t-3" }), status: str() }),
         execute: async ({ task, status }, api) => {
-          const room = await roomOf(api.conversationId);
-          const tasks = (await workspace().state()).tasks;
-          if (!tasks.some((known) => known.id === task && known.room === room.id))
-            throw new BoardError(`${task} isn't #${room.id}'s.`);
-          return text(taskCard(await workspace().updateTask(task, { status })));
+          const of = await roomOf(api.conversationId);
+          return text(taskCard(await workspace().updateTask(task, { status }, { of })));
         },
       }),
       defineTool({
