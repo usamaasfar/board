@@ -9,7 +9,7 @@ import { type Column, renderFrame, type Scroll, scrollBy, scrollEnd, scrollTop }
 import { colorNames, SPINNER_INTERVAL_MS } from "./style.ts";
 import { clamp } from "./text.ts";
 import { pageDetail, pageList } from "./views/pages.ts";
-import { roomDetail } from "./views/rooms.ts";
+import { roomDetail, roomList } from "./views/rooms.ts";
 import { type Explorer, explorer, explorerPath, sandboxDetail, sandboxList } from "./views/sandboxes.ts";
 import { type Section, sections, sidebarColumn } from "./views/sidebar.ts";
 import { taskDetail, taskList } from "./views/tasks.ts";
@@ -139,6 +139,13 @@ export class App implements Component {
           taskDetail({ task: tasks[this.item], kind, scroll: this.scroll, focused }),
         ];
       }
+      case "rooms": {
+        // Design: the Rooms header shows all rooms on the right; opening one replaces the list with its conversation.
+        const rooms = this.allRooms();
+        const room = rooms[this.item];
+        if (focused && room) return [this.roomColumn(room, followed, unavailable, focused)];
+        return [roomList(rooms, (r) => this.running(r).length, this.item, listFocused)];
+      }
       case "room":
         // Design: no list for a room; the right is its manager's conversation. Agents' sessions aren't shown for now.
         return [this.roomColumn(section.room, followed, unavailable, focused)];
@@ -167,10 +174,20 @@ export class App implements Component {
     }
   }
 
+  /** Every room: open ones, then closed ones, each newest first. */
+  private allRooms(): Room[] {
+    return (this.board?.rooms ?? []).toSorted((a, b) => Number(!!a.closedAt) - Number(!!b.closedAt) || b.id - a.id);
+  }
+
+  /** Who's running in a room: its manager and its sessions. */
+  private running(room: Room): string[] {
+    const busy = this.board?.busy ?? [];
+    return [managerOf(room), ...this.people(room).map((s) => s.id)].filter((id) => busy.includes(id));
+  }
+
   /** A room as a conversation, with a line for everyone in it at work. */
   private roomColumn(room: Room, followed: Followed | undefined, unavailable: boolean, focused: boolean) {
-    const busy = this.board?.busy ?? [];
-    const working = [managerOf(room), ...this.people(room).map((s) => s.id)].filter((id) => busy.includes(id));
+    const working = this.running(room);
     return roomDetail(
       room,
       followed?.value as ConversationView | undefined,
@@ -212,7 +229,7 @@ export class App implements Component {
     if (this.focus === "detail" && kind === "sandbox" && !this.files.open)
       this.files.item = clamp(this.files.item + step, this.entries().length);
     else if (this.focus === "detail")
-      scrollBy(this.files.open ? this.files.scroll : this.scroll, step, kind === "room");
+      scrollBy(this.files.open ? this.files.scroll : this.scroll, step, kind === "room" || kind === "rooms");
     else if (this.focus === "sidebar" && this.board) {
       this.section = clamp(this.section + step, sections(this.board).length);
       this.item = 0;
@@ -275,8 +292,13 @@ export class App implements Component {
   private openRoom(id: number): void {
     const board = this.board;
     if (!board) return;
-    this.section = sections(board).findIndex((s) => s.kind === "room" && s.room.id === id);
-    this.item = 0;
+    const all = sections(board);
+    const index = all.findIndex((s) => s.kind === "room" && s.room.id === id);
+    const item = index < 0 ? this.allRooms().findIndex((room) => room.id === id) : 0;
+    if (item < 0) return;
+    this.section = Math.max(0, index);
+    this.item = item;
+    this.focus = "detail";
     this.inside = [];
     this.resetDetail();
   }
@@ -307,7 +329,7 @@ export class App implements Component {
    */
   private resetDetail(): void {
     const kind = this.current()?.kind;
-    this.scroll = kind === "room" ? scrollEnd() : scrollTop();
+    this.scroll = kind === "room" || kind === "rooms" ? scrollEnd() : scrollTop();
     this.files = explorer();
   }
 
@@ -323,6 +345,8 @@ export class App implements Component {
     switch (section.kind) {
       case "status":
         return tasksOf(this.board, section.status.name);
+      case "rooms":
+        return this.allRooms();
       case "room":
         return [];
       case "page":
@@ -449,6 +473,10 @@ export class App implements Component {
     const section = this.current();
     if (!this.board || !section) return undefined;
     switch (section.kind) {
+      case "rooms": {
+        const room = this.allRooms()[this.item];
+        return room && { kind: "session", id: managerOf(room) };
+      }
       case "room":
         return { kind: "session", id: managerOf(section.room) };
       case "page": {

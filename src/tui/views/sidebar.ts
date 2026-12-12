@@ -9,19 +9,21 @@ import { spread } from "../text.ts";
 
 /** One sidebar entry, and what opens when it's selected. */
 export type Section =
+  /** The Rooms header: every room, closed ones too. */
+  | { kind: "rooms" }
   | { kind: "room"; room: Room }
   | { kind: "status"; status: Status }
   | { kind: "page"; path: string }
   | { kind: "sandbox" };
 
-const GROUPS: Record<Exclude<Section["kind"], "sandbox">, string> = {
-  room: "Rooms",
+const GROUPS: Record<Exclude<Section["kind"], "sandbox" | "rooms" | "room">, string> = {
   status: "Tasks",
   page: "Pages",
 };
 
 export function sections(board: Board): Section[] {
   return [
+    { kind: "rooms" as const },
     // Design: Rooms, Tasks, Pages, in this order: where the work is, what it is, what they know. Agents work inside
     // rooms, so they show there. Every open room, newest first; closed ones leave. The sandbox is pinned to the bottom.
     ...board.rooms
@@ -46,7 +48,14 @@ export function sidebarColumn(board: Board, all: Section[], selected: number, fo
   all.forEach((section, i) => {
     // Design: the sandbox is one row, `Sandbox`, pinned to the bottom, without a label, a count or a rule above.
     const lines = section.kind === "sandbox" ? bottom : top;
-    if (section.kind !== "sandbox" && all[i - 1]?.kind !== section.kind) {
+    // Design: the Rooms header is itself a row, selectable like the rooms under it: it lists every room.
+    if (section.kind === "rooms") {
+      const line = spread(theme.strong("Rooms"), "", width);
+      if (i === selected) selectedLine = lines.length;
+      lines.push(i === selected && focused ? invert(line, width) : line);
+      return;
+    }
+    if (section.kind !== "sandbox" && section.kind !== "room" && all[i - 1]?.kind !== section.kind) {
       // Design: one blank line between groups, none above the first; no rules or boxes around groups.
       if (lines.length) lines.push("");
       // Design: the label sits in the `›` column (column 0), so its children read as indented under it. Labels are
@@ -72,7 +81,7 @@ export function sidebarColumn(board: Board, all: Section[], selected: number, fo
 }
 
 /** A section's name with its icon, and its dim count on the right: blank when 0. */
-function describe(board: Board, section: Section): { name: string; count: string } {
+function describe(board: Board, section: Exclude<Section, { kind: "rooms" }>): { name: string; count: string } {
   const count = (n: number) => (n ? theme.dim(String(n)) : "");
   // Design: anything but agents is white, or dim when empty. Every row is the same plain weight, never bold, so the
   // bold labels are the only headings.

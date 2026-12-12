@@ -5,10 +5,26 @@ import { roomMessage } from "../../transcript.ts";
 import type { Message, Room } from "../../types.ts";
 import { type Column, detailColumn, type Scroll } from "../frame.ts";
 import { author, MUTED_OPEN, messageTheme, spinner, textStyles } from "../style.ts";
-import { clock, dayLabel, sameDay, spread } from "../text.ts";
+import { ago, clock, dayLabel, sameDay, spread } from "../text.ts";
+import { listColumn } from "./list.ts";
 
 /** Messages from one author this close together share a header. */
 const GROUP_MS = 5 * 60_000;
+
+/**
+ * Every room: `#n title`, then how many run in it and when it was last used. Closed rooms are dim.
+ * Design: numbers pad to the widest (`#1 ` vs `#12`), so titles line up; the number is dim.
+ */
+export function roomList(rooms: Room[], running: (room: Room) => number, selected: number, focused: boolean): Column {
+  const digits = Math.max(0, ...rooms.map((room) => String(room.id).length)) + 1;
+  return listColumn(rooms, selected, focused, "No rooms", (room, width) => {
+    const number = theme.dim(`#${room.id}`.padEnd(digits + 1));
+    const title = room.closedAt ? theme.dim(room.title) : theme.text(room.title);
+    const n = running(room);
+    const right = theme.dim(`${room.closedAt ? "closed" : n ? String(n) : ""}  ${ago(room.activeAt).padStart(3)}`);
+    return spread(`${number}${title}`, right, width);
+  });
+}
 
 /**
  * A room as a conversation, live, under its number: what the coding agent and the sessions sent its manager, and the

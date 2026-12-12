@@ -45,7 +45,8 @@ human <-> coding agent <-(MCP)-> manager <-> agents
   - `task_create`, `task_update` (title, description, status, room; `room: 0` takes it off), `task_delete`.
 - **TUI** (`board open` shows it): view only. It is the user's design from before the rewrite (every `// Design:`
   comment stands). Never replace it; change only what the user asks. Sidebar: Rooms (every open room as `#n title`,
-  its count how many in it run), Tasks, Pages, and `Sandbox` pinned at the bottom (no count, no rule). A room has no
+  its count how many in it run), Tasks, Pages, and `Sandbox` pinned at the bottom (no count, no rule). Selecting the
+  Rooms header lists all rooms, including closed ones, on the right. Open a row to read its conversation. A room has no
   list: the rest of the screen is its manager's conversation; the user's messages sit behind a `┃` bar with no
   header, everyone else's under `◆ name  time`. Agents' sessions aren't shown for now. Tasks and Sandbox keep
   sidebar, list and detail: two halves, the left half the sidebar (40%) and the list (60%). Status bar: Rooms, Tasks,
