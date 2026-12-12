@@ -1,5 +1,5 @@
 import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
-import { arr, obj, str } from "@earendil-works/pi-schema";
+import { arr, bool, obj, str } from "@earendil-works/pi-schema";
 import { canWrite } from "../../pages.ts";
 import { BoardError } from "../errors.ts";
 import { taskCard, type Workspace } from "../workspace.ts";
@@ -98,11 +98,13 @@ export function managerExtension(workspace: () => Workspace) {
       defineTool({
         name: "room_need_input",
         description:
-          "Mark this room as needing the coding agent's input. Use only when you need a decision or information to proceed; ask the question in your final answer.",
-        parameters: obj({}),
-        execute: async (_, api) => {
-          await workspace().requestRoomInput((await roomOf(api.conversationId)).id);
-          return text("Marked as needing input. Ask your question in your final answer.");
+          "Set whether this room needs the coding agent's input. If true, say what you need in your final answer. Set false if a tool event or session answer resolves the request without a user reply.",
+        parameters: obj({ needed: bool() }),
+        execute: async ({ needed }, api) => {
+          await workspace().setRoomNeedsInput((await roomOf(api.conversationId)).id, needed);
+          return text(
+            needed ? "Marked as needing input. Ask your question in your final answer." : "Cleared the input request.",
+          );
         },
       }),
       defineTool({

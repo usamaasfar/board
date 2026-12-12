@@ -153,7 +153,7 @@ export class Sandboxes {
     return `${branch}, new:\n${commits}${files ? `\n\nFiles:\n${files}` : ""}`;
   }
 
-  async push(room: Room, branch: string): Promise<{ commits: number; conflicts: string[]; head?: string }> {
+  async push(room: Room, branch: string): Promise<{ commits: number; conflicts: string[]; summary?: string }> {
     const ref = await this.branchRef(branch);
     const cwd = this.config.cwd;
     await git(cwd, "show-ref", "--verify", ref);
@@ -164,7 +164,8 @@ export class Sandboxes {
       await git(cwd, "bundle", "create", bundle, ref);
       await this.save(room, run);
       await run("fetch", "--quiet", bundle, ref);
-      const commits = Number(await run("rev-list", "--count", "HEAD..FETCH_HEAD"));
+      const before = (await run("rev-parse", "HEAD")).trim();
+      const commits = Number(await run("rev-list", "--count", `${before}..FETCH_HEAD`));
       if (!commits) return { commits, conflicts: [] };
       try {
         await run("merge", "--no-edit", "FETCH_HEAD");
@@ -173,7 +174,10 @@ export class Sandboxes {
         if (!conflicts.length) throw error;
         return { commits, conflicts };
       }
-      return { commits, conflicts: [], head: (await run("rev-parse", "HEAD")).trim() };
+      const destination = (await run("branch", "--show-current")).trim() || "detached HEAD";
+      const head = (await run("log", "-1", "--format=%H %s")).trim();
+      const files = (await run("diff", "--stat=80,50,20", before, "HEAD")).trim();
+      return { commits, conflicts: [], summary: `Sandbox ${destination}: ${head}${files ? `\n\n${files}` : ""}` };
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

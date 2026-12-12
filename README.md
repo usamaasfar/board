@@ -121,7 +121,7 @@ Your coding agent can move changes in either direction over MCP:
 - `sandbox_pull({ workspace, room, branch })` commits pending sandbox changes and creates or fast-forwards the local branch you name.
 - `sandbox_push({ workspace, room, branch })` merges a named local branch into the sandbox. Conflicts stay there for the room to resolve.
 
-A successful push reports the resulting sandbox commit and notifies the manager. The sidebar marks rooms that
+A successful push reports the destination branch, resulting commit, and changed-file summary to both the caller and the manager. The sidebar marks rooms that
 explicitly need input with `?`, distinct from the loader for active work.
 
 See the [agent guide](skills/board/SKILL.md) for the full MCP workflow, including how to assign tasks and steer a manager mid-run.

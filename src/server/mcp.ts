@@ -153,11 +153,11 @@ export function mcpHandler(workspaces: () => Map<string, Workspace>) {
         const ws = find(workspace);
         const found = await ws.room(room);
         if (found.closedAt) throw new BoardError(`#${room} is closed. Reopen it with room_send before pushing.`);
-        const { commits, conflicts, head } = await ws.sandboxes.push(found, branch);
+        const { commits, conflicts, summary } = await ws.sandboxes.push(found, branch);
         if (!commits) return reply(`#${room} already has ${branch}.`);
         const message = conflicts.length
           ? `Merging local branch ${branch} into #${room} left conflicts in:\n${conflicts.join("\n")}\nResolve the conflicts in the sandbox.`
-          : `Merged ${commits} ${commits === 1 ? "commit" : "commits"} from local branch ${branch} into #${room}. Sandbox HEAD is ${head}.`;
+          : `Merged ${commits} ${commits === 1 ? "commit" : "commits"} from local branch ${branch} into #${room}.\n${summary}`;
         const notice = await ws.send(found, "board", message).then(
           () => "The manager was notified.",
           (error: Error) => `Couldn't notify the manager: ${error.message}`,

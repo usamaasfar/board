@@ -223,10 +223,10 @@ export class Workspace {
     );
   }
 
-  async requestRoomInput(id: number): Promise<void> {
+  async setRoomNeedsInput(id: number, needed: boolean): Promise<void> {
     await this.harness.commit(async (tx) => {
       const room = (await tx.doc(StateDoc)).rooms.find((room) => room.id === id);
-      if (room && !room.closedAt) room.needsInput = true;
+      if (room && !room.closedAt) room.needsInput = needed;
     }, context);
   }
 
