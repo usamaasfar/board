@@ -18,18 +18,8 @@ export const managerSession = (room: Room): Session => ({
   startedAt: room.createdAt,
 });
 
-/** Rooms with someone at work in them, newest first: their manager or a session. */
-export function activeRooms(board: Board): Room[] {
-  return board.rooms.filter((room) => roomBusy(board, room)).toReversed();
-}
-
-/** Every room, newest activity first. */
-export function roomsOf(board: Board): Room[] {
-  return board.rooms.toSorted((a, b) => b.activeAt - a.activeAt);
-}
-
 /** Whether the room's manager or one of its sessions works now. */
-export function roomBusy(board: Board, room: Room): boolean {
+function roomBusy(board: Board, room: Room): boolean {
   return (
     board.busy.includes(managerOf(room)) ||
     board.sessions.some((session) => session.room === room.id && board.busy.includes(session.id))

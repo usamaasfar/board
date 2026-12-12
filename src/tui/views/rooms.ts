@@ -5,32 +5,17 @@ import { roomMessage } from "../../transcript.ts";
 import type { Message, Room } from "../../types.ts";
 import { type Column, detailColumn, type Scroll } from "../frame.ts";
 import { author, MUTED_OPEN, messageTheme, spinner, textStyles } from "../style.ts";
-import { ago, clock, dayLabel, sameDay, spread } from "../text.ts";
-import { listColumn, rowText } from "./list.ts";
+import { clock, dayLabel, sameDay, spread } from "../text.ts";
 
 /** Messages from one author this close together share a header. */
 const GROUP_MS = 5 * 60_000;
-
-/**
- * Rooms: the number, the title, then the sessions in it and its age. Design: no spinner; the sidebar shows which rooms
- * are at work. The `#n` number is the row's icon.
- */
-export function roomList(rooms: Room[], sessions: (room: Room) => number, selected: number, focused: boolean): Column {
-  // Design: numbers pad to the widest (`#1 ` vs `#12`), so titles line up; the number is dim, the title white.
-  const digits = Math.max(0, ...rooms.map((room) => String(room.id).length)) + 1;
-  return listColumn(rooms, selected, focused, "No rooms", (room, width) => {
-    const number = theme.dim(`#${room.id}`.padEnd(digits + 1));
-    const right = theme.dim(`${sessions(room)}  ${ago(room.activeAt).padStart(3)}`);
-    return spread(`${number}${rowText(room.title)}`, right, width);
-  });
-}
 
 /**
  * A room as a conversation, live, under its number: what the coding agent and the sessions sent its manager, and the
  * manager's answers; then a line for each one at work.
  */
 export function roomDetail(
-  room: Room | undefined,
+  room: Room,
   view: ConversationView | undefined,
   working: string[],
   unavailable: boolean,
@@ -38,7 +23,6 @@ export function roomDetail(
   focused: boolean,
 ): Column {
   return detailColumn(scroll, focused, (width) => {
-    if (!room) return { head: [], body: () => [theme.dim("No rooms yet. A coding agent opens them.")] };
     const messages = view?.entries.flatMap((entry) => messageOf(entry) ?? []);
     return {
       head: [spread(theme.strong(`#${room.id} ${room.title}`), theme.dim(`board/room-${room.id}`), width), ""],

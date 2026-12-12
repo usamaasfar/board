@@ -1,7 +1,7 @@
 import { pageNode, pagesUnder } from "../../pages.ts";
 import { theme } from "../../theme.ts";
 import type { Agent, Board, Room, Status } from "../../types.ts";
-import { activeRooms, isSkill, roomBusy, sandboxState, sessionsOf, tasksOf } from "../data.ts";
+import { isSkill, managerOf, sandboxState, sessionsOf, tasksOf } from "../data.ts";
 import type { Column } from "../frame.ts";
 import { inView } from "../frame.ts";
 import { author, icons, invert, sandboxIcon, statusGlyph } from "../style.ts";
@@ -9,8 +9,7 @@ import { spread } from "../text.ts";
 
 /** One sidebar entry, and what opens when it's selected. */
 export type Section =
-  /** Every room (`all`), or one at work: its manager and sessions. */
-  | { kind: "room"; room?: Room }
+  | { kind: "room"; room: Room }
   | { kind: "status"; status: Status }
   | { kind: "agent"; agent: Agent }
   | { kind: "page"; path: string }
@@ -26,9 +25,8 @@ const GROUPS: Record<Exclude<Section["kind"], "sandbox">, string> = {
 export function sections(board: Board): Section[] {
   return [
     // Design: Rooms, Tasks, Agents, Pages, in this order: where the work is, what it is, who does it, what they know.
-    // Under Rooms, `all` and then each room at work, like channels were. The sandbox is pinned to the bottom.
-    { kind: "room" as const },
-    ...activeRooms(board).map((room) => ({ kind: "room" as const, room })),
+    // Every room, newest first. The sandbox is pinned to the bottom.
+    ...board.rooms.toReversed().map((room) => ({ kind: "room" as const, room })),
     ...board.statuses.map((status) => ({ kind: "status" as const, status })),
     // Design: Agents are the hires managers run; a room's manager is the room itself, so it shows under Rooms.
     ...board.agents.filter((agent) => agent.name !== "manager").map((agent) => ({ kind: "agent" as const, agent })),
@@ -67,7 +65,7 @@ export function sidebarColumn(board: Board, all: Section[], selected: number, fo
     width,
     // The groups above scroll to keep the selection in view; the sandboxes group stays on the bottom edge.
     fill: (width, rows) => {
-      const foot = bottom.length ? [theme.line("─".repeat(width)), ...bottom] : [];
+      const foot = bottom;
       const room = Math.max(0, rows - foot.length);
       const shown = inView(top, selectedLine, room);
       return [...shown, ...Array<string>(room - shown.length).fill(""), ...foot];
@@ -78,20 +76,16 @@ export function sidebarColumn(board: Board, all: Section[], selected: number, fo
 /** A section's name with its icon, and its dim count on the right: blank when 0. */
 function describe(board: Board, section: Section): { name: string; count: string } {
   const count = (n: number) => (n ? theme.dim(String(n)) : "");
-  // Design: anything but agents is white, or dim when empty (`# all` with no rooms). Every row is the same plain
-  // weight, never bold, so the bold labels are the only headings.
+  // Design: anything but agents is white, or dim when empty. Every row is the same plain weight, never bold, so the
+  // bold labels are the only headings.
   const label = (text: string, empty: boolean) => (empty ? theme.dim(text) : theme.text(text));
   switch (section.kind) {
     case "room": {
-      // Design: `# all` for every room; each room at work as `#3 title`, its count the sessions working in it.
+      // Design: `#3 title`, like a channel; its count how many in it (manager and sessions) are running.
       const { room } = section;
-      if (!room) return { name: label("# all", !board.rooms.length), count: count(board.rooms.length) };
-      const working = board.sessions.filter((s) => s.room === room.id && board.busy.includes(s.id)).length;
-      const icon = roomBusy(board, room) ? icons.working : icons.resting;
-      return {
-        name: `${theme.text(icon)} ${theme.dim(`#${room.id}`)} ${theme.text(room.title)}`,
-        count: count(working),
-      };
+      const people = [managerOf(room), ...board.sessions.filter((s) => s.room === room.id).map((s) => s.id)];
+      const running = people.filter((id) => board.busy.includes(id)).length;
+      return { name: label(`#${room.id} ${room.title}`, !running), count: count(running) };
     }
     case "agent": {
       // Design: `◆` while a session works, `◇` otherwise, the icon and the name in the agent's pastel.
