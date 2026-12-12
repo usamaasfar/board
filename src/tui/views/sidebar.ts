@@ -23,8 +23,11 @@ const GROUPS: Record<Exclude<Section["kind"], "sandbox">, string> = {
 export function sections(board: Board): Section[] {
   return [
     // Design: Rooms, Tasks, Pages, in this order: where the work is, what it is, what they know. Agents work inside
-    // rooms, so they show there. Every room, newest first. The sandbox is pinned to the bottom.
-    ...board.rooms.toReversed().map((room) => ({ kind: "room" as const, room })),
+    // rooms, so they show there. Every open room, newest first; closed ones leave. The sandbox is pinned to the bottom.
+    ...board.rooms
+      .filter((room) => !room.closedAt)
+      .toReversed()
+      .map((room) => ({ kind: "room" as const, room })),
     ...board.statuses.map((status) => ({ kind: "status" as const, status })),
     ...pagesUnder(board.pages).map(({ path }) => ({ kind: "page" as const, path })),
     { kind: "sandbox" as const },

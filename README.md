@@ -105,8 +105,9 @@ Several workspaces run at once, one per repo, on one server.
 
 ## MCP tools
 
-Coding agents get seven tools: `view` (workspaces, rooms, open tasks), `room_create`, `room_read` (by age: `after:
-"10m"`, `before: "1d"`), `room_send`, `task_create`, `task_update` and `task_delete`.
+Coding agents get eight tools: `view` (workspaces, rooms, open tasks), `room_create`, `room_read` (by age: `after:
+"10m"`, `before: "1d"`), `room_send`, `room_close` (once its work has landed), `task_create`, `task_update` and
+`task_delete`.
 
 ## Configuration
 

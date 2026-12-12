@@ -8,7 +8,7 @@ import { taskCard, type Workspace } from "./workspace.ts";
 const INSTRUCTIONS = `Board is a workspace for coding agents on this machine. Each workspace is a repo with a team of AI agents.
 Hand work to a room: room_create opens one with its own manager, who runs a team of agents in the room's sandbox
 (a clone of the repo on branch board/room-<n>) and answers you in the room. Talk to it with room_send; read its
-answers with room_read. Rooms keep their context, so a new session picks up any room where the last one left it:
+answers with room_read. Close a room with room_close once its work has landed. Rooms keep their context, so a new session picks up any room where the last one left it:
 start with view. Tasks track the work: create them, give them to rooms, and the room's manager moves them along.`;
 
 const Name = z.string().describe("A workspace's name, from view");
@@ -69,7 +69,7 @@ export function mcpHandler(workspaces: () => Map<string, Workspace>) {
           before: before === undefined ? undefined : timeOf(before),
           limit,
         });
-        const state = (await ws.busy(found.conversation)) ? "working" : "waiting for you";
+        const state = found.closedAt ? "closed" : (await ws.busy(found.conversation)) ? "working" : "waiting for you";
         const branch = await ws.sandboxes.bring(found).then(
           (brought) => (brought ? `\nboard/room-${found.id} in the repo has the room's commits.` : ""),
           (error: Error) => `\nboard/room-${found.id} in the repo is behind the room's: ${error.message}`,
@@ -89,6 +89,24 @@ export function mcpHandler(workspaces: () => Map<string, Workspace>) {
         const ws = find(workspace);
         await ws.send(await ws.room(room), "user", message);
         return reply(`Sent to #${room}.`);
+      },
+    );
+    server.registerTool(
+      "room_close",
+      {
+        description:
+          "Close a room once its work is done and landed: its manager and sessions stop, its work goes to board/room-<n> in the repo, and its sandbox goes. It leaves view; room_read still reads it, and room_send opens it again.",
+        inputSchema: z.object({ workspace: Name, room: Room }),
+      },
+      async ({ workspace, room }) => {
+        const ws = find(workspace);
+        const found = await ws.room(room);
+        const sandbox = await ws.closeRoom(found).then(
+          () => `Its work is on board/room-${room} in the repo.`,
+          (error: Error) =>
+            `Its sandbox stays, with work board/room-${room} in the repo doesn't have: ${error.message}`,
+        );
+        return reply(`Closed #${room}. ${sandbox}`);
       },
     );
     server.registerTool(
@@ -143,12 +161,15 @@ async function viewOne(ws: Workspace): Promise<string> {
     ws.config.statuses.filter((s) => s.kind === "completed" || s.kind === "canceled").map((s) => s.name),
   );
   const roomLines = await Promise.all(
-    rooms.toReversed().map(async (room) => {
-      const last = (await ws.messages(room, { limit: 1 }))[0];
-      const state = (await ws.busy(room.conversation)) ? "working" : "waiting";
-      const said = last ? `\n   ${last.from} · ${ago(last.at)}: ${last.text.split("\n")[0]?.slice(0, 160)}` : "";
-      return `#${room.id} ${room.title} · ${state}${said}`;
-    }),
+    rooms
+      .filter((room) => !room.closedAt)
+      .toReversed()
+      .map(async (room) => {
+        const last = (await ws.messages(room, { limit: 1 }))[0];
+        const state = (await ws.busy(room.conversation)) ? "working" : "waiting";
+        const said = last ? `\n   ${last.from} · ${ago(last.at)}: ${last.text.split("\n")[0]?.slice(0, 160)}` : "";
+        return `#${room.id} ${room.title} · ${state}${said}`;
+      }),
   );
   const open = tasks.filter((task: Task) => !closed.has(task.status));
   return [

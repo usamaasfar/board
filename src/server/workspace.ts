@@ -133,6 +133,23 @@ export class Workspace {
     return room;
   }
 
+  /**
+   * Closes a room: stops its manager and sessions, brings its work to its branch in the repo and gives back its
+   * sandbox. When git won't take the work (the branch is checked out in the repo, or moved on there), the sandbox stays
+   * with it, and that's the error; the room is closed either way.
+   */
+  async closeRoom(room: Room): Promise<void> {
+    const { sessions } = await this.harness.commit(async (tx) => {
+      const state = await tx.doc(StateDoc);
+      const found = state.rooms.find((known) => known.id === room.id);
+      if (found) found.closedAt = Date.now();
+      return copy(state);
+    }, context);
+    const conversations = [room.conversation, ...sessions.filter((s) => s.room === room.id).map((s) => s.conversation)];
+    await Promise.all(conversations.map(async (id) => (await this.conversation(id)).abort(context)));
+    await this.sandboxes.close(room);
+  }
+
   async room(id: number): Promise<Room> {
     const room = (await this.state()).rooms.find((room) => room.id === id);
     if (!room) throw new BoardError(`No room #${id}.`);
@@ -142,7 +159,7 @@ export class Workspace {
   /** Gives `text` to the room's manager: it steers the run under way, or starts one. */
   async send(room: Room, from: string, text: string, requestId?: string): Promise<void> {
     await this.deliver(room.conversation, { from, text, at: Date.now() }, requestId);
-    await this.touch(room.id);
+    await this.touch(room.id, from === "user");
   }
 
   /**
@@ -469,7 +486,8 @@ export class Workspace {
   private async answerOf(session: Session, submission: Submission): Promise<void> {
     const settled = await submission.wait(context);
     const room = await this.room(session.room);
-    if (settled.type !== "input") return;
+    // A closed room's sessions were stopped on purpose: their manager doesn't need to hear it.
+    if (settled.type !== "input" || room.closedAt) return;
     if (settled.status === "unanswered") {
       const why = `(no answer: ${settled.reason}${settled.detail ? `, ${JSON.stringify(settled.detail)}` : ""})`;
       return this.send(room, session.id, why, `unanswered-${settled.id}`);
@@ -498,10 +516,13 @@ export class Workspace {
     await this.send(await this.room(id), "user", text).catch((error) => console.error(`[${this.config.name}]`, error));
   }
 
-  private async touch(id: number): Promise<void> {
+  /** Marks the room used now; the user's messages open it again when it was closed. */
+  private async touch(id: number, open: boolean): Promise<void> {
     await this.harness.commit(async (tx) => {
       const room = (await tx.doc(StateDoc)).rooms.find((room) => room.id === id);
-      if (room) room.activeAt = Date.now();
+      if (!room) return;
+      room.activeAt = Date.now();
+      if (open) delete room.closedAt;
     }, context);
   }
 

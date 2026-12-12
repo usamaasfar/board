@@ -61,6 +61,12 @@ export class Sandboxes {
     return rooms.filter((room) => existsSync(this.marker(room)));
   }
 
+  /** Brings the room's work to its branch in the repo, committed when it wasn't, and gives back its clone and VM. */
+  async close(room: Room): Promise<void> {
+    await this.bring(room, { commit: true });
+    await this.remove(room);
+  }
+
   /**
    * Gives back the sandboxes of rooms unused for 14 days. Their work goes to their branch in the repo first, committed
    * when it wasn't; a sandbox whose work the repo can't take (its branch checked out there, or moved on) stays.
@@ -68,8 +74,7 @@ export class Sandboxes {
   async sweep(rooms: Room[]): Promise<void> {
     for (const room of this.made(rooms).filter((room) => Date.now() - room.activeAt > KEEP_MS)) {
       try {
-        await this.bring(room, { commit: true });
-        await this.remove(room);
+        await this.close(room);
       } catch (error) {
         console.error(`#${room.id}'s sandbox stays: ${error instanceof Error ? error.message : error}`);
       }

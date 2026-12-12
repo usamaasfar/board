@@ -20,7 +20,9 @@ The developer only watches (`board open`); the TUI changes nothing.
 - **Workspace**: one `board.yaml` and its repo. One server per machine runs any number of them; each has its own Pi
   Durable Harness and data in `~/.board/boards/<name>/`.
 - **Room** (`#3`): the manager's Pi Durable conversation. The coding agent's messages are inputs to it (`[user]`);
-  its final answers are what the coding agent reads. Its title is its first message's first line.
+  its final answers are what the coding agent reads. Its title is its first message's first line. The coding agent
+  closes it once the work has landed (`room_close`): everyone in it stops, the work goes to its branch, the sandbox
+  goes, and it leaves the lists. Its next message opens it again.
 - **Session** (`engineer-1`): an instance of a hire in `board.yaml`, in one room for good. Only its manager reaches
   it (`session_message`); its final answer goes back to the manager as input, by the server. Agents never talk to
   each other.
@@ -30,7 +32,7 @@ The developer only watches (`board open`); the TUI changes nothing.
   only managers write, where `manager.pages` allows. Instructions and skills can be pages.
 - **Sandbox**: one per room, from the one `sandbox:` in `board.yaml`: a clone of the repo on `board/room-<n>` from the
   commit checked out when the room opened, and a microVM with it mounted at the same path. The VM stops after 5 idle
-  minutes; after 14 days unused, the branch goes to the repo and the clone goes. Coding tools run in the VM; models,
+  minutes; when the room closes, or after 14 days unused, the branch goes to the repo and the clone goes. Coding tools run in the VM; models,
   MCP, pages and sign-ins stay in the server.
 
 ## Code map

@@ -54,6 +54,8 @@ export type Room = {
   createdAt: number;
   /** The last message in or out of the room, or its last use of the sandbox. */
   activeAt: number;
+  /** Epoch ms, when the coding agent closed it; the user's next message opens it again. */
+  closedAt?: number;
 };
 
 export type Task = {

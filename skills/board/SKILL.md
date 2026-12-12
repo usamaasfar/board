@@ -61,3 +61,7 @@ you give it a task, change it or take it away. You can queue several tasks on a 
 
 Reading a room brings its branch to the repo: `board/room-<n>` has its commits. Review it like any branch
 (`git log main..board/room-4`, `git diff main...board/room-4`), and merge it or open a PR when the developer agrees.
+
+Once a room's work has landed, or the developer drops it, `room_close` it: its manager and agents stop, its work goes
+to `board/room-<n>`, its sandbox goes, and it leaves `view`. `room_read` still reads it; `room_send` opens it again,
+in a fresh sandbox from its branch.
