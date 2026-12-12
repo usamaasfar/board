@@ -47,7 +47,7 @@ Several independent outcomes are several rooms; they run at once. Related work g
 
 - `room_read({ workspace, room })` shows the newest messages: yours, the agents' final answers to the manager, and
   the manager's answers to you. `after: "10m"` shows only what's new; `before: "1d"` pages back. It says whether the
-  manager is working or waiting for you.
+  manager or an agent is working, the room is idle, or the manager explicitly needs your input.
 - `room_send` answers a question, changes the plan, says go ahead or stop. It reaches the manager at once, even
   mid-run.
 - Check your rooms between turns with `view({ workspace })`. When the developer is away and you're waiting on a room,
@@ -64,7 +64,7 @@ you give it a task, change it or take it away. You can queue several tasks on a 
 Reading a room does not move Git work. Use `sandbox_pull({ workspace, room, branch })` to commit pending sandbox work
 (including new files) and create or fast-forward the local branch you name. Review that branch before merging or opening
 a PR with the developer's agreement. Use `sandbox_push({ workspace, room, branch })` to merge a named local branch
-into the sandbox. Conflicts stay in the sandbox for the room to resolve. Neither tool pushes to a remote.
+into the sandbox. A successful merge reports the sandbox commit and notifies the manager. Conflicts stay in the sandbox for the room to resolve. Neither tool pushes to a remote.
 
 Once a room's work has landed, or the developer drops it, `room_close` it: its manager and agents stop, its work goes
 to `board/room-<n>`, its sandbox goes, and it leaves `view`. `room_read` still reads it; `room_send` opens it again,

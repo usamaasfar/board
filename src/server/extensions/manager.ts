@@ -90,10 +90,19 @@ export function managerExtension(workspace: () => Workspace) {
           const room = await roomOf(api.conversationId);
           const ws = workspace();
           const sessions = (await ws.state()).sessions.filter((session) => session.room === room.id);
-          const lines = await Promise.all(
-            sessions.map(async (s) => `${s.id}  ${(await ws.busy(s.conversation)) ? "working" : "idle"}`),
-          );
+          const busy = await ws.busyConversations();
+          const lines = sessions.map((s) => `${s.id}  ${busy.has(s.conversation) ? "working" : "idle"}`);
           return text(lines.join("\n") || "No sessions yet.");
+        },
+      }),
+      defineTool({
+        name: "room_need_input",
+        description:
+          "Mark this room as needing the coding agent's input. Use only when you need a decision or information to proceed; ask the question in your final answer.",
+        parameters: obj({}),
+        execute: async (_, api) => {
+          await workspace().requestRoomInput((await roomOf(api.conversationId)).id);
+          return text("Marked as needing input. Ask your question in your final answer.");
         },
       }),
       defineTool({

@@ -56,6 +56,7 @@ export type Room = {
   activeAt: number;
   /** Epoch ms, when the coding agent closed it; the user's next message opens it again. */
   closedAt?: number;
+  needsInput?: boolean;
 };
 
 export type Task = {

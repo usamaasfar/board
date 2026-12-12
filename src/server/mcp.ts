@@ -90,7 +90,7 @@ export function mcpHandler(workspaces: () => Map<string, Workspace>) {
           before: before === undefined ? undefined : timeOf(before),
           limit,
         });
-        const state = found.closedAt ? "closed" : (await ws.busy(found.conversation)) ? "working" : "waiting for you";
+        const state = (await ws.roomStatuses([found])).get(found.id);
         const lines = messages.map((message) => `── ${message.from} · ${ago(message.at)}\n${message.text}`);
         return reply([`#${found.id} ${found.title} · ${state}`, ...lines].join("\n\n"));
       },
@@ -119,11 +119,10 @@ export function mcpHandler(workspaces: () => Map<string, Workspace>) {
         const ws = find(workspace);
         const found = await ws.room(room);
         const sandbox = await ws.closeRoom(found).then(
-          () => `Its work is on board/room-${room} in the repo.`,
-          (error: Error) =>
-            `Its sandbox stays, with work board/room-${room} in the repo doesn't have: ${error.message}`,
+          (saved) => (saved ? ` Its work is on board/room-${room} in the repo.` : ""),
+          (error: Error) => ` Couldn't finish cleaning up its sandbox: ${error.message}`,
         );
-        return reply(`Closed #${room}. ${sandbox}`);
+        return reply(`Closed #${room}.${sandbox}`);
       },
     );
     const syncInput = z.object({
@@ -154,13 +153,12 @@ export function mcpHandler(workspaces: () => Map<string, Workspace>) {
         const ws = find(workspace);
         const found = await ws.room(room);
         if (found.closedAt) throw new BoardError(`#${room} is closed. Reopen it with room_send before pushing.`);
-        const { commits, conflicts } = await ws.sandboxes.push(found, branch);
-        if (!conflicts.length)
-          return reply(
-            commits ? `Merged ${commits} commits from ${branch} into #${room}.` : `#${room} already has ${branch}.`,
-          );
-        const message = `Merging ${branch} into #${room} left conflicts in:\n${conflicts.join("\n")}`;
-        const notice = await ws.send(found, "user", `${message}\nResolve the conflicts in the sandbox.`).then(
+        const { commits, conflicts, head } = await ws.sandboxes.push(found, branch);
+        if (!commits) return reply(`#${room} already has ${branch}.`);
+        const message = conflicts.length
+          ? `Merging local branch ${branch} into #${room} left conflicts in:\n${conflicts.join("\n")}\nResolve the conflicts in the sandbox.`
+          : `Merged ${commits} ${commits === 1 ? "commit" : "commits"} from local branch ${branch} into #${room}. Sandbox HEAD is ${head}.`;
+        const notice = await ws.send(found, "board", message).then(
           () => "The manager was notified.",
           (error: Error) => `Couldn't notify the manager: ${error.message}`,
         );
@@ -220,13 +218,14 @@ async function viewOne(ws: Workspace): Promise<string> {
   const closed = new Set(
     ws.config.statuses.filter((s) => s.kind === "completed" || s.kind === "canceled").map((s) => s.name),
   );
+  const statuses = await ws.roomStatuses(rooms);
   const roomLines = await Promise.all(
     rooms
       .filter((room) => !room.closedAt)
       .toReversed()
       .map(async (room) => {
         const last = (await ws.messages(room, { limit: 1 }))[0];
-        const state = (await ws.busy(room.conversation)) ? "working" : "waiting";
+        const state = statuses.get(room.id);
         const said = last ? `\n   ${last.from} · ${ago(last.at)}: ${last.text.split("\n")[0]?.slice(0, 160)}` : "";
         return `#${room.id} ${room.title} · ${state}${said}`;
       }),

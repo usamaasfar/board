@@ -62,12 +62,14 @@ export class Sandboxes {
   }
 
   /** Brings the room's work to its branch in the repo, committed when it wasn't, and gives back its clone and VM. */
-  async close(room: Room): Promise<void> {
-    if (existsSync(this.marker(room))) {
+  async close(room: Room): Promise<boolean> {
+    const made = existsSync(this.marker(room));
+    if (made) {
       await this.save(room, (...args) => git(this.path(room), ...args));
       await this.fetch(room, this.branch(room));
     }
     await this.remove(room);
+    return made;
   }
 
   /**
@@ -151,7 +153,7 @@ export class Sandboxes {
     return `${branch}, new:\n${commits}${files ? `\n\nFiles:\n${files}` : ""}`;
   }
 
-  async push(room: Room, branch: string): Promise<{ commits: number; conflicts: string[] }> {
+  async push(room: Room, branch: string): Promise<{ commits: number; conflicts: string[]; head?: string }> {
     const ref = await this.branchRef(branch);
     const cwd = this.config.cwd;
     await git(cwd, "show-ref", "--verify", ref);
@@ -166,12 +168,12 @@ export class Sandboxes {
       if (!commits) return { commits, conflicts: [] };
       try {
         await run("merge", "--no-edit", "FETCH_HEAD");
-        return { commits, conflicts: [] };
       } catch (error) {
         const conflicts = (await run("diff", "--name-only", "--diff-filter=U", "-z")).split("\0").filter(Boolean);
         if (!conflicts.length) throw error;
         return { commits, conflicts };
       }
+      return { commits, conflicts: [], head: (await run("rev-parse", "HEAD")).trim() };
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

@@ -138,7 +138,7 @@ export class Workspace {
    * sandbox. When git won't take the work (the branch is checked out in the repo, or moved on there), the sandbox stays
    * with it, and that's the error; the room is closed either way.
    */
-  async closeRoom(room: Room): Promise<void> {
+  async closeRoom(room: Room): Promise<boolean> {
     const { sessions } = await this.harness.commit(async (tx) => {
       const state = await tx.doc(StateDoc);
       const found = state.rooms.find((known) => known.id === room.id);
@@ -147,7 +147,7 @@ export class Workspace {
     }, context);
     const conversations = [room.conversation, ...sessions.filter((s) => s.room === room.id).map((s) => s.conversation)];
     await Promise.all(conversations.map(async (id) => (await this.conversation(id)).abort(context)));
-    await this.sandboxes.close(room);
+    return this.sandboxes.close(room);
   }
 
   async renameRoom(id: number, title: string): Promise<void> {
@@ -195,11 +195,39 @@ export class Workspace {
     return found.reverse();
   }
 
-  /** Whether a run is under way in the conversation. */
-  async busy(conversation: number): Promise<boolean> {
+  async busyConversations(): Promise<Set<number>> {
     const graph = await this.harness.watchTaskGraph(context);
     await graph.stop();
-    return Object.values(graph.value.tasks).some((task) => task.conversationId === conversation && !task.background);
+    return new Set(
+      Object.values(graph.value.tasks)
+        .filter((task) => !task.background)
+        .map((task) => Number(task.conversationId)),
+    );
+  }
+
+  async roomStatuses(rooms: readonly Room[]) {
+    const [{ sessions }, busy] = await Promise.all([this.state(), this.busyConversations()]);
+    return new Map(
+      rooms.map((room) => [
+        room.id,
+        room.closedAt
+          ? "closed"
+          : busy.has(room.conversation)
+            ? "manager working"
+            : sessions.some((s) => s.room === room.id && busy.has(s.conversation))
+              ? "agent working"
+              : room.needsInput
+                ? "needs your input"
+                : "idle",
+      ]),
+    );
+  }
+
+  async requestRoomInput(id: number): Promise<void> {
+    await this.harness.commit(async (tx) => {
+      const room = (await tx.doc(StateDoc)).rooms.find((room) => room.id === id);
+      if (room && !room.closedAt) room.needsInput = true;
+    }, context);
   }
 
   // ── tasks ────────────────────────────────────────────────────────────────────
@@ -538,7 +566,10 @@ export class Workspace {
       const room = (await tx.doc(StateDoc)).rooms.find((room) => room.id === id);
       if (!room) return;
       room.activeAt = Date.now();
-      if (open) delete room.closedAt;
+      if (open) {
+        delete room.closedAt;
+        delete room.needsInput;
+      }
     }, context);
   }
 

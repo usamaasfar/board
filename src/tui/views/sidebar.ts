@@ -60,7 +60,14 @@ export function sidebarColumn(board: Board, all: Section[], selected: number, fo
     const { name, count } = describe(board, section);
     // Design: every child starts in column 2. The room loader uses the existing left marker slot, not an extra indent.
     // The selected row is inverted only while the sidebar has focus.
-    const marker = section.kind === "room" && count ? spinner() : i === selected ? "›" : " ";
+    const marker =
+      section.kind === "room" && count
+        ? spinner()
+        : section.kind === "room" && section.room.needsInput
+          ? "?"
+          : i === selected
+            ? "›"
+            : " ";
     const line = spread(`${marker} ${name}`, count, width);
     if (i === selected) selectedLine = lines.length;
     lines.push(i === selected && focused ? invert(line, width) : line);
