@@ -4,7 +4,7 @@ import type { Board, Room, Status } from "../../types.ts";
 import { isSkill, managerOf, sandboxState, tasksOf } from "../data.ts";
 import type { Column } from "../frame.ts";
 import { inView } from "../frame.ts";
-import { author, icons, invert, sandboxIcon, statusGlyph } from "../style.ts";
+import { icons, invert, sandboxIcon, statusGlyph } from "../style.ts";
 import { spread } from "../text.ts";
 
 /** One sidebar entry, and what opens when it's selected. */
@@ -41,7 +41,7 @@ export function sidebarColumn(board: Board, all: Section[], selected: number, fo
   const bottom: string[] = [];
   let selectedLine = 0;
   all.forEach((section, i) => {
-    // Design: the sandbox is one row, `Sandbox n/n`, pinned to the bottom under a faint rule, without a label.
+    // Design: the sandbox is one row, `Sandbox n/n`, pinned to the bottom, without a label or a rule above.
     const lines = section.kind === "sandbox" ? bottom : top;
     if (section.kind !== "sandbox" && all[i - 1]?.kind !== section.kind) {
       // Design: one blank line between groups, none above the first; no rules or boxes around groups.
@@ -60,11 +60,10 @@ export function sidebarColumn(board: Board, all: Section[], selected: number, fo
   return {
     width,
     // The groups above scroll to keep the selection in view; the sandboxes group stays on the bottom edge.
-    fill: (width, rows) => {
-      const foot = bottom;
-      const room = Math.max(0, rows - foot.length);
+    fill: (_, rows) => {
+      const room = Math.max(0, rows - bottom.length);
       const shown = inView(top, selectedLine, room);
-      return [...shown, ...Array<string>(room - shown.length).fill(""), ...foot];
+      return [...shown, ...Array<string>(room - shown.length).fill(""), ...bottom];
     },
   };
 }

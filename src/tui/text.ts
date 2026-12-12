@@ -1,5 +1,4 @@
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { theme } from "../theme.ts";
 
 /** `left` with `right` at the end of the line; the left gives way when they don't both fit. */
 export function spread(left: string, right: string, width: number): string {
