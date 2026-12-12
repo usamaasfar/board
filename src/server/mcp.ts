@@ -70,8 +70,12 @@ export function mcpHandler(workspaces: () => Map<string, Workspace>) {
           limit,
         });
         const state = (await ws.busy(found.conversation)) ? "working" : "waiting for you";
+        const branch = await ws.sandboxes.bring(found).then(
+          () => `board/room-${found.id} in the repo has the room's commits.`,
+          (error: Error) => `board/room-${found.id} in the repo is behind the room's: ${error.message}`,
+        );
         const lines = messages.map((message) => `── ${message.from} · ${ago(message.at)}\n${message.text}`);
-        return reply([`#${found.id} ${found.title} · ${state}`, ...lines].join("\n\n"));
+        return reply([`#${found.id} ${found.title} · ${state}\n${branch}`, ...lines].join("\n\n"));
       },
     );
     server.registerTool(

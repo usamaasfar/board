@@ -57,7 +57,7 @@ export class Sandboxes {
   async sweep(rooms: Room[]): Promise<void> {
     for (const room of this.made(rooms).filter((room) => Date.now() - room.activeAt > KEEP_MS)) {
       try {
-        await this.keep(room);
+        await this.bring(room, { commit: true });
         await this.remove(room);
       } catch (error) {
         console.error(`#${room.id}'s sandbox stays: ${error instanceof Error ? error.message : error}`);
@@ -120,15 +120,20 @@ export class Sandboxes {
     return vm;
   }
 
-  /** Commits what's pending in the clone, then fetches its branch into the repo, fast-forward only. */
-  private async keep(room: Room): Promise<void> {
+  /**
+   * Brings the room's branch from its clone to the repo, fast-forward only, with what's pending committed first when
+   * `commit` (only once its VM is gone: git that writes in the clone runs in the VM otherwise). Git refuses when the
+   * branch is checked out in the repo or moved on there. Nothing to bring without a sandbox.
+   */
+  async bring(room: Room, { commit = false } = {}): Promise<void> {
+    if (!existsSync(this.marker(room))) return;
     const path = this.path(room);
     const branch = this.branch(room);
-    // The VM is stopped by now and goes next, so git may write in the clone from the host.
-    if ((await git(path, "status", "--porcelain")).trim()) {
+    if (commit && (await git(path, "status", "--porcelain")).trim()) {
       await git(path, "add", "--all");
       await git(path, "commit", "--quiet", "--message", `Work left in #${room.id}`);
     }
+    // Reads the clone from the host; nothing writes in it.
     await git(this.config.cwd, "fetch", "--quiet", path, `${branch}:${branch}`);
   }
 
