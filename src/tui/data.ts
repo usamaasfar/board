@@ -36,9 +36,7 @@ export function roomBusy(board: Board, room: Room): boolean {
   );
 }
 
-/** An agent's sessions; the manager's are the rooms' managers, newest first. */
 export function sessionsOf(board: Board, agent: string): Session[] {
-  if (agent === "manager") return board.rooms.toReversed().map(managerSession);
   return board.sessions.filter((session) => session.agent === agent);
 }
 

@@ -30,7 +30,8 @@ export function sections(board: Board): Section[] {
     { kind: "room" as const },
     ...activeRooms(board).map((room) => ({ kind: "room" as const, room })),
     ...board.statuses.map((status) => ({ kind: "status" as const, status })),
-    ...board.agents.map((agent) => ({ kind: "agent" as const, agent })),
+    // Design: Agents are the hires managers run; a room's manager is the room itself, so it shows under Rooms.
+    ...board.agents.filter((agent) => agent.name !== "manager").map((agent) => ({ kind: "agent" as const, agent })),
     ...pagesUnder(board.pages).map(({ path }) => ({ kind: "page" as const, path })),
     { kind: "sandbox" as const },
   ];
