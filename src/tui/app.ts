@@ -254,7 +254,7 @@ export class App implements Component {
     const index = all.findIndex((s) => s.kind === "room" && s.room.id === id);
     const item = index < 0 ? this.allRooms().findIndex((room) => room.id === id) : 0;
     if (item < 0) return;
-    this.section = Math.max(0, index);
+    this.section = index < 0 ? all.findIndex((s) => s.kind === "rooms") : index;
     this.item = item;
     this.focus = "detail";
     this.inside = [];

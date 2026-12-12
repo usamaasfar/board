@@ -22,14 +22,14 @@ const GROUPS: Record<Exclude<Section["kind"], "rooms" | "room">, string> = {
 
 export function sections(board: Board): Section[] {
   return [
+    // Design: Tasks, Rooms, Pages. New rooms don't push the task statuses down.
+    ...board.statuses.map((status) => ({ kind: "status" as const, status })),
     { kind: "rooms" as const },
-    // Design: Rooms, Tasks, Pages, in this order: where the work is, what it is, what they know. Agents work inside
-    // rooms, so they show there. Every open room, newest first; closed ones leave.
+    // Every open room, newest first; closed ones leave the sidebar list.
     ...board.rooms
       .filter((room) => !room.closedAt)
       .toReversed()
       .map((room) => ({ kind: "room" as const, room })),
-    ...board.statuses.map((status) => ({ kind: "status" as const, status })),
     ...pagesUnder(board.pages).map(({ path }) => ({ kind: "page" as const, path })),
   ];
 }
@@ -44,6 +44,7 @@ export function sidebarColumn(board: Board, all: Section[], selected: number, fo
     const lines = top;
     // Design: the Rooms header is itself a row, selectable like the rooms under it: it lists every room.
     if (section.kind === "rooms") {
+      if (lines.length) lines.push("");
       const line = spread(theme.strong("Rooms"), "", width);
       if (i === selected) selectedLine = lines.length;
       lines.push(i === selected && focused ? invert(line, width) : line);
