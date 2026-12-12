@@ -48,7 +48,9 @@ const Delivery = defineTask<Delivery, DeliveryState, null>({
           ({ status: "running", checkpoint: { phase: "report", reply, answer } }) as const;
         if (settled.status === "unanswered")
           return report(
-            settled.reason === "aborted" ? undefined : `(${from} ended without an answer: ${settled.reason})`,
+            settled.reason === "aborted"
+              ? undefined
+              : `(${from} ended without an answer: ${settled.reason}${settled.detail === undefined ? "" : `: ${typeof settled.detail === "string" ? settled.detail : JSON.stringify(settled.detail)}`})`,
           );
         if (settled.type !== "input") return report();
         const answer = (await tx.entry(AssistantEntry, settled.answer))?.model?.[0] as AssistantMessage | undefined;
