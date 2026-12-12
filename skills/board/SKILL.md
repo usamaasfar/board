@@ -28,7 +28,9 @@ each is on, working or waiting, its last word) and open tasks. `room_read` a roo
 
 ## Hand work to a room
 
-`room_create({ workspace, message })` opens `#n` with a manager. The message is all it knows, so write it as a brief:
+`room_create({ workspace, message, title? })` opens `#n` with a manager. Give it a short title or let the first line
+of the brief be its title. Use `room_rename({ workspace, room, title })` if the outcome changes; the room number,
+history and sandbox branch stay the same. The manager gets the message as its brief:
 
 - the outcome and why it matters;
 - what you already know: files, the approach if you have one, dead ends;

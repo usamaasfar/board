@@ -112,7 +112,7 @@ export class Workspace {
   // ── rooms ────────────────────────────────────────────────────────────────────
 
   /** Opens a room with its manager, whose first input is `message`, from the user. */
-  async createRoom(message: string): Promise<Room> {
+  async createRoom(message: string, title = message.split("\n")[0]?.trim().slice(0, 80) || "Untitled"): Promise<Room> {
     const { cwd, manager } = this.config;
     const base = (await git(cwd, "rev-parse", "HEAD")).trim();
     const room = await this.harness.commit(async (tx) => {
@@ -121,7 +121,7 @@ export class Workspace {
       const now = Date.now();
       state.rooms.push({
         id: ++state.last.room,
-        title: message.split("\n")[0]?.trim().slice(0, 80) || "Untitled",
+        title,
         conversation,
         base,
         createdAt: now,
@@ -148,6 +148,14 @@ export class Workspace {
     const conversations = [room.conversation, ...sessions.filter((s) => s.room === room.id).map((s) => s.conversation)];
     await Promise.all(conversations.map(async (id) => (await this.conversation(id)).abort(context)));
     await this.sandboxes.close(room);
+  }
+
+  async renameRoom(id: number, title: string): Promise<void> {
+    await this.harness.commit(async (tx) => {
+      const room = (await tx.doc(StateDoc)).rooms.find((room) => room.id === id);
+      if (!room) throw new BoardError(`No room #${id}.`);
+      room.title = title;
+    }, context);
   }
 
   async room(id: number): Promise<Room> {

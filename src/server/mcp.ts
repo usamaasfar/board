@@ -13,6 +13,12 @@ start with view. Tasks track the work: create them, give them to rooms, and the 
 
 const Name = z.string().describe("A workspace's name, from view");
 const Room = z.number().int().positive().describe("A room's number: 3 for #3");
+const Title = z
+  .string()
+  .trim()
+  .min(1)
+  .max(80)
+  .regex(/^[^\r\n]+$/, "Use a single-line title");
 const Age = z.string().regex(/^\d+[smhdw]$/, "An age: 30s, 5m, 2h, 3d, 2w");
 
 /** The MCP endpoint coding agents use: `/mcp`, stateless, one server per request. */
@@ -41,11 +47,26 @@ export function mcpHandler(workspaces: () => Map<string, Workspace>) {
       {
         description:
           "Open a room in a workspace, with a manager whose first message is yours: the outcome you want, what you know, how it should be done, what needs you.",
-        inputSchema: z.object({ workspace: Name, message: z.string().min(1) }),
+        inputSchema: z.object({
+          workspace: Name,
+          message: z.string().min(1),
+          title: Title.optional().describe("Defaults to the first line of the brief"),
+        }),
       },
-      async ({ workspace, message }) => {
-        const room = await find(workspace).createRoom(message);
+      async ({ workspace, message, title }) => {
+        const room = await find(workspace).createRoom(message, title);
         return reply(`Opened #${room.id}. Its manager is on it; read its answers with room_read.`);
+      },
+    );
+    server.registerTool(
+      "room_rename",
+      {
+        description: "Change a room's display title without changing its number, conversation, or sandbox branch.",
+        inputSchema: z.object({ workspace: Name, room: Room, title: Title }),
+      },
+      async ({ workspace, room, title }) => {
+        await find(workspace).renameRoom(room, title);
+        return reply(`Renamed #${room} to ${title}.`);
       },
     );
     server.registerTool(

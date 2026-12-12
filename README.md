@@ -112,6 +112,8 @@ board update         # Install the latest release
 <details>
 <summary><strong>Rooms, sandboxes, and Git</strong></summary>
 
+The coding agent can set a room's `title` with `room_create` (otherwise it uses the brief's first line) or change it later with `room_rename({ workspace, room, title })`. Renaming leaves its history and sandbox branch alone.
+
 A room's VM stops after five idle minutes. Closing a room or leaving its sandbox unused for 14 days saves the work on `board/room-<n>` in your repo and removes the sandbox. Sending a message to a closed room reopens it with its history and a fresh sandbox from that branch.
 
 Your coding agent can move changes in either direction over MCP:

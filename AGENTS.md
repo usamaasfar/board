@@ -20,8 +20,8 @@ The developer only watches (`board open`); the TUI changes nothing.
 - **Workspace**: one `board.yaml` and its repo. One server per machine runs any number of them; each has its own Pi
   Durable Harness and data in `~/.board/boards/<name>/`.
 - **Room** (`#3`): the manager's Pi Durable conversation. The coding agent's messages are inputs to it (`[user]`);
-  its final answers are what the coding agent reads. Its title is its first message's first line. The coding agent
-  closes it once the work has landed (`room_close`): everyone in it stops, the work goes to its branch, the sandbox
+  its final answers are what the coding agent reads. The coding agent names it (by default, the first message's first
+  line), can rename it with `room_rename`, and closes it once the work has landed (`room_close`): everyone in it stops, the work goes to its branch, the sandbox
   goes, and it leaves the lists. Its next message opens it again.
 - **Session** (`engineer-1`): an instance of a hire in `board.yaml`, in one room for good. Only its manager reaches
   it (`session_message`); its final answer goes back to the manager as input, by the server. Agents never talk to
