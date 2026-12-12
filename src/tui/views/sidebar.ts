@@ -57,9 +57,10 @@ export function sidebarColumn(board: Board, all: Section[], selected: number, fo
       lines.push(theme.strong(GROUPS[section.kind]));
     }
     const { name, count } = describe(board, section);
-    // Design: every child starts in the same column (2): icons are part of the name, never a separate gutter.
-    // `›` marks the selection everywhere; the row is inverted only while the sidebar has focus.
-    const line = spread(`${i === selected ? "›" : " "} ${name}`, count, width);
+    // Design: every child starts in column 2. The room loader uses the existing left marker slot, not an extra indent.
+    // The selected row is inverted only while the sidebar has focus.
+    const marker = section.kind === "room" && count ? spinner() : i === selected ? "›" : " ";
+    const line = spread(`${marker} ${name}`, count, width);
     if (i === selected) selectedLine = lines.length;
     lines.push(i === selected && focused ? invert(line, width) : line);
   });
@@ -77,14 +78,10 @@ function describe(board: Board, section: Exclude<Section, { kind: "rooms" }>): {
   const label = (text: string, empty: boolean) => (empty ? theme.dim(text) : theme.text(text));
   switch (section.kind) {
     case "room": {
-      // Design: the shared spinner goes before a running room; idle rooms keep the slot so numbers align.
       const { room } = section;
       const people = [managerOf(room), ...board.sessions.filter((s) => s.room === room.id).map((s) => s.id)];
       const running = people.filter((id) => board.busy.includes(id)).length;
-      return {
-        name: `${running ? spinner() : " "} ${label(`#${room.id} ${room.title}`, !running)}`,
-        count: count(running),
-      };
+      return { name: label(`#${room.id} ${room.title}`, !running), count: count(running) };
     }
     case "status": {
       const n = tasksOf(board, section.status.name).length;
