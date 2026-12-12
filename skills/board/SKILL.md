@@ -59,8 +59,10 @@ you give it a task, change it or take it away. You can queue several tasks on a 
 
 ## Landing
 
-Reading a room brings its branch to the repo: `board/room-<n>` has its commits. Review it like any branch
-(`git log main..board/room-4`, `git diff main...board/room-4`), and merge it or open a PR when the developer agrees.
+Reading a room does not move Git work. Use `sandbox_pull({ workspace, room, branch })` to commit pending sandbox work
+(including new files) and create or fast-forward the local branch you name. Review that branch before merging or opening
+a PR with the developer's agreement. Use `sandbox_push({ workspace, room, branch })` to merge a named local branch
+into the sandbox. Conflicts stay in the sandbox for the room to resolve. Neither tool pushes to a remote.
 
 Once a room's work has landed, or the developer drops it, `room_close` it: its manager and agents stop, its work goes
 to `board/room-<n>`, its sandbox goes, and it leaves `view`. `room_read` still reads it; `room_send` opens it again,

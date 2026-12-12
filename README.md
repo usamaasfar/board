@@ -105,9 +105,12 @@ Several workspaces run at once, one per repo, on one server.
 
 ## MCP tools
 
-Coding agents get eight tools: `view` (workspaces, rooms, open tasks), `room_create`, `room_read` (by age: `after:
-"10m"`, `before: "1d"`), `room_send`, `room_close` (once its work has landed), `task_create`, `task_update` and
-`task_delete`.
+Coding agents use `view`, `room_create`, `room_read` (by age: `after: "10m"`, `before: "1d"`), `room_send`,
+`room_close`, `task_create`, `task_update` and `task_delete`. Reading a room does not sync Git work.
+
+Use `sandbox_pull({ workspace, room, branch })` to bring sandbox work into the named local branch, and
+`sandbox_push({ workspace, room, branch })` to merge a named local branch into the sandbox. Both require an explicit
+branch name and leave your checkout alone. Neither pushes to a remote.
 
 ## Configuration
 
@@ -139,7 +142,7 @@ Keys never go in `board.yaml`. `board open` asks for missing logins (API key or 
 
 ## Where your data lives
 
-Nothing is written into your repo but the `board/room-<n>` branches. Each workspace keeps its rooms, tasks, pages,
+Board preserves closed or expired sandboxes on `board/room-<n>` branches. Explicit pulls update the local branch you name. Each workspace keeps its rooms, tasks, pages,
 transcripts and sandbox clones in `~/.board/boards/<name>/`, by the `name` in its `board.yaml`.
 
 ## Status

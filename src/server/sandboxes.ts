@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { SandboxNotFoundError, Sandbox as Vm } from "microsandbox";
 import type { Config } from "../config.ts";
@@ -63,7 +63,10 @@ export class Sandboxes {
 
   /** Brings the room's work to its branch in the repo, committed when it wasn't, and gives back its clone and VM. */
   async close(room: Room): Promise<void> {
-    await this.bring(room, { commit: true });
+    if (existsSync(this.marker(room))) {
+      await this.save(room, (...args) => git(this.path(room), ...args));
+      await this.fetch(room, this.branch(room));
+    }
     await this.remove(room);
   }
 
@@ -136,26 +139,77 @@ export class Sandboxes {
     return vm;
   }
 
-  /**
-   * Brings the room's branch from its clone to the repo, fast-forward only, with what's pending committed first when
-   * `commit` (only once its VM is gone: git that writes in the clone runs in the VM otherwise). Git refuses when the
-   * branch is checked out in the repo or moved on there. False when there's no sandbox, so nothing to bring.
-   */
-  async bring(room: Room, { commit = false } = {}): Promise<boolean> {
-    if (!existsSync(this.marker(room))) return false;
-    const path = this.path(room);
-    const branch = this.branch(room);
-    if (commit && (await git(path, "status", "--porcelain")).trim()) {
-      await git(path, "add", "--all");
-      await git(path, "commit", "--quiet", "--message", `Work left in #${room.id}`);
+  async pull(room: Room, branch: string): Promise<string> {
+    await this.branchRef(branch);
+    if (!existsSync(this.marker(room))) throw new BoardError(`#${room.id} has no sandbox.`);
+    await this.save(room, await this.vmGit(room));
+    const range = await this.fetch(room, branch);
+    const cwd = this.config.cwd;
+    const commits = (await git(cwd, "log", "--oneline", range)).trim();
+    if (!commits) return `${branch} already has #${room.id}'s work.`;
+    const files = (await git(cwd, "diff", "--name-status", range)).trim();
+    return `${branch}, new:\n${commits}${files ? `\n\nFiles:\n${files}` : ""}`;
+  }
+
+  async push(room: Room, branch: string): Promise<{ commits: number; conflicts: string[] }> {
+    const ref = await this.branchRef(branch);
+    const cwd = this.config.cwd;
+    await git(cwd, "show-ref", "--verify", ref);
+    const run = await this.vmGit(room);
+    const dir = await mkdtemp(join(this.path(room), ".git", "board-push-"));
+    try {
+      const bundle = join(dir, "branch.bundle");
+      await git(cwd, "bundle", "create", bundle, ref);
+      await this.save(room, run);
+      await run("fetch", "--quiet", bundle, ref);
+      const commits = Number(await run("rev-list", "--count", "HEAD..FETCH_HEAD"));
+      if (!commits) return { commits, conflicts: [] };
+      try {
+        await run("merge", "--no-edit", "FETCH_HEAD");
+        return { commits, conflicts: [] };
+      } catch (error) {
+        const conflicts = (await run("diff", "--name-only", "--diff-filter=U", "-z")).split("\0").filter(Boolean);
+        if (!conflicts.length) throw error;
+        return { commits, conflicts };
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
-    const head = (await git(path, "rev-parse", "HEAD")).trim();
-    const there = await git(this.config.cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`).catch(
-      () => "",
-    );
-    // Reads the clone from the host; nothing writes in it.
-    if (there.trim() !== head) await git(this.config.cwd, "fetch", "--quiet", path, `${branch}:${branch}`);
-    return true;
+  }
+
+  private async branchRef(branch: string): Promise<string> {
+    const ref = `refs/heads/${branch}`;
+    await git(this.config.cwd, "check-ref-format", ref);
+    return ref;
+  }
+
+  private async vmGit(room: Room): Promise<(...args: string[]) => Promise<string>> {
+    const vm = await this.vm(room);
+    return async (...args) => {
+      const result = await vm.execWith("git", (exec) => exec.args(args).cwd(this.path(room)));
+      if (result.code !== 0)
+        throw new BoardError((result.stderr() + result.stdout()).trim() || `git ${args[0]} failed.`);
+      return result.stdout();
+    };
+  }
+
+  private async save(room: Room, run: (...args: string[]) => Promise<string>): Promise<void> {
+    // Don't stage unresolved files or finish a merge the room hasn't resolved itself.
+    if (existsSync(join(this.path(room), ".git", "MERGE_HEAD")) || (await run("ls-files", "--unmerged")).trim())
+      throw new BoardError(`#${room.id} has an unfinished merge.`);
+    if (!(await run("status", "--porcelain")).trim()) return;
+    await run("add", "--all");
+    await run("commit", "--quiet", "--message", `Work left in #${room.id}`);
+  }
+
+  /** Fetch from the clone without changing the developer's checkout. */
+  private async fetch(room: Room, branch: string): Promise<string> {
+    const cwd = this.config.cwd;
+    const ref = `refs/heads/${branch}`;
+    const before = (await git(cwd, "rev-parse", "--verify", "--quiet", ref).catch(() => "")).trim();
+    const head = (await git(this.path(room), "rev-parse", "HEAD")).trim();
+    if (before !== head) await git(cwd, "fetch", "--quiet", this.path(room), `HEAD:${ref}`);
+    return `${before || room.base}..${ref}`;
   }
 
   private async remove(room: Room): Promise<void> {

@@ -8,7 +8,7 @@ import { taskCard, type Workspace } from "./workspace.ts";
 const INSTRUCTIONS = `Board is a workspace for coding agents on this machine. Each workspace is a repo with a team of AI agents.
 Hand work to a room: room_create opens one with its own manager, who runs a team of agents in the room's sandbox
 (a clone of the repo on branch board/room-<n>) and answers you in the room. Talk to it with room_send; read its
-answers with room_read. Close a room with room_close once its work has landed. Rooms keep their context, so a new session picks up any room where the last one left it:
+answers with room_read. Move Git work explicitly with sandbox_pull and sandbox_push, naming a local branch. Close a room with room_close once its work has landed. Rooms keep their context, so a new session picks up any room where the last one left it:
 start with view. Tasks track the work: create them, give them to rooms, and the room's manager moves them along.`;
 
 const Name = z.string().describe("A workspace's name, from view");
@@ -70,12 +70,8 @@ export function mcpHandler(workspaces: () => Map<string, Workspace>) {
           limit,
         });
         const state = found.closedAt ? "closed" : (await ws.busy(found.conversation)) ? "working" : "waiting for you";
-        const branch = await ws.sandboxes.bring(found).then(
-          (brought) => (brought ? `\nboard/room-${found.id} in the repo has the room's commits.` : ""),
-          (error: Error) => `\nboard/room-${found.id} in the repo is behind the room's: ${error.message}`,
-        );
         const lines = messages.map((message) => `── ${message.from} · ${ago(message.at)}\n${message.text}`);
-        return reply([`#${found.id} ${found.title} · ${state}${branch}`, ...lines].join("\n\n"));
+        return reply([`#${found.id} ${found.title} · ${state}`, ...lines].join("\n\n"));
       },
     );
     server.registerTool(
@@ -107,6 +103,47 @@ export function mcpHandler(workspaces: () => Map<string, Workspace>) {
             `Its sandbox stays, with work board/room-${room} in the repo doesn't have: ${error.message}`,
         );
         return reply(`Closed #${room}. ${sandbox}`);
+      },
+    );
+    const syncInput = z.object({
+      workspace: Name,
+      room: Room,
+      branch: z.string().min(1).describe("Local branch name"),
+    });
+    server.registerTool(
+      "sandbox_pull",
+      {
+        description:
+          "Commit pending sandbox work and create or fast-forward the named local branch. Prints new commits and files. Never changes your checkout.",
+        inputSchema: syncInput,
+      },
+      async ({ workspace, room, branch }) => {
+        const ws = find(workspace);
+        return reply(await ws.sandboxes.pull(await ws.room(room), branch));
+      },
+    );
+    server.registerTool(
+      "sandbox_push",
+      {
+        description:
+          "Commit pending sandbox work and merge the named local branch into the room's sandbox. Conflicts stay there for the manager to resolve. No remote push.",
+        inputSchema: syncInput,
+      },
+      async ({ workspace, room, branch }) => {
+        const ws = find(workspace);
+        const found = await ws.room(room);
+        if (found.closedAt) throw new BoardError(`#${room} is closed. Reopen it with room_send before pushing.`);
+        const { commits, conflicts } = await ws.sandboxes.push(found, branch);
+        if (!conflicts.length)
+          return reply(
+            commits ? `Merged ${commits} commits from ${branch} into #${room}.` : `#${room} already has ${branch}.`,
+          );
+        const message = `Merging ${branch} into #${room} left conflicts in:\n${conflicts.join("\n")}`;
+        const notice = await ws.send(found, "user", `${message}\nResolve the conflicts in the sandbox.`).then(
+          () => "The manager was notified.",
+          (error: Error) => `Couldn't notify the manager: ${error.message}`,
+        );
+        return reply(`${message}\n${notice}`);
       },
     );
     server.registerTool(
