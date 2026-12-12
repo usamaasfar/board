@@ -90,6 +90,21 @@ src/
 
 ## Next
 
+Testing on the real workspace `board` (board.yaml now on deepseek for testing; switch back after). Rooms #1 and #2
+ran end to end on deepseek. Bugs they found, to fix:
+
+1. `room_read` `after`/`before` miss answers: an answer's `at` is its request's start (`message.timestamp`), and
+   `messages()` (workspace.ts) stops at the first entry older than `after`, though `at` isn't in entry order. Fix:
+   date answers by `timestamp + durationMs` when present, and filter without the early return.
+2. Task tools commit, then tell the room; a failed tell reports an error for a saved change. Fix: the tell can't
+   fail the call (log it), or admit the input in the same commit.
+3. No way to take a task off a room over MCP (`room: null` refused).
+4. Manager's `task_update` checks ownership outside the commit (stale after a reassignment).
+5. `room_read`'s branch line is wrong when no branch exists yet, or when the checked-out branch is at the same commit.
+
+Still to test: the sandbox VM stopping after 5 idle minutes (room #1's stopped; room #2's VM was still running at
+18:14, its researcher idle since ~18:09: check `bun /tmp/vms.ts`), and the 14-day sweep (fake `activeAt`).
+
 - `instructions/manager` page for the board team (board.yaml names it).
 
 ## Open, for later
