@@ -275,7 +275,8 @@ export class App implements Component {
    */
   private forward(): void {
     // A room has no list: → goes straight to its conversation.
-    if (this.focus === "sidebar") this.focus = this.current()?.kind === "room" ? "detail" : "list";
+    if (this.focus === "sidebar" && this.files) this.focus = this.files.open ? "detail" : "files";
+    else if (this.focus === "sidebar") this.focus = this.current()?.kind === "room" ? "detail" : "list";
     else if (this.focus === "files") this.openFile();
     else if (this.focus === "agents") {
       this.opened = this.roomAgents()[this.agent]?.id;
@@ -306,6 +307,8 @@ export class App implements Component {
   /** Tab goes round the columns, through the detail when something is selected. */
   private nextFocus(): Focus {
     const order: Focus[] = this.current()?.kind === "room" ? ["sidebar"] : ["sidebar", "list"];
+    // The sandbox stands in for the conversation and its Agents list.
+    if (this.files) return this.focus === "sidebar" ? (this.files.open ? "detail" : "files") : "sidebar";
     if (this.hasDetail()) order.push("detail");
     if (this.roomAgents().length) order.push("agents");
     return order[(order.indexOf(this.focus) + 1) % order.length] ?? "sidebar";

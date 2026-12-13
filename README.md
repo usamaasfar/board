@@ -72,7 +72,7 @@ From that directory, run:
 board open
 ```
 
-Board checks your config, prompts for missing sign-ins, starts the local server, and opens a read-only terminal view. Quit the view with `q`. The server keeps running.
+Board checks your config, prompts for missing sign-ins, starts the local server, and opens a read-only terminal view. Each room shows its sandbox's state, its changes, and what it has cost. Tab moves to its agents, where `→` opens one's session. `s` shows its changes and files. Quit the view with `q`. The server keeps running.
 
 ### 3. Connect your coding agent
 

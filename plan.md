@@ -49,9 +49,11 @@ human <-> coding agent <-(MCP)-> manager <-> agents
   its count how many in it run). Selecting the
   Rooms header lists all rooms, including closed ones, on the right. Open a row to read its conversation. A room has no
   list: the rest of the screen is its manager's conversation; the user's messages sit behind a `┃` bar with no
-  header, everyone else's under `◆ name  time`. Agents' sessions aren't shown for now. Tasks and Pages keep
-  sidebar, list and detail: two halves, the left half the sidebar (40%) and the list (60%). Status bar: Rooms, Tasks,
-  Sessions, Running, Active sandboxes.
+  header, everyone else's under `◆ name  time`. A room's header shows its sandbox (`● active`, `○ idle`, `◌ removed`),
+  its diff against the branch it opened from, and its cost with its sessions'. Its Agents list sits at the bottom:
+  each session's brief, time, cost and current tool call; Tab focuses it and `→` opens a session, `←` goes back. `s`
+  opens the room's sandbox: its changes (each with its diff), then its files. Tasks and Pages keep sidebar, list and
+  detail: two halves, the left half the sidebar (40%) and the list (60%). No status bar.
 
 ## Architecture
 
