@@ -1,8 +1,7 @@
 <div align="center">
+<img src="docs/assets/board.svg" alt="Board logo" width="80" height="80">
 
 # Board
-
-<img src="docs/assets/board.svg" alt="Board logo" width="80" height="80">
 
 **A persistent workspace for coding agents.**
 
