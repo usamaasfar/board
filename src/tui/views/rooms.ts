@@ -1,10 +1,10 @@
-import { Markdown, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { Markdown, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { ConversationView } from "../../contract.ts";
 import { theme } from "../../theme.ts";
-import { roomMessage } from "../../transcript.ts";
-import type { Message, Room, Sandbox } from "../../types.ts";
+import { roomMessage, toolCalls } from "../../transcript.ts";
+import type { Message, Room, Sandbox, Session } from "../../types.ts";
 import { type Column, detailColumn, type Scroll } from "../frame.ts";
-import { author, MUTED_OPEN, messageTheme, spinner, textStyles } from "../style.ts";
+import { author, invert, MUTED_OPEN, messageTheme, spinner, textStyles } from "../style.ts";
 import { ago, clock, dayLabel, sameDay, spread } from "../text.ts";
 import { listColumn } from "./list.ts";
 
@@ -26,32 +26,113 @@ export function roomList(rooms: Room[], running: (room: Room) => number, selecte
   });
 }
 
+/** A session in a room's Agents list: whether it's at work, what it's doing then, and what it has cost. */
+export type AgentRow = { session: Session; working: boolean; doing?: string; cost: number };
+
+export interface RoomDetail {
+  room: Room;
+  sandbox?: Sandbox;
+  cost: number;
+  view?: ConversationView;
+  /** Whether the manager has a run under way. */
+  working: boolean;
+  agents: AgentRow[];
+  /** The selected agent, while the Agents list has focus. */
+  selected?: number;
+  unavailable: boolean;
+  scroll: Scroll;
+  focused: boolean;
+}
+
 /**
  * A room as a conversation, live, under its header: what the coding agent and the sessions sent its manager, and the
- * manager's answers; then a line for each one at work.
+ * manager's answers. Its Agents list sits at the bottom.
  */
-export function roomDetail(
-  room: Room,
-  sandbox: Sandbox | undefined,
-  cost: number,
-  view: ConversationView | undefined,
-  working: string[],
-  unavailable: boolean,
-  scroll: Scroll,
-  focused: boolean,
-): Column {
+export function roomDetail(detail: RoomDetail): Column {
+  const { room, sandbox, cost, view, working, agents, selected, unavailable, scroll, focused } = detail;
   return detailColumn(scroll, focused, (width) => {
     const messages = view?.entries.flatMap((entry) => messageOf(entry) ?? []);
     return {
       head: [spread(theme.strong(`#${room.id} ${room.title}`), roomStatus(sandbox, cost), width), ""],
       body: (w) => [
-        ...(messages ? conversation(messages, w) : [theme.dim("Loading…")]),
-        ...(working.length ? [""] : []),
-        ...working.map((who) => `  ${spinner()} ${author(who)} ${theme.dim("is working")}`),
+        ...(messages ? conversation(messages, w, "user") : [theme.dim("Loading…")]),
+        ...(working ? ["", `  ${spinner()} ${author("manager")} ${theme.dim("is working")}`] : []),
         ...(unavailable ? ["", theme.dim("Room disconnected. Reselect it to retry.")] : []),
+      ],
+      foot: agentList(agents, selected, width),
+    };
+  });
+}
+
+/**
+ * Each session as a row: its name, its brief, how long it has worked and what it cost; under one at work, what it's
+ * doing now. Finished ones fold into one line, unless the list has focus.
+ */
+function agentList(agents: AgentRow[], selected: number | undefined, width: number): string[] {
+  if (!agents.length) return [];
+  const shown = selected === undefined ? agents.filter((agent) => agent.working) : agents;
+  const done = agents.length - shown.length;
+  const rows = shown.flatMap(({ session, working, doing, cost }, i) => {
+    const last = i === shown.length - 1 && !done;
+    const facts = [working && session.brief && duration(Date.now() - session.brief.at), `$${cost.toFixed(2)}`];
+    const mark = working ? spinner() : theme.green("✓");
+    const name = `${mark} ${author(session.id, session.id, true)}  ${theme.dim(session.brief?.text ?? "")}`;
+    const line = spread(name, theme.dim(facts.filter(Boolean).join(" · ")), width - 3);
+    const row = theme.line(last ? "╰─ " : "├─ ") + (i === selected ? invert(line, width - 3) : line);
+    const now = truncateToWidth(theme.dim(`⎿ ${doing ?? "thinking…"}`), width - 5, "…");
+    const under = working ? [`${theme.line(last ? "   " : "│  ")}  ${now}`] : [];
+    return [row, ...under];
+  });
+  return [
+    "",
+    theme.muted("Agents"),
+    ...rows,
+    ...(done ? [`${theme.line("╰─ ")}${theme.green("✓")} ${theme.dim(`${done} done`)}`] : []),
+  ];
+}
+
+/**
+ * A session as a conversation, live: the manager's messages to it behind the bar, a dim line per tool call, and its
+ * answers under its name.
+ */
+export function sessionDetail(
+  room: Room,
+  agent: AgentRow,
+  view: ConversationView | undefined,
+  unavailable: boolean,
+  scroll: Scroll,
+  focused: boolean,
+): Column {
+  const { session, working, cost } = agent;
+  return detailColumn(scroll, focused, (width) => {
+    const items = view?.entries.flatMap((entry): (Message | Call)[] => {
+      const message = messageOf(entry, session.id);
+      return [...toolCalls(entry).map(({ line }) => ({ call: line })), ...(message ? [message] : [])];
+    });
+    const state = working ? `${spinner()} ${theme.muted("working")}` : theme.dim("done");
+    return {
+      head: [
+        spread(
+          `${theme.strong(`#${room.id}`)} ${theme.dim("›")} ${author(session.id, session.id, true)}`,
+          `${state}   ${theme.muted(`$${cost.toFixed(2)}`)}`,
+          width,
+        ),
+        "",
+      ],
+      body: (w) => [
+        ...(items ? conversation(items, w, "manager") : [theme.dim("Loading…")]),
+        ...(unavailable ? ["", theme.dim("Session disconnected. Reselect it to retry.")] : []),
       ],
     };
   });
+}
+
+/** `45s`, `3m 12s`, `2h 5m`. */
+function duration(ms: number): string {
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
+  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 }
 
 /** The room's sandbox, its work against the branch it opened from, and what the room has cost. */
@@ -71,33 +152,43 @@ function roomStatus(sandbox: Sandbox | undefined, cost: number): string {
   return parts.join("   ");
 }
 
+/** A line of a session's conversation: a tool call it made. */
+type Call = { call: string };
+
 /**
  * Messages like Slack: every author as `◆ name  time`, a few minutes of one author under one header, and a divider
- * between days. The coding agent's own messages (`user`) have no header.
+ * between days. The messages of `lead`, who the conversation works for (the coding agent in a room, the manager in a
+ * session), have no header. A tool call is one dim line.
  */
-function conversation(messages: Message[], width: number): string[] {
+function conversation(items: (Message | Call)[], width: number, lead: string): string[] {
   const lines: string[] = [];
-  const first = messages[0];
-  const spansDays = messages.some((message) => first && !sameDay(message.at, first.at));
-  messages.forEach((message, i) => {
-    const prev = messages[i - 1];
-    const newDay = spansDays && (!prev || !sameDay(prev.at, message.at));
+  const first = items.find((item): item is Message => "at" in item);
+  const spansDays = items.some((item) => "at" in item && first && !sameDay(item.at, first.at));
+  // The message before, for headers and days; a tool call in between still groups its author's messages.
+  let prev: Message | undefined;
+  for (const item of items) {
+    if ("call" in item) {
+      lines.push(`  ${theme.dim(`▸ ${item.call}`)}`);
+      continue;
+    }
+    const newDay = spansDays && (!prev || !sameDay(prev.at, item.at));
     if (newDay) {
-      if (prev) lines.push("");
-      lines.push(dayDivider(message.at, width));
+      if (lines.length) lines.push("");
+      lines.push(dayDivider(item.at, width));
     }
-    if (message.from === "user") {
-      if (prev || newDay) lines.push("");
-      lines.push(...userText(message, width));
-      return;
+    if (item.from === lead) {
+      if (lines.length) lines.push("");
+      lines.push(...userText(item, width));
+    } else {
+      const grouped = !newDay && prev?.from === item.from && item.at - prev.at < GROUP_MS;
+      if (!grouped) {
+        if (lines.length) lines.push("");
+        lines.push(`${author(item.from, `◆ ${item.from}`, true)}  ${theme.dim(clock(item.at))}`);
+      }
+      lines.push(...messageText(item, width));
     }
-    const grouped = !newDay && prev?.from === message.from && message.at - prev.at < GROUP_MS;
-    if (!grouped) {
-      if (prev || newDay) lines.push("");
-      lines.push(`${author(message.from, `◆ ${message.from}`, true)}  ${theme.dim(clock(message.at))}`);
-    }
-    lines.push(...messageText(message, width));
-  });
+    prev = item;
+  }
   return lines;
 }
 
@@ -110,8 +201,8 @@ function dayDivider(time: number, width: number): string {
 /** Entries never change, so each becomes a message once, and keeps its parsed text below. */
 const messages = new WeakMap<object, Message | undefined>();
 
-function messageOf(entry: Parameters<typeof roomMessage>[0]): Message | undefined {
-  if (!messages.has(entry)) messages.set(entry, roomMessage(entry));
+function messageOf(entry: Parameters<typeof roomMessage>[0], answerer?: string): Message | undefined {
+  if (!messages.has(entry)) messages.set(entry, roomMessage(entry, answerer));
   return messages.get(entry);
 }
 

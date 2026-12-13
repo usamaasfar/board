@@ -83,6 +83,8 @@ export type Session = {
   conversation: number;
   /** Epoch ms. */
   startedAt: number;
+  /** The first line of the manager's latest message to it, and when it was sent. */
+  brief?: { text: string; at: number };
 };
 
 /** A markdown page: a Pi Durable conversation without a model, whose entries are its versions. */
@@ -152,4 +154,6 @@ export type Board = {
   costs: Record<string, number>;
   /** Sessions with a run under way, and rooms whose manager has one: `manager-3`. */
   busy: string[];
+  /** What each busy session is doing now: the tool call it runs (`bash  bun test`), or `thinking…`. */
+  doing: Record<string, string>;
 };

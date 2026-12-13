@@ -28,3 +28,15 @@ export function roomMessage(
     .trim();
   return text ? { from: answerer, text, at } : undefined;
 }
+
+/** The tool calls an answer makes, each as a line: the tool, then its first text argument (`bash  bun test`). */
+export function toolCalls(entry: { kind: string; model?: readonly unknown[] }): { id: string; line: string }[] {
+  const message = entry.model?.[0] as AssistantMessage | undefined;
+  if (!AssistantEntry.is(entry as never) || !message) return [];
+  return message.content.flatMap((part) => {
+    if (part.type !== "toolCall") return [];
+    const argument = Object.values(part.arguments).find((value) => typeof value === "string");
+    const line = argument ? `${part.name}  ${argument.trim().split("\n")[0]}` : part.name;
+    return [{ id: part.id, line }];
+  });
+}

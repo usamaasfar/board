@@ -6,6 +6,7 @@ import {
   configure,
   createRegistry,
   Harness,
+  LiveDoc,
   type Submission,
   type Tx,
   UsageDoc,
@@ -18,7 +19,7 @@ import { connectMcp } from "../mcp.ts";
 import { loadModels, modelProblems, splitModel } from "../models.ts";
 import { PAGE_PATH, pageMeta } from "../pages.ts";
 import { workspaceHome } from "../paths.ts";
-import { MessageEntry, roomMessage } from "../transcript.ts";
+import { MessageEntry, roomMessage, toolCalls } from "../transcript.ts";
 import type { Agent, Board, Message, Page, Room, SandboxPath, Session, Task } from "../types.ts";
 import { changes } from "./changes.ts";
 import { BoardError } from "./errors.ts";
@@ -320,9 +321,17 @@ export class Workspace {
     }, context);
   }
 
-  /** Sends the manager's `text` to a session of its room; the session's answer comes back to the manager as input. */
+  /**
+   * Sends the manager's `text` to a session of its room, and keeps its first line as the session's brief; the session's
+   * answer comes back to the manager as input.
+   */
   async message(session: Session, text: string): Promise<void> {
-    const submission = await this.deliver(session.conversation, { from: "manager", text, at: Date.now() });
+    const at = Date.now();
+    await this.harness.commit(async (tx) => {
+      const found = (await tx.doc(StateDoc)).sessions.find((known) => known.id === session.id);
+      if (found) found.brief = { text: text.trim().split("\n")[0] ?? "", at };
+    }, context);
+    const submission = await this.deliver(session.conversation, { from: "manager", text, at });
     this.forward(session, submission);
   }
 
@@ -431,6 +440,11 @@ export class Workspace {
         ...rooms.filter((room) => working.has(room.conversation)).map((room) => `manager-${room.id}`),
         ...sessions.filter((session) => working.has(session.conversation)).map((session) => session.id),
       ];
+      const doing = await Promise.all(
+        sessions
+          .filter((session) => working.has(session.conversation))
+          .map(async (session) => [session.id, await this.doing(session.conversation)] as const),
+      );
       yield {
         name,
         cwd,
@@ -443,6 +457,7 @@ export class Workspace {
         sandboxes: Object.values(shown.value),
         pages,
         busy,
+        doing: Object.fromEntries(doing),
         costs: Object.fromEntries(
           await Promise.all([
             ...rooms.map(async (room) => [`manager-${room.id}`, await this.cost(room.conversation)] as const),
@@ -456,6 +471,16 @@ export class Workspace {
   /** A folder or file in a room's sandbox now, then again after every change. */
   async watchSandbox(room: number, path: string, signal?: AbortSignal): Promise<AsyncGenerator<SandboxPath>> {
     return watchPath(this.sandboxes.path(await this.room(room)), path, signal);
+  }
+
+  /** What a busy conversation is doing now: the tool call it runs, from its newest answer, or `thinking…`. */
+  private async doing(conversation: number): Promise<string> {
+    const live = await this.harness.snapshot(LiveDoc, conversation as ConversationId, context);
+    const running = live?.tools?.find((slot) => slot.status !== "done");
+    if (!running) return "thinking…";
+    // Its call is in the answer before the round's results.
+    const { items } = await (await this.conversation(conversation)).entries({}, 20, undefined, context);
+    return items.flatMap(toolCalls).find((call) => call.id === running.callId)?.line ?? running.name;
   }
 
   /** Dollars a conversation's model calls and tools have cost. */
