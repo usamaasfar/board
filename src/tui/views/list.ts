@@ -1,6 +1,6 @@
-import { theme } from "../../theme.ts";
 import type { Column } from "../frame.ts";
 import { invert } from "../style.ts";
+import { theme } from "../theme.ts";
 
 /** One item as a single line, without its selection marker. */
 export type Row<T> = (item: T, width: number) => string;

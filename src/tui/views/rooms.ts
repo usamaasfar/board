@@ -1,43 +1,43 @@
+import type { ConversationView } from "@earendil-works/pi-durable";
 import { Markdown, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import type { ConversationView } from "../../contract.ts";
-import { theme } from "../../theme.ts";
-import { roomMessage, toolCalls } from "../../transcript.ts";
-import type { Diff, Message, Room, Sandbox, Session } from "../../types.ts";
+import type { RoomView, SessionView } from "../../shared/overview.ts";
+import type { Diff } from "../../shared/sandbox.ts";
+import { type Message, messageOf as parse, toolCalls } from "../../shared/transcript.ts";
 import { type Column, detailColumn, type Scroll } from "../frame.ts";
 import { author, invert, MUTED_OPEN, messageTheme, spinner, textStyles } from "../style.ts";
 import { ago, clock, dayLabel, sameDay, spread } from "../text.ts";
+import { theme } from "../theme.ts";
 import { listColumn } from "./list.ts";
 
 /** Messages from one author this close together share a header. */
 const GROUP_MS = 5 * 60_000;
 
+/** `#2 engineer`, or `manager`. */
+const sessionName = (session: SessionView) =>
+  session.key === "manager" ? "manager" : `#${session.key} ${session.agent}`;
+
+/** Dollars, or a dash when unknown: nothing ran yet, or its model has no prices. */
+const dollars = (cost: number | undefined) => (cost === undefined ? "$–" : `$${cost.toFixed(2)}`);
+
 /**
  * Every room: `#n title`, then how many run in it and when it was last used. Closed rooms are dim.
  * Design: numbers pad to the widest (`#1 ` vs `#12`), so titles line up; the number is dim.
  */
-export function roomList(rooms: Room[], running: (room: Room) => number, selected: number, focused: boolean): Column {
+export function roomList(rooms: RoomView[], selected: number, focused: boolean): Column {
   const digits = Math.max(0, ...rooms.map((room) => String(room.id).length)) + 1;
   return listColumn(rooms, selected, focused, "No rooms", (room, width) => {
     const number = theme.dim(`#${room.id}`.padEnd(digits + 1));
     const title = room.closedAt ? theme.dim(room.title) : theme.text(room.title);
-    const n = running(room);
+    const n = room.sessions.filter((session) => session.working).length;
     const right = theme.dim(`${room.closedAt ? "closed" : n ? String(n) : ""}  ${ago(room.activeAt).padStart(3)}`);
     return spread(`${number}${title}`, right, width);
   });
 }
 
-/** A session in a room's Agents list: whether it's at work, what it's doing then, and what it has cost. */
-export type AgentRow = { session: Session; working: boolean; doing?: string; cost: number };
-
 export interface RoomDetail {
-  room: Room;
-  sandbox?: Sandbox;
-  cost: number;
+  room: RoomView;
   view?: ConversationView;
-  /** Whether the manager has a run under way. */
-  working: boolean;
-  agents: AgentRow[];
-  /** The selected agent, while the Agents list has focus. */
+  /** The selected session, while the Agents list has focus. */
   selected?: number;
   unavailable: boolean;
   scroll: Scroll;
@@ -48,18 +48,19 @@ export interface RoomDetail {
  * A room as a conversation, live, under its header: what the coding agent and the sessions sent its manager, and the
  * manager's answers. Its Agents list sits at the bottom.
  */
-export function roomDetail(detail: RoomDetail): Column {
-  const { room, sandbox, cost, view, working, agents, selected, unavailable, scroll, focused } = detail;
+export function roomDetail({ room, view, selected, unavailable, scroll, focused }: RoomDetail): Column {
+  const working = room.sessions[0]?.working;
   return detailColumn(scroll, focused, (width) => {
     const messages = view?.entries.flatMap((entry) => messageOf(entry) ?? []);
     return {
-      head: [spread(theme.strong(`#${room.id} ${room.title}`), roomStatus(sandbox, cost), width), ""],
+      head: [spread(theme.strong(`#${room.id} ${room.title}`), roomStatus(room), width), ""],
       body: (w) => [
-        ...(messages ? conversation(messages, w, "user") : [theme.dim("Loading…")]),
+        ...(messages ? conversation(messages, w, "coding agent") : [theme.dim("Loading…")]),
         ...(working ? ["", `  ${spinner()} ${author("manager")} ${theme.dim("is working")}`] : []),
+        ...(room.waiting && !working ? ["", `  ${theme.text("?")} ${theme.dim("waiting for your decision")}`] : []),
         ...(unavailable ? ["", theme.dim("Room disconnected. Reselect it to retry.")] : []),
       ],
-      foot: agentList(agents, selected, width),
+      foot: agentList(room.sessions.slice(1), selected, width),
     };
   });
 }
@@ -68,16 +69,21 @@ export function roomDetail(detail: RoomDetail): Column {
  * Each session as a row: its name, its brief, how long it has worked and what it cost; under one at work, what it's
  * doing now. Finished ones fold into one line, unless the list has focus.
  */
-function agentList(agents: AgentRow[], selected: number | undefined, width: number): string[] {
-  if (!agents.length) return [];
-  const shown = selected === undefined ? agents.filter((agent) => agent.working) : agents;
-  const done = agents.length - shown.length;
-  const rows = shown.flatMap(({ session, working, doing, cost }, i) => {
+function agentList(sessions: SessionView[], selected: number | undefined, width: number): string[] {
+  if (!sessions.length) return [];
+  const shown = selected === undefined ? sessions.filter((session) => session.working) : sessions;
+  const done = sessions.length - shown.length;
+  const rows = shown.flatMap((session, i) => {
+    const { working, brief, doing, cost } = session;
     const last = i === shown.length - 1 && !done;
-    const facts = [working && session.brief && duration(Date.now() - session.brief.at), `$${cost.toFixed(2)}`];
+    const facts = [working && brief && duration(Date.now() - brief.at), dollars(cost)];
     const mark = working ? spinner() : theme.green("✓");
-    const name = `${mark} ${author(session.id, session.id, true)}  ${theme.dim(session.brief?.text ?? "")}`;
-    const line = spread(name, theme.dim(facts.filter(Boolean).join(" · ")), width - 3);
+    const name = sessionName(session);
+    const line = spread(
+      `${mark} ${author(name, name, true)}  ${theme.dim(brief?.text ?? "")}`,
+      theme.dim(facts.filter(Boolean).join(" · ")),
+      width - 3,
+    );
     const row = theme.line(last ? "╰─ " : "├─ ") + (i === selected ? invert(line, width - 3) : line);
     const now = truncateToWidth(theme.dim(`⎿ ${doing ?? "thinking…"}`), width - 5, "…");
     const under = working ? [`${theme.line(last ? "   " : "│  ")}  ${now}`] : [];
@@ -93,28 +99,34 @@ function agentList(agents: AgentRow[], selected: number | undefined, width: numb
 
 /**
  * A session as a conversation, live: the manager's messages to it behind the bar, a dim line per tool call, and its
- * answers under its name.
+ * answers under its name. Its model, thinking, context use and cost head it.
  */
 export function sessionDetail(
-  room: Room,
-  agent: AgentRow,
+  room: RoomView,
+  session: SessionView,
   view: ConversationView | undefined,
   unavailable: boolean,
   scroll: Scroll,
   focused: boolean,
 ): Column {
-  const { session, working, cost } = agent;
+  const name = sessionName(session);
   return detailColumn(scroll, focused, (width) => {
     const items = view?.entries.flatMap((entry): (Message | Call)[] => {
-      const message = messageOf(entry, session.id);
+      const message = messageOf(entry, name);
       return [...toolCalls(entry).map(({ line }) => ({ call: line })), ...(message ? [message] : [])];
     });
-    const state = working ? `${spinner()} ${theme.muted("working")}` : theme.dim("done");
+    const state = session.working ? `${spinner()} ${theme.muted("working")}` : theme.dim("idle");
+    const context = session.context === undefined ? "–" : `${Math.round(session.context * 100)}%`;
+    const facts = [
+      session.model && `${session.model} ${session.thinking ?? ""}`.trim(),
+      `context ${context}`,
+      dollars(session.cost),
+    ];
     return {
       head: [
         spread(
-          `${theme.strong(`#${room.id}`)} ${theme.dim("›")} ${author(session.id, session.id, true)}`,
-          `${state}   ${theme.muted(`$${cost.toFixed(2)}`)}`,
+          `${theme.strong(`#${room.id}`)} ${theme.dim("›")} ${author(name, name, true)}`,
+          `${state}   ${theme.muted(facts.filter(Boolean).join(" · "))}`,
           width,
         ),
         "",
@@ -135,16 +147,17 @@ function duration(ms: number): string {
   return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 }
 
-/** The room's sandbox, its work against the branch it opened from, and what the room has cost. */
-function roomStatus(sandbox: Sandbox | undefined, cost: number): string {
-  const parts: string[] = [];
-  if (sandbox) {
-    const mark = { active: theme.green("●"), idle: theme.dim("○"), removed: theme.dim("◌") }[sandbox.status];
-    parts.push(`${mark} ${theme.muted(sandbox.status)}`);
-    if (sandbox.diff) parts.push(diffSummary(sandbox.diff));
-  }
-  parts.push(theme.muted(`$${cost.toFixed(2)}`));
-  return parts.join("   ");
+/** The room's sandbox, its work against the commit it opened on, Git work under way, and what the room has cost. */
+function roomStatus(room: RoomView): string {
+  const mark = { running: theme.green("●"), idle: theme.dim("○"), none: theme.dim("◌") }[room.sandbox];
+  return [
+    `${mark} ${theme.muted(room.sandbox === "none" ? "no sandbox" : room.sandbox)}`,
+    ...(room.diff ? [diffSummary(room.diff)] : []),
+    // A report from before the Board restarted: work since then may not show until its VM runs again.
+    ...(room.observedAt ? [theme.dim(`as of ${dayLabel(room.observedAt)} ${clock(room.observedAt)}`)] : []),
+    ...room.operations.map((operation) => `${spinner()} ${theme.muted(operation)}`),
+    theme.muted(dollars(room.cost)),
+  ].join("   ");
 }
 
 /** `+12 −3 · 4 files`, or `no changes`. */
@@ -164,16 +177,17 @@ type Call = { call: string };
  */
 function conversation(items: (Message | Call)[], width: number, lead: string): string[] {
   const lines: string[] = [];
-  const first = items.find((item): item is Message => "at" in item);
-  const spansDays = items.some((item) => "at" in item && first && !sameDay(item.at, first.at));
-  // The message before, for headers and days; a tool call in between still groups its author's messages.
+  const first = items.find((item): item is Message => "at" in item && !item.notice);
+  const spansDays = items.some((item) => "at" in item && !item.notice && first && !sameDay(item.at, first.at));
   let prev: Message | undefined;
+  let lastMessageAt: number | undefined;
   for (const item of items) {
     if ("call" in item) {
       lines.push(`  ${theme.dim(`▸ ${item.call}`)}`);
       continue;
     }
-    const newDay = spansDays && (!prev || !sameDay(prev.at, item.at));
+    const newDay = !item.notice && spansDays && (lastMessageAt === undefined || !sameDay(lastMessageAt, item.at));
+    if (!item.notice) lastMessageAt = item.at;
     if (newDay) {
       if (lines.length) lines.push("");
       lines.push(dayDivider(item.at, width));
@@ -182,10 +196,14 @@ function conversation(items: (Message | Call)[], width: number, lead: string): s
       if (lines.length) lines.push("");
       lines.push(...userText(item, width));
     } else {
-      const grouped = !newDay && prev?.from === item.from && item.at - prev.at < GROUP_MS;
+      const grouped =
+        !item.notice && !prev?.notice && !newDay && prev?.from === item.from && item.at - prev.at < GROUP_MS;
       if (!grouped) {
         if (lines.length) lines.push("");
-        lines.push(`${author(item.from, `◆ ${item.from}`, true)}  ${theme.dim(clock(item.at))}`);
+        const time = clock(item.at);
+        lines.push(
+          `${author(item.from, `◆ ${item.from}`, true)}  ${theme.dim(item.notice ? `created ${dayLabel(item.at)} ${time}` : time)}`,
+        );
       }
       lines.push(...messageText(item, width));
     }
@@ -203,8 +221,8 @@ function dayDivider(time: number, width: number): string {
 /** Entries never change, so each becomes a message once, and keeps its parsed text below. */
 const messages = new WeakMap<object, Message | undefined>();
 
-function messageOf(entry: Parameters<typeof roomMessage>[0], answerer?: string): Message | undefined {
-  if (!messages.has(entry)) messages.set(entry, roomMessage(entry, answerer));
+function messageOf(entry: Parameters<typeof parse>[0], answerer?: string): Message | undefined {
+  if (!messages.has(entry)) messages.set(entry, parse(entry, answerer));
   return messages.get(entry);
 }
 

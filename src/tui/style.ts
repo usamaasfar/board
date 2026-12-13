@@ -6,8 +6,9 @@ import {
   styleText,
   truncateToWidth,
 } from "@earendil-works/pi-tui";
-import { colorMode, paint, palette, theme } from "../theme.ts";
-import type { Board, StatusKind } from "../types.ts";
+import type { BoardView } from "../shared/overview.ts";
+import type { StatusKind } from "../shared/tasks.ts";
+import { colorMode, paint, palette, theme } from "./theme.ts";
 
 /** A glyph and a color per status kind. Only the glyph is colored; the status name stays neutral. */
 const STATUS_GLYPHS: Record<StatusKind, [string, (text: string) => string]> = {
@@ -102,15 +103,15 @@ type NameColors = Map<string, (typeof PASTELS)[number]>;
 let agentColors: NameColors = new Map();
 
 /** Every hire gets its pastel; the manager stays white, like the user. */
-export function colorNames({ agents }: Pick<Board, "agents">): void {
-  agentColors = pastelsByName(agents.filter((agent) => agent.name !== "manager"));
+export function colorNames({ agents }: Pick<BoardView, "agents">): void {
+  agentColors = pastelsByName(agents.filter((agent) => agent !== "manager"));
 }
 
 /** A name's hash picks a pastel; if taken, use the next free one in `board.yaml` order. */
-function pastelsByName(names: { name: string }[]): NameColors {
+function pastelsByName(names: string[]): NameColors {
   const colors: NameColors = new Map();
   const taken = new Set<number>();
-  for (const { name } of names) {
+  for (const name of names) {
     let slot = hash(name) % PASTELS.length;
     while (taken.has(slot) && taken.size < PASTELS.length) slot = (slot + 1) % PASTELS.length;
     taken.add(slot);
@@ -120,9 +121,9 @@ function pastelsByName(names: { name: string }[]): NameColors {
   return colors;
 }
 
-/** `text` in the color of `name`: an agent or one of its sessions in the agent's pastel; the user and managers in white. */
+/** `text` in the color of `name`: an agent or one of its sessions (`#2 engineer`) in the agent's pastel; the rest white. */
 export function author(name: string, text = name, bold = false): string {
-  const color = agentColors.get(name.replace(/-\d+$/, ""));
+  const color = agentColors.get(name.replace(/^#\d+ /, ""));
   if (color) return styleText(text, { fg: color, bold }, colorMode);
   return bold ? theme.strong(text) : theme.text(text);
 }

@@ -1,19 +1,19 @@
-import { Markdown, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { theme } from "../../theme.ts";
-import type { StatusKind, Task } from "../../types.ts";
+import { Markdown, truncateToWidth } from "@earendil-works/pi-tui";
+import type { StatusKind, Task } from "../../shared/tasks.ts";
 import { type Column, type Scroll, scrollArea } from "../frame.ts";
 import { markdownTheme, statusGlyph, textStyles } from "../style.ts";
 import { ago, spread } from "../text.ts";
+import { theme } from "../theme.ts";
 import { listColumn, rowText } from "./list.ts";
 
-/** Tasks with one status: glyph, id, title, then its room or age. */
+/** Tasks with one status: glyph, id, title, then its age. */
 export function taskList(tasks: Task[], kind: StatusKind, selected: number, focused: boolean, status: string): Column {
   return listColumn(tasks, selected, focused, `No ${status} tasks`, (task, width) => {
     const title = kind === "canceled" ? theme.dim(task.title) : rowText(task.title);
-    // Design: the room working on it; a task with none shows its age instead, so the column is never empty.
+    // Design: tasks don't belong to rooms, so the column shows the task's age and a task has no open-room action.
     // Tasks never show what the agents are doing; that lives in the room.
-    const where = task.room === undefined ? theme.dim(ago(task.updatedAt).padStart(3)) : theme.text(`#${task.room}`);
-    return spread(`${statusGlyph(kind)} ${theme.dim(task.id.padEnd(6))}${title}`, where, width);
+    const age = theme.dim(ago(task.updatedAt).padStart(3));
+    return spread(`${statusGlyph(kind)} ${theme.dim(task.id.padEnd(6))}${title}`, age, width);
   });
 }
 
@@ -59,18 +59,11 @@ function describe(task: Task, width: number): string[] {
   return [...markdown.render(width)];
 }
 
-/**
- * The fields, side by side: `#3  ·  created 1h  ·  updated 2m`.
- * When that doesn't fit, the room takes one line and the dates the next.
- */
+/** The dates, side by side: `created 1h  ·  updated 2m`. */
 function fields(task: Task, width: number): string[] {
-  const where = task.room === undefined ? theme.dim("no room") : theme.text(`#${task.room}`);
-  const sep = theme.dim("  ·  ");
   const dates = [
     `${theme.dim("created")} ${theme.muted(ago(task.createdAt))}`,
     `${theme.dim("updated")} ${theme.muted(ago(task.updatedAt))}`,
-  ].join(sep);
-  const line = where + sep + dates;
-  if (visibleWidth(line) <= width) return [line];
-  return [truncateToWidth(where, width, "…"), truncateToWidth(dates, width, "…")];
+  ].join(theme.dim("  ·  "));
+  return [truncateToWidth(dates, width, "…")];
 }

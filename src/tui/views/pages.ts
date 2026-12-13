@@ -1,12 +1,28 @@
 import { Markdown, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { invalidSkill, isSkillPage, linksOf, type PageNode, pageNode } from "../../pages.ts";
-import { theme } from "../../theme.ts";
-import type { Page } from "../../types.ts";
-import { isSkill, parentsOf } from "../data.ts";
+import {
+  invalidSkill,
+  isSkillPage,
+  linksOf,
+  type PageNode,
+  type PageVersion,
+  type PageView,
+  pageNode,
+  SKILLS,
+} from "../../shared/pages.ts";
 import { type Column, detailColumn, type Scroll } from "../frame.ts";
 import { author, icons, markdownTheme, textStyles } from "../style.ts";
 import { ago, spread } from "../text.ts";
+import { theme } from "../theme.ts";
 import { listColumn, rowText } from "./list.ts";
+
+/** Whether `path` is the skills page or a skill. */
+export const isSkill = (path: string) => path === SKILLS || path.startsWith(`${SKILLS}/`);
+
+/** The nodes above `path`, from the top: `design`, `design/product` for `design/product/roadmap`. */
+function parentsOf(pages: PageView[], path: string): PageNode[] {
+  const segments = path.split("/");
+  return segments.slice(1).map((_, i) => pageNode(pages, segments.slice(0, i + 1).join("/")));
+}
 
 /**
  * The middle column for pages: the pages one level under the one you're inside, one per row, like threads and
@@ -32,20 +48,20 @@ export function pageList(nodes: PageNode[], selected: number, focused: boolean):
  */
 export function pageDetail(
   node: PageNode | undefined,
-  pages: Page[],
-  text: string | undefined,
+  pages: PageView[],
+  latest: PageVersion | undefined,
   scroll: Scroll,
   focused: boolean,
 ): Column {
   return detailColumn(scroll, focused, (width) => {
     if (!node) return undefined;
     const { page } = node;
-    const head = [header(node, pages, width)];
+    const head = [header(node, pages, latest, width)];
     if (!page) return { head, body: () => ["", theme.dim(`No page here yet; ${node.below} under ${node.path}.`)] };
     return {
       head: [...head, ...skillLine(page, width)],
-      body: (w) => ["", ...markdown(text, pages, w)],
-      foot: ["", links(text ?? "", pages, width), "", ...meta(page, width)],
+      body: (w) => ["", ...markdown(latest?.text, pages, w)],
+      foot: ["", links(latest?.text ?? "", pages, width), ...(latest ? ["", meta(latest, width)] : [])],
     };
   });
 }
@@ -55,9 +71,9 @@ export function pageDetail(
  * start on narrow columns, then goes; the title stays.
  */
 // Design: the breadcrumb lives only here, never as a row in the list; the list stays one row per page.
-function header(node: PageNode, pages: Page[], width: number): string {
+function header(node: PageNode, pages: PageView[], latest: PageVersion | undefined, width: number): string {
   const skill = isSkill(node.path);
-  const edited = node.page ? ago(node.page.editedAt) : "";
+  const edited = latest ? ago(latest.at) : "";
   const right = theme.dim([skill ? "skill" : "", edited].filter(Boolean).join(" · "));
   const title = theme.strong(node.title);
   const parents = parentsOf(pages, node.path).map((parent) => parent.title);
@@ -74,7 +90,7 @@ function header(node: PageNode, pages: Page[], width: number): string {
  * Under a skill's header, what agents see of it in their prompt: its description; or why they don't get it.
  * Design: dim, one wrapped block, no label: it reads as the skill's subtitle.
  */
-function skillLine(page: Page, width: number): string[] {
+function skillLine(page: PageView, width: number): string[] {
   if (!isSkillPage(page.path)) return [];
   const why = invalidSkill(page);
   const line = why ? `Agents don't get this skill: it ${why}.` : (page.description ?? "");
@@ -82,20 +98,15 @@ function skillLine(page: Page, width: number): string[] {
 }
 
 /** `Links  Roadmap · Decisions`: the pages its text links to, by title, cut to one line. */
-function links(text: string, pages: Page[], width: number): string {
+function links(text: string, pages: PageView[], width: number): string {
   const titles = linksOf(text).map((path) => theme.muted(pageNode(pages, path).title));
   return truncateToWidth(`${theme.dim("Links  ")}${titles.join(theme.dim(" · ")) || theme.dim("none")}`, width, "…");
 }
 
-/** `edited 5m by tester-2  ·  created 3d by manager`, split in two when it doesn't fit. */
-function meta(page: Page, width: number): string[] {
-  const by = (verb: string, at: number, who: string) =>
-    `${theme.dim(verb)} ${theme.muted(ago(at))} ${theme.dim("by")} ${author(who)}`;
-  const edited = by("edited", page.editedAt, page.editedBy);
-  const created = by("created", page.createdAt, page.createdBy);
-  const line = `${edited}${theme.dim("  ·  ")}${created}`;
-  if (visibleWidth(line) <= width) return [line];
-  return [truncateToWidth(edited, width, "…"), truncateToWidth(created, width, "…")];
+/** `version 12  ·  edited 5m by #2 engineer`. */
+function meta({ version, at, by }: PageVersion, width: number): string {
+  const line = `${theme.dim("version")} ${theme.muted(String(version))}${theme.dim("  ·  edited")} ${theme.muted(ago(at))} ${theme.dim("by")} ${author(by)}`;
+  return truncateToWidth(line, width, "…");
 }
 
 /** Parsed once per text, not on every spinner frame. */
@@ -105,7 +116,7 @@ let parsed: { text: string; markdown: Markdown } | undefined;
  * The page as markdown: no frontmatter, no title (the header has it). `[[links]]`, by title, and task ids are bold.
  * Design: bold, not underlined or colored, to stay neutral.
  */
-function markdown(text: string | undefined, pages: Page[], width: number): string[] {
+function markdown(text: string | undefined, pages: PageView[], width: number): string[] {
   if (text === undefined) return [theme.dim("Loading…")];
   if (parsed?.text !== text) {
     const source = text
