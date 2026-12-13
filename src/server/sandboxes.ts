@@ -6,7 +6,7 @@ import { SandboxNotFoundError, Sandbox as Vm } from "microsandbox";
 import type { Config } from "../config.ts";
 import type { Room, Sandbox } from "../types.ts";
 import { BoardError } from "./errors.ts";
-import { clone, git } from "./git.ts";
+import { clone, git, isAncestor } from "./git.ts";
 import { Live } from "./live.ts";
 import { SandboxEnv } from "./sandbox-env.ts";
 
@@ -107,20 +107,30 @@ export class Sandboxes {
     const branch = this.branch(room);
     await rm(path, { recursive: true, force: true });
     await mkdir(path, { recursive: true });
-    // Work kept in the repo when the room's last sandbox went is where the new one starts.
+    // Work kept in the repo when the room's last sandbox went is where the new one starts. A branch without the
+    // room's base is another room's, from a workspace whose data went.
     const kept = await git(cwd, "rev-parse", "--verify", "--quiet", branch).then(
       () => true,
       () => false,
     );
+    if (kept && !(await isAncestor(cwd, room.base, branch)))
+      throw new BoardError(
+        `${branch} in the repo isn't from #${room.id}: it doesn't contain the commit the room opened on. Rename or delete that branch.`,
+      );
     await clone(cwd, path, branch, kept ? `origin/${branch}` : room.base);
+    const vm = await this.boot(room);
     if (sandbox.setup) {
-      const vm = await this.boot(room);
       const setup = await vm.execWith("sh", (exec) => exec.args(["-c", sandbox.setup ?? ""]).cwd(path));
       if (setup.code !== 0)
         throw new BoardError(
           `The sandbox setup failed (exit ${setup.code}):\n${(setup.stdout() + setup.stderr()).trim()}`,
         );
     }
+    // Agents commit in the VM, and sandbox_pull and sandbox_push run git there.
+    if ((await vm.execWith("sh", (exec) => exec.args(["-c", "command -v git"]))).code !== 0)
+      throw new BoardError(
+        `The sandbox image ${sandbox.image} has no git. Use an image with git, or install it in sandbox.setup.`,
+      );
     await writeFile(this.marker(room), "");
   }
 
@@ -142,13 +152,21 @@ export class Sandboxes {
   }
 
   async pull(room: Room, branch: string): Promise<string> {
-    await this.branchRef(branch);
+    const ref = await this.branchRef(branch);
     if (!existsSync(this.marker(room))) throw new BoardError(`#${room.id} has no sandbox.`);
     await this.save(room, await this.vmGit(room));
-    const range = await this.fetch(room, branch);
+    // The room's work always reaches its own branch in the repo; the named branch follows when it can fast-forward.
+    await this.fetch(room, this.branch(room));
     const cwd = this.config.cwd;
+    const roomRef = `refs/heads/${this.branch(room)}`;
+    const head = (await git(cwd, "rev-parse", roomRef)).trim();
+    const before = (await git(cwd, "rev-parse", "--verify", "--quiet", ref).catch(() => "")).trim();
+    if (before && (await isAncestor(cwd, head, before))) return `${branch} already has #${room.id}'s work.`;
+    if (before && !(await isAncestor(cwd, before, head)))
+      return `${branch} has commits #${room.id} doesn't, so it stays as it is. #${room.id}'s work is on ${this.branch(room)}: merge it into ${branch} and resolve any conflicts on your side, or sandbox_push ${branch} for the room to merge.`;
+    await git(cwd, "fetch", ".", `${roomRef}:${ref}`);
+    const range = `${before || room.base}..${ref}`;
     const commits = (await git(cwd, "log", "--oneline", range)).trim();
-    if (!commits) return `${branch} already has #${room.id}'s work.`;
     const files = (await git(cwd, "diff", "--name-status", range)).trim();
     return `${branch}, new:\n${commits}${files ? `\n\nFiles:\n${files}` : ""}`;
   }
@@ -168,7 +186,13 @@ export class Sandboxes {
       const commits = Number(await run("rev-list", "--count", `${before}..FETCH_HEAD`));
       if (!commits) return { commits, conflicts: [] };
       try {
-        await run("merge", "--no-edit", "FETCH_HEAD");
+        await run(
+          "merge",
+          "--no-edit",
+          "--message",
+          `Merge local branch ${branch} into ${this.branch(room)}`,
+          "FETCH_HEAD",
+        );
       } catch (error) {
         const conflicts = (await run("diff", "--name-only", "--diff-filter=U", "-z")).split("\0").filter(Boolean);
         if (!conflicts.length) throw error;
@@ -209,13 +233,12 @@ export class Sandboxes {
   }
 
   /** Fetch from the clone without changing the developer's checkout. */
-  private async fetch(room: Room, branch: string): Promise<string> {
+  private async fetch(room: Room, branch: string): Promise<void> {
     const cwd = this.config.cwd;
     const ref = `refs/heads/${branch}`;
     const before = (await git(cwd, "rev-parse", "--verify", "--quiet", ref).catch(() => "")).trim();
     const head = (await git(this.path(room), "rev-parse", "HEAD")).trim();
     if (before !== head) await git(cwd, "fetch", this.path(room), `HEAD:${ref}`);
-    return `${before || room.base}..${ref}`;
   }
 
   private async remove(room: Room): Promise<void> {

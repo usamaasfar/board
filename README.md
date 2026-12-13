@@ -62,7 +62,7 @@ agents:
     role: Reproduce bugs, implement fixes, and run tests.
 
 sandbox:
-  image: node:24
+  image: node:24 # needs git: agents commit in the sandbox
   setup: npm ci
 ```
 
@@ -118,7 +118,7 @@ A room's VM stops after five idle minutes. Closing a room or leaving its sandbox
 
 Your coding agent can move changes in either direction over MCP:
 
-- `sandbox_pull({ workspace, room, branch })` commits pending sandbox changes and creates or fast-forwards the local branch you name.
+- `sandbox_pull({ workspace, room, branch })` commits pending sandbox changes, brings them to `board/room-<n>`, and creates or fast-forwards the local branch you name. If that branch has commits the room doesn't, it's left alone: merge `board/room-<n>` into it on your side.
 - `sandbox_push({ workspace, room, branch })` merges a named local branch into the sandbox. Conflicts stay there for the room to resolve.
 
 A successful push reports the destination branch, resulting commit, and changed-file summary to both the caller and the manager. The sidebar marks rooms that

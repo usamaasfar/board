@@ -1,71 +1,133 @@
 ---
 
 name: board
-description: Hand work to rooms on a board, a local workspace where AI managers run teams of agents in sandboxes, through board's MCP tools, and keep working with the developer meanwhile. Use whenever the developer asks to build, fix or change something in a repo with a board.yaml, to hand work off or run it in the background, or asks what the board, a room or its agents are doing. Triggers include "put a room on it", "hand this off", "what's the board doing", "continue the work".
+description: Work with the developer through Board, a persistent workspace for coding agents. Use when working in a repository with a board.yaml, delegating work, running independent work in parallel, reviewing results, or picking up where a previous session left off.
 ---
 
-# board
+# Board
 
-A board gives you rooms. Each room has its own manager, who runs a team of agents in the room's sandbox (a clone of
-the repo on `board/room-<n>`) until the outcome you gave it is done. You keep working with the developer meanwhile.
-The rooms remember everything, so any session, yours or the next one, picks up where the last left off.
+You work with the developer. Board works for you.
 
-```
-developer <-> you <-> room manager <-> agents
-```
+Board gives you something a single session doesn't have: independent
+teams that keep working while you do something else, and a workspace
+that remembers what happened after your conversation ends.
 
-You talk to managers, never to agents. The developer only watches, in `board open`.
+Your job is to understand what the developer wants, give the work
+direction, and judge whether the result meets that intention.
+Each room has a manager who owns getting it done.
 
-## Connect
+## Pick up where you left off
 
-Board serves MCP on `http://127.0.0.1:7373/mcp`. If its tools are missing, ask the developer to add it to your MCP
-config and run `board open` in the repo (it signs in to the models and starts the server).
+You may be new to the conversation. The work isn't necessarily new.
 
-## Start from the board
+Call `view` to find the workspace for your repository, then
+`view({ workspace })` to see its rooms and open tasks. Read the
+relevant rooms with `room_read`.
 
-A new session is a continuation. Call `view` to see the workspaces, then `view({ workspace })` for its rooms (what
-each is on, working or waiting, its last word) and open tasks. `room_read` a room to catch up on it.
+Find out what's underway, what's been decided, and what needs you.
+Use that context before asking the developer to explain something
+again or starting work another room already owns.
 
-## Hand work to a room
+## Put rooms to work
 
-`room_create({ workspace, message, title? })` opens `#n` with a manager. Give it a short title or let the first line
-of the brief be its title. Use `room_rename({ workspace, room, title })` if the outcome changes; the room number,
-history and sandbox branch stay the same. The manager gets the message as its brief:
+Think about what could be progressing while you and the developer
+continue working together.
 
-- the outcome and why it matters;
-- what you already know: files, the approach if you have one, dead ends;
-- what done is, as checks it can run;
-- what it may decide alone, and what to bring back to you;
-- what's out of scope.
+A room can investigate a question, explore an idea, implement a
+feature, or take responsibility for a body of work over time.
+It can start before you know what the solution should be.
 
-How the work gets done is the manager's call: one agent or several, reviews, splitting. Tell the developer in one
-line ("#4 is on the login redirect") and go on with them.
+Give independent outcomes their own rooms. Take related work back
+to the room that already understands it. A room can take on more
+work without losing its history.
 
-Several independent outcomes are several rooms; they run at once. Related work goes to the room that has the context.
+Use your judgment about what to hand off and what to do yourself.
 
-## Follow and answer
+## Give direction
 
-- `room_read({ workspace, room })` shows the newest messages: yours, the agents' final answers to the manager, and
-  the manager's answers to you. `after: "10m"` shows only what's new; `before: "1d"` pages back. It says whether the
-  manager or an agent is working, the room is idle, or the manager explicitly needs your input.
-- `room_send` answers a question, changes the plan, says go ahead or stop. It reaches the manager at once, even
-  mid-run.
-- Check your rooms between turns with `view({ workspace })`. When the developer is away and you're waiting on a room,
-  poll `room_read` with `after`.
+Open a room with `room_create`. Give it a short, recognizable title.
 
-## Tasks
+The manager knows the workspace but hasn't heard your conversation.
+Give it what it needs to make good decisions: the outcome, why it
+matters, what you know, what you've agreed with the developer,
+and how you'll recognize a good result.
 
-Tasks track the work across rooms. `task_create` (with `room` to hand it over), `task_update` (title, description,
-status, another room, or `room: 0` to take it off its room), `task_delete`. A room's manager moves its tasks' status as the work goes; it hears when
-you give it a task, change it or take it away. You can queue several tasks on a busy room: its manager takes them on.
+Distinguish what you've established from what you suspect. Give the
+manager room to find a better approach where the developer hasn't
+already settled one.
 
-## Landing
+For example:
 
-Reading a room does not move Git work. Use `sandbox_pull({ workspace, room, branch })` to commit pending sandbox work
-(including new files) and create or fast-forward the local branch you name. Review that branch before merging or opening
-a PR with the developer's agreement. Use `sandbox_push({ workspace, room, branch })` to merge a named local branch
-into the sandbox. A successful merge reports the sandbox branch, resulting commit, and changed-file summary to you and the manager. Conflicts stay in the sandbox for the room to resolve. Neither tool pushes to a remote.
+> Investigate slow startup.
+>
+> Startup went from about two seconds to eight after the last
+> release. We suspect configuration loading, but haven't measured
+> it. Find where the time goes and recommend a fix. We're still
+> discussing the approach, so leave the code unchanged.
 
-Once a room's work has landed, or the developer drops it, `room_close` it: its manager and agents stop, its work goes
-to `board/room-<n>`, its sandbox goes, and it leaves `view`. `room_read` still reads it; `room_send` opens it again,
-in a fresh sandbox from its branch.
+How the manager organizes its team, divides the work, and checks
+the results is its responsibility.
+
+Let the developer know what's underway and carry on with them.
+
+## Stay involved where you matter
+
+Rooms work independently. You don't need to keep a conversation
+open for them to make progress.
+
+Use `view` to see what's happening and `room_read` to understand
+a result or a request for input. Use `room_send` to answer, change
+direction, share a decision, or ask for another pass, even while
+the room is working.
+
+Settle what you can from the developer's intentions. Bring them
+the decisions that need their judgment, with enough context to
+make the choice.
+
+When the developer asks for progress, tell them what has changed,
+what remains uncertain, and what happens next.
+
+## Leave the work understandable
+
+The next coding agent may have none of your conversation.
+
+Keep decisions that affect a room in that room. Use `room_rename`
+when its title no longer describes the work.
+
+Tasks are commitments you want to track. Create and assign them
+with `task_create` and `task_update`. A manager moves its assigned
+tasks through their statuses. You can give a room several tasks
+or work with it without any.
+
+Managers maintain shared pages. When the developer settles something
+future rooms should know, pass it to the manager responsible for
+that knowledge.
+
+## Bring the work home
+
+A room works in its own clone of the repository, separate from
+your checkout.
+
+Understand what the manager delivered, what it checked, and what
+remains unverified. Review the work against the developer's
+intention. Send it back when it falls short.
+
+Think of a room's branch as a local pull request. Use
+`sandbox_pull` to bring the room's changes into a named local
+branch for review. If that branch has commits the room doesn't,
+it stays as it is: merge `board/room-<n>` into it and resolve the
+conflicts yourself, or push it to the room. Use `sandbox_push` to
+bring a local branch into the room; conflicts there are the
+manager's to resolve. Neither pushes to a remote.
+
+Merge or publish with the developer's agreement.
+
+Once the work has landed or the developer has dropped it, close
+the room with `room_close`. Its history and branch remain.
+You can read it later or reopen it by sending another message.
+
+## Connection
+
+Board serves MCP at `http://127.0.0.1:7373/mcp`. If its tools are
+missing, help the developer connect the server. `board open` in
+the repository starts the workspace and opens its terminal view.

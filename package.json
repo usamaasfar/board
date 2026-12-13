@@ -9,6 +9,7 @@
   },
   "scripts": {
     "board": "BOARD_HOME=${BOARD_HOME:-.board} BOARD_PORT=${BOARD_PORT:-7374} BOARD_FILE=${BOARD_FILE:-board-dev.yaml} bun src/main.ts",
+    "dev": "bun run board open",
     "typecheck": "bun check",
     "format": "biome check --write --files-ignore-unknown=true .",
     "format:check": "biome check --files-ignore-unknown=true .",

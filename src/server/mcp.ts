@@ -134,7 +134,7 @@ export function mcpHandler(workspaces: () => Map<string, Workspace>) {
       "sandbox_pull",
       {
         description:
-          "Commit pending sandbox work and create or fast-forward the named local branch. Prints new commits and files. Never changes your checkout.",
+          "Commit pending sandbox work, bring it to board/room-<n> in your repo, and create or fast-forward the named local branch. If that branch has commits the room doesn't, it stays: merge board/room-<n> into it yourself. Prints new commits and files. Never changes your checkout.",
         inputSchema: syncInput,
       },
       async ({ workspace, room, branch }) => {

@@ -30,3 +30,11 @@ export async function clone(from: string, path: string, branch: string, base: st
     if (value) await git(path, "config", key, value);
   }
 }
+
+/** Whether commit `a` is `b` or an ancestor of it. */
+export async function isAncestor(cwd: string, a: string, b: string): Promise<boolean> {
+  return git(cwd, "merge-base", "--is-ancestor", a, b).then(
+    () => true,
+    () => false,
+  );
+}
