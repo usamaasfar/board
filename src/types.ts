@@ -151,6 +151,4 @@ export type Board = {
   pages: Page[];
   /** Sessions with a run under way, and rooms whose manager has one: `manager-3`. */
   busy: string[];
-  /** Sandboxes whose VM runs. */
-  runningSandboxes: string[];
 };

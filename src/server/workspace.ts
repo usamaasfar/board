@@ -416,9 +416,8 @@ export class Workspace {
     const state = await this.harness.watchDoc(StateDoc, context);
     if (!state) return;
     const graph = await this.harness.watchTaskGraph(context);
-    const running = this.sandboxes.running.watch();
     const { name, cwd, manager, agents, statuses, sandbox } = this.config;
-    for await (const _ of changes([state, graph, running], signal)) {
+    for await (const _ of changes([state, graph], signal)) {
       const { rooms, tasks, sessions, pages } = state.value;
       const working = new Set(
         Object.values(graph.value.tasks).flatMap((task) => (task.background ? [] : [task.conversationId as number])),
@@ -439,7 +438,6 @@ export class Workspace {
         sandboxes: this.sandboxes.made(rooms).map((room) => this.sandboxes.of(room)),
         pages,
         busy,
-        runningSandboxes: running.value.map((id) => `room-${id}`),
       };
     }
   }

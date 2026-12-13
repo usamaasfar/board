@@ -7,7 +7,6 @@ import type { Config } from "../config.ts";
 import type { Room, Sandbox } from "../types.ts";
 import { BoardError } from "./errors.ts";
 import { clone, git, isAncestor } from "./git.ts";
-import { Live } from "./live.ts";
 import { SandboxEnv } from "./sandbox-env.ts";
 
 /** A VM with no command for this long stops; the next command starts it again. */
@@ -20,8 +19,6 @@ const KEEP_MS = 14 * 24 * 60 * 60 * 1000;
  * Made on first use, with the setup run once; stopped when idle; given back when the room goes unused for 14 days.
  */
 export class Sandboxes {
-  /** Rooms whose VM runs, as this server started them. */
-  readonly running = new Live<number[]>([]);
   private readonly ready = new Map<number, Promise<void>>();
   private readonly prefix: string;
 
@@ -147,7 +144,6 @@ export class Sandboxes {
       .workdir(path)
       .idleTimeoutSeconds(IDLE_SECONDS)
       .connectOrCreate();
-    this.follow(room.id, vm);
     return vm;
   }
 
@@ -259,11 +255,4 @@ export class Sandboxes {
   private marker = (room: Room) => join(this.dir, `room-${room.id}.ready`);
   private branch = (room: Room) => `board/room-${room.id}`;
   private name = (room: Room) => `${this.prefix}-room-${room.id}`;
-
-  /** Marks the room's VM running until it stops, by idleness or anything else. */
-  private follow(id: number, vm: Vm): void {
-    if (this.running.value.includes(id)) return;
-    this.running.set([...this.running.value, id]);
-    void vm.waitUntilStopped().finally(() => this.running.set(this.running.value.filter((known) => known !== id)));
-  }
 }

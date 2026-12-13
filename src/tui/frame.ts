@@ -15,8 +15,6 @@ export type Column =
 export interface FrameOptions {
   /** Laid over the top border, at its start. */
   title: string;
-  /** Laid over the bottom border, at its end. */
-  status: string;
   /** Whether the first column may be dropped before the others on a narrow screen. */
   dropFirst: boolean;
 }
@@ -28,8 +26,7 @@ export interface FrameOptions {
 const MIN_LAST = 30;
 
 /**
- * Columns side by side in one rounded box, with thin dividers between them. The title sits in the top border,
- * the status in the bottom one. Columns that don't fit are dropped: the first one when allowed, then from the right.
+ * Columns side by side in one rounded box, with thin dividers between them. The title sits in the top border. Columns that don't fit are dropped: the first one when allowed, then from the right.
  */
 export function renderFrame(all: Column[], width: number, height: number, options: FrameOptions): string[] {
   const columns = fitting(all, width, options.dropFirst);
@@ -46,11 +43,7 @@ export function renderFrame(all: Column[], width: number, height: number, option
       cells.map((lines, i) => truncateToWidth(lines[row] ?? "", widths[i] ?? 0, "…", true)).join(theme.line(" │ ")) +
       theme.line(" │"),
   );
-  return [
-    overlay(`╭${rule("┬")}╮`, ` ${options.title} `, "start"),
-    ...body,
-    overlay(`╰${rule("┴")}╯`, ` ${options.status} `, "end"),
-  ];
+  return [overlay(`╭${rule("┬")}╮`, ` ${options.title} `), ...body, theme.line(`╰${rule("┴")}╯`)];
 }
 
 /** Each column takes its width and a divider; the box adds a border on each side. */
@@ -144,11 +137,9 @@ export function scrollArea(
   );
 }
 
-/** A border with `text` laid over it, two columns in from one end. */
-function overlay(border: string, text: string, end: "start" | "end"): string {
-  const w = visibleWidth(text);
-  if (end === "start") return theme.line(border.slice(0, 2)) + text + theme.line(border.slice(2 + w));
-  return theme.line(border.slice(0, border.length - 2 - w)) + text + theme.line(border.slice(-2));
+/** A border with `text` laid over it, two columns in from the start. */
+function overlay(border: string, text: string): string {
+  return theme.line(border.slice(0, 2)) + text + theme.line(border.slice(2 + visibleWidth(text)));
 }
 
 function sum(values: number[]): number {
