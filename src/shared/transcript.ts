@@ -1,24 +1,28 @@
 /**
  * Messages out of managers' and sessions' entries, as the runtime and the TUI both read them. Inputs Board submits are
- * `board.message` entries: who sent it and when, beside the model's user message, which holds the text and images
- * once. Answers are the model's own assistant entries.
+ * `board.message` entries; passive notes are `board.notice`. The model's user message holds the text, images and
+ * timestamp. Answers are the model's own assistant entries.
  */
 import { defineEntry, type EntryRecord } from "@earendil-works/pi-durable";
 
-/** Who sent an input, and when: `coding agent`, `board`, `manager`, or a session (`#2 engineer`). */
-export const MessageEntry = defineEntry<{ from: string; at: number }>("board.message");
+/** Who sent an active input: `coding agent`, `board`, `manager`, or a session (`#2 engineer`). */
+export const MessageEntry = defineEntry<{ from: string }>("board.message");
 
-/** A message as a room or session shows it. */
-export type Message = { from: string; text: string; at: number };
+/** A passive note from Board, not a new input to answer. */
+export const NoticeEntry = defineEntry<never>("board.notice");
+
+/** A notice's time is when it was created, not when Pi appended it at a conversation boundary. */
+export type Message = { from: string; text: string; at: number; notice?: true };
 
 /**
- * An entry as a message: an input Board submitted, or an answer that ended a run, from `answerer` (`manager`, or a
- * session), or why it failed. Anything else (tool calls, thinking) isn't one.
+ * An entry as a message: an input, a passive note, or the answer that ended a run (or why it failed).
+ * Anything else (tool calls, thinking) isn't one.
  */
 export function messageOf(entry: EntryRecord, answerer = "manager"): Message | undefined {
   const message = entry.model?.[0];
-  if (MessageEntry.is(entry) && message?.role === "user") {
-    const { from, at } = entry.data;
+  if (message?.role === "user" && (MessageEntry.is(entry) || NoticeEntry.is(entry))) {
+    const notice = NoticeEntry.is(entry);
+    const from = notice ? "board" : entry.data.from;
     const parts =
       typeof message.content === "string" ? [{ type: "text" as const, text: message.content }] : message.content;
     const text = parts
@@ -26,7 +30,7 @@ export function messageOf(entry: EntryRecord, answerer = "manager"): Message | u
       .join("\n")
       .replace(`[${from}]\n`, "")
       .trim();
-    return { from, at, text };
+    return { from, at: message.timestamp, text, ...(notice && { notice }) };
   }
   if (message?.role !== "assistant") return undefined;
   // When it was written: `timestamp` is when its request started.

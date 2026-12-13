@@ -82,7 +82,10 @@ Use `view` to see what's happening and `room_read` to understand
 a result or a request for input: it shows what the room is doing
 and its manager's latest answer. When you need the conversation
 that led there, pass `page` or `limit`: page 1 is the newest.
-Images come with the messages that carry them.
+Images come with the messages that carry them. History shows queued
+inputs when they were delivered. Passive Board notices show when they
+were created, not when they entered history. They don't invalidate a
+manager's answer.
 
 Use `room_send` to answer, change direction, share a decision, or
 ask for another pass, even while the room is working: it steers the
@@ -137,7 +140,12 @@ Think of a room's branch as a local pull request:
   `main` after it moved. Conflicts stay in the room for its manager
   to resolve.
 
-Both report in the room's history. Neither pushes to a remote.
+Both report in the room's history. If the tool says the transfer is
+still under way, read the result there. A known failure is a tool
+error, including a pull that leaves conflicts. If the push target
+has commits the room doesn't, pull it into the room and have the
+manager resolve any conflicts before retrying, or push to a new
+branch. Neither tool pushes to a remote.
 Merge or publish with the developer's agreement.
 
 Once the work has landed or the developer has dropped it, close

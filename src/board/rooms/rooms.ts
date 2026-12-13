@@ -199,7 +199,7 @@ export class Rooms {
 
   /**
    * Starts a Git transfer in a durable task, and waits a little for it: its result when it finishes in time, else
-   * undefined, and the room's history gets the result.
+   * undefined. A terminal failure or abort is an error; the operation reports in the room's history.
    */
   async transfer(id: number, op: "pull" | "push", branch: string): Promise<string | undefined> {
     const room = await this.get(id);
@@ -210,6 +210,7 @@ export class Rooms {
     if (!settled) return undefined;
     const { outcome } = settled.state;
     if (outcome.status === "completed") return outcome.result;
+    if (outcome.status === "failed") throw new BoardError(outcome.error.message);
     throw new BoardError(
       `sandbox_${op} ${branch} ${outcome.status}${outcome.error ? `: ${outcome.error.message}` : "."}`,
     );

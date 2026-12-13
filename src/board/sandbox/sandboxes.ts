@@ -11,7 +11,7 @@ import { observe } from "../observation.ts";
 import { BoardError, type Room } from "../state.ts";
 import { SandboxEnv } from "./environment.ts";
 import { branchDiff, branchPatch, OBSERVE, type Observation, observation, readPath } from "./files.ts";
-import { bundle, commitId, commitOf, git, gitMaybe, isAncestor } from "./git.ts";
+import { bundle, commitId, commitOf, fetchBranch, git, gitMaybe, isAncestor, NonFastForward } from "./git.ts";
 
 /** A VM with no command for this long stops; the next command starts it again. */
 const IDLE_SECONDS = 5 * 60;
@@ -163,9 +163,9 @@ export class Sandboxes {
 
   /**
    * Merges the repo's `branch` into the room's clone, its pending work committed first. Conflicts stay in the clone
-   * for the room to resolve. Returns what happened, and whether the room has something to act on.
+   * for the room to resolve.
    */
-  async pull(room: Room, branch: string): Promise<{ text: string; act: boolean }> {
+  async pull(room: Room, branch: string): Promise<{ text: string; status: "unchanged" | "merged" | "conflicted" }> {
     const { cwd } = this;
     const ref = `refs/heads/${branch}`;
     const tip = await commitOf(cwd, ref);
@@ -175,11 +175,12 @@ export class Sandboxes {
       await this.save(room, vm);
       const run = (...args: string[]) => this.git(room, vm, args);
       const before = commitId(await run("rev-parse", "HEAD"));
-      if (await isAncestor(cwd, tip, before)) return { text: `#${room.id} already has ${branch}.`, act: false };
+      if (await isAncestor(cwd, tip, before))
+        return { text: `#${room.id} already has ${branch}.`, status: "unchanged" };
       // The VM sees only the clone: the branch comes to it as a bundle on its standard input.
       await this.exec(room, vm, ["sh", "-c", FETCH_BUNDLE, "fetch", ref], await bundle(cwd, ref));
       const commits = Number((await run("rev-list", "--count", `${before}..FETCH_HEAD`)).trim());
-      if (!commits) return { text: `#${room.id} already has ${branch}.`, act: false };
+      if (!commits) return { text: `#${room.id} already has ${branch}.`, status: "unchanged" };
       const merged = await run("merge", "--no-edit", "-m", `Merge ${branch} into ${room.branch}`, "FETCH_HEAD").catch(
         () => undefined,
       );
@@ -189,12 +190,15 @@ export class Sandboxes {
         await this.refresh(room);
         return {
           text: `Merging ${branch} (${count(commits, "commit")}) into #${room.id} left conflicts in:\n${conflicts.join("\n")}\nResolve them in the sandbox and commit the merge.`,
-          act: true,
+          status: "conflicted",
         };
       }
       const files = (await run("diff", "--stat=80,50,20", before, "HEAD")).trim();
       await this.refresh(room);
-      return { text: `Merged ${branch} (${count(commits, "commit")}) into #${room.id}.\n${files}`.trim(), act: true };
+      return {
+        text: `Merged ${branch} (${count(commits, "commit")}) into #${room.id}.\n${files}`.trim(),
+        status: "merged",
+      };
     });
   }
 
@@ -213,17 +217,22 @@ export class Sandboxes {
         await this.save(room, vm);
         const head = commitId(await this.git(room, vm, ["rev-parse", "HEAD"]));
         if (before && (await isAncestor(cwd, head, before))) return `${branch} already has #${room.id}'s work.`;
-        await this.fetch(room, vm, ref).catch((error: Error) => refused(room, branch, error));
+        await this.fetch(room, vm, ref);
       } else {
         const kept = await commitOf(cwd, `refs/heads/${room.branch}`);
         if (!kept) throw new BoardError(`#${room.id} has no work yet: no sandbox, and no ${room.branch} in the repo.`);
         if (before && (await isAncestor(cwd, kept, before))) return `${branch} already has #${room.id}'s work.`;
-        await git(cwd, "fetch", "--quiet", ".", `${kept}:${ref}`).catch((error: Error) => refused(room, branch, error));
+        await fetchBranch(cwd, ".", kept, ref);
       }
       const range = `${before ?? room.base}..${ref}`;
       const commits = (await git(cwd, "log", "--oneline", range)).trim();
       const files = (await git(cwd, "diff", "--stat=80,50,20", range)).trim();
       return `${before ? "Fast-forwarded" : "Created"} ${branch} with #${room.id}'s work:\n${commits}\n\n${files}`.trim();
+    }).catch((error) => {
+      if (!(error instanceof NonFastForward)) throw error;
+      throw new BoardError(
+        `${error.message} Pull ${branch} into #${room.id} with sandbox_pull and resolve any conflicts before retrying, or push to a new branch.`,
+      );
     });
   }
 
@@ -334,7 +343,7 @@ export class Sandboxes {
     const { cwd } = this;
     const head = commitId(await this.git(room, vm, ["rev-parse", "HEAD"]));
     if (await commitOf(cwd, head)) {
-      await git(cwd, "fetch", "--quiet", ".", `${head}:${ref}`);
+      await fetchBranch(cwd, ".", head, ref);
       return;
     }
     const dir = await mkdtemp(join(tmpdir(), "board-"));
@@ -342,7 +351,7 @@ export class Sandboxes {
       const file = join(dir, "work.bundle");
       const made = await this.exec(room, vm, ["git", "bundle", "create", "-", "HEAD", `^${room.base}`]);
       await writeFile(file, made.stdoutBytes());
-      await git(cwd, "fetch", "--quiet", file, `HEAD:${ref}`);
+      await fetchBranch(cwd, file, "HEAD", ref);
       if ((await commitOf(cwd, ref)) !== head) throw new BoardError(`#${room.id}'s work didn't reach ${ref}.`);
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -457,16 +466,3 @@ cat > "$bundle"
 git fetch --quiet "$bundle" "$1"`;
 
 const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
-
-/** Git's refusal to move `branch`, said for the coding agent. */
-function refused(room: Room, branch: string, error: Error): never {
-  if (error.message.includes("non-fast-forward"))
-    throw new BoardError(
-      `${branch} has commits #${room.id} doesn't, so it stays as it is. sandbox_pull ${branch} into the room first, or push to a new branch.`,
-    );
-  if (error.message.includes("checked out"))
-    throw new BoardError(
-      `${branch} is checked out in your repo, and Board never changes your checkout. Push to another branch and merge it there yourself.`,
-    );
-  throw new BoardError(`Git refused to update ${branch}: ${error.message}`);
-}

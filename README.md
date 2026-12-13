@@ -33,7 +33,7 @@ The startup manager already knows what it tried. And when a finding matters beyo
 
 ## Get started
 
-You'll need Git, a coding agent that supports HTTP MCP, and a machine that can run microVMs: Apple silicon on macOS, Linux with KVM (x64 or arm64), or WSL2 with nested virtualization on Windows.
+You'll need Git 2.41 or later on the host, a coding agent that supports HTTP MCP, and a machine that can run microVMs: Apple silicon on macOS, Linux with KVM (x64 or arm64), or WSL2 with nested virtualization on Windows. Board checks the host Git version at startup. Git inside the sandbox does not have this version requirement.
 
 ### 1. Install Board and the agent skill
 
@@ -129,7 +129,7 @@ board update                    # Install the latest release and restart running
 <details>
 <summary><strong>Rooms, sandboxes, and Git</strong></summary>
 
-A room is open or closed, and working or idle. Its manager says when it needs a decision. The coding agent can name a room with `room_create` (otherwise it uses the brief's first line) or rename it with `room_rename`. Renaming leaves its history and branch alone.
+A room is open or closed, and working or idle. Its manager says when it needs a decision. The coding agent can name a room with `room_create` (otherwise it uses the brief's first line) or rename it with `room_rename`. Renaming leaves its history and branch alone. Passive Board notices stay in history without making a manager's answer look outdated. Queued inputs are shown in delivery order and timestamped when delivered. Passive notices show when they were created, even if they appear later in the conversation.
 
 A room's VM stops after five idle minutes. Closing a room or leaving its sandbox unused for 14 days saves the work on its branch in your repo, `board/<board>/room-<n>` (each Board has its own, so several Boards can share a repo), and removes the sandbox. `room_reopen` brings a closed room back with its history, and sending it a message does too; while the close is still saving its work, the message waits and reopens the room once it's done. Its next sandbox is a fresh clone of that branch.
 
@@ -138,7 +138,7 @@ Your coding agent moves work in either direction over MCP:
 - `sandbox_push({ room, branch })` commits the room's pending work and puts it on the branch you name, creating it or fast-forwarding it. A branch with commits the room doesn't have stays as it is, and the branch you have checked out is never changed.
 - `sandbox_pull({ room, branch })` merges a branch of your repo into the room. Conflicts stay there for its manager to resolve.
 
-Both report in the room's history.
+Both report in the room's history. If a transfer is still under way when the tool returns, read its result there. Failures already known when the tool returns are MCP tool errors, including pulls that leave conflicts for the manager. If a push is refused because the target has commits the room doesn't, pull that branch into the room and resolve any conflicts before retrying, or push to a new branch.
 
 See the [agent guide](skills/board/SKILL.md) for how a coding agent uses rooms, tasks and pages.
 

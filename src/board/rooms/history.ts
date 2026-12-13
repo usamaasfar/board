@@ -11,7 +11,7 @@ import {
   type EntryRecord,
   type Harness,
 } from "@earendil-works/pi-durable";
-import { type Message, messageOf } from "../../shared/transcript.ts";
+import { type Message, MessageEntry, messageOf } from "../../shared/transcript.ts";
 import { observe } from "../observation.ts";
 import { fromSession, openConversation, type Room, sessionLabel, type Who } from "../state.ts";
 import { imagesOf, sharedImages } from "./images.ts";
@@ -23,7 +23,7 @@ export type Said = Message & { final: boolean; images: ImageContent[] };
 export type HistoryPage<T> = { items: T[]; older: boolean };
 
 /**
- * The latest final answer of a manager or session; `newer` when a message came after it, so it answers an earlier one;
+ * The latest final answer of a manager or session; `newer` when an active input came after it;
  * `failed` when the latest run ended in an error instead. Never a partial output.
  */
 export type Latest = { answer?: Said; newer: boolean; failed?: string };
@@ -62,11 +62,12 @@ export class History {
     const handle = await openConversation(this.harness, conversationOf(who));
     const latest: Latest = { newer: false };
     for await (const entry of entries(handle, {})) {
+      if (MessageEntry.is(entry)) latest.newer = true;
+      if (!AssistantEntry.is(entry)) continue;
       const item = said(entry, answerer);
       if (!item) continue;
-      if (item.from !== answerer) latest.newer = true;
-      else if (!item.final) latest.failed ??= item.text;
-      else return { ...latest, answer: await this.withShares(handle, entry.id, item) };
+      if (item.final) return { ...latest, answer: await this.withShares(handle, entry.id, item) };
+      latest.failed ??= item.text;
     }
     return latest;
   }

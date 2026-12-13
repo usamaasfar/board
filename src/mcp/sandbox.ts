@@ -11,7 +11,7 @@ export function sandboxTools(server: McpServer, answer: Answer) {
     "sandbox_pull",
     {
       description:
-        "Merge a branch of your repository into the room's sandbox, its pending work committed first. Conflicts stay there for its manager to resolve. Reports in the room.",
+        "Merge a branch of your repository into the room's sandbox, its pending work committed first. Conflicts are an error and stay in the sandbox for the manager to resolve. If still under way, read the result in the room's history.",
       inputSchema: z.object({ room: RoomId, branch: Branch }),
     },
     ({ room, branch }) =>
@@ -25,7 +25,7 @@ export function sandboxTools(server: McpServer, answer: Answer) {
     "sandbox_push",
     {
       description:
-        "Put the room's work on a branch of your repository, its pending work committed first: creates the branch or fast-forwards it. Never changes your checkout. Reports in the room.",
+        "Put the room's work on a branch of your repository, its pending work committed first: creates the branch or fast-forwards it. Never changes your checkout. If the target has commits the room doesn't, pull it first or push to a new branch. If still under way, read the result in the room's history.",
       inputSchema: z.object({ room: RoomId, branch: Branch }),
     },
     ({ room, branch }) =>

@@ -1,6 +1,6 @@
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import type { InputSubmissionDraft, SubmissionNotify } from "@earendil-works/pi-durable";
-import { MessageEntry } from "../../shared/transcript.ts";
+import { MessageEntry, NoticeEntry } from "../../shared/transcript.ts";
 import type { Room } from "../state.ts";
 
 /** An input's model content: a `[from]` line, the text, then each image after a line naming its reference. */
@@ -24,7 +24,7 @@ export function input(
     type: "input",
     content,
     requestId,
-    entry: { kind: MessageEntry.kind, data: { from, at: Date.now() } },
+    entry: { kind: MessageEntry.kind, data: { from } },
     whenBusy: options.whenBusy ?? "steer",
     ...(options.notify && { notify: options.notify }),
   };
@@ -32,14 +32,12 @@ export function input(
 
 /** A passive note from Board in a conversation: the model reads it with its next input, and nothing starts a run. */
 export function notice(text: string, requestId?: string) {
-  const at = Date.now();
   return {
     type: "write" as const,
     ...(requestId && { requestId }),
     entry: {
-      kind: MessageEntry.kind,
-      data: { from: "board", at },
-      model: [{ role: "user" as const, content: inputContent("board", text), timestamp: at }],
+      kind: NoticeEntry.kind,
+      model: [{ role: "user" as const, content: inputContent("board", text), timestamp: Date.now() }],
     },
   };
 }

@@ -32,18 +32,23 @@ export function sandboxOperation(sandboxes: Sandboxes) {
         if (!manager) throw new Error(`#${room.id} has no manager conversation.`);
         let text: string;
         let act = false;
+        let failed = false;
         try {
           if (operation.op === "close") {
             // The room's work stops first, so nothing writes to the clone while it's saved.
             await manager.abort(context, { background: true });
             text = `Closed #${room.id}. ${await sandboxes.close(room)}`;
-          } else if (operation.op === "pull") ({ text, act } = await sandboxes.pull(room, operation.branch));
-          else text = await sandboxes.push(room, operation.branch);
+          } else if (operation.op === "pull") {
+            const result = await sandboxes.pull(room, operation.branch);
+            text = result.text;
+            act = result.status !== "unchanged";
+            failed = result.status === "conflicted";
+          } else text = await sandboxes.push(room, operation.branch);
         } catch (error) {
           const what = operation.op === "close" ? `Closing #${room.id}` : `sandbox_${operation.op} ${operation.branch}`;
           const kept = operation.op === "close" ? " The sandbox stays as it was, its work in it." : "";
           text = `${what} failed: ${error instanceof Error ? error.message : String(error)}${kept}`;
-          act = false;
+          failed = true;
         }
         const requestId = `sandbox-${task.id}`;
         await runtime.commit(async (tx) => {
@@ -55,7 +60,11 @@ export function sandboxOperation(sandboxes: Sandboxes) {
             await manager.admit(tx, input("board", inputContent("board", text), requestId));
           else await manager.admit(tx, notice(reopen ? `${text}\n\n${reopenNote(current)}` : text, requestId));
           current.activeAt = Date.now();
-          if (operation.op !== "close") return { status: "terminal", outcome: { status: "completed", result: text } };
+          if (operation.op !== "close")
+            return {
+              status: "terminal",
+              outcome: failed ? { status: "failed", error: { message: text } } : { status: "completed", result: text },
+            };
           // Nothing of the close is left to reach the room: it opens again for what was sent meanwhile.
           if (reopen) delete current.closedAt;
           return { status: "running", checkpoint: { phase: "deliver", text, delivered: 0 } };

@@ -21,7 +21,7 @@ export function roomReadTools(server: McpServer, answer: Answer) {
     "room_read",
     {
       description:
-        "A room now: what it's doing, whether it waits for your decision, its branch, changes and cost, and the manager's latest answer. Pass page or limit for the history of your exchange with the manager, newest page first.",
+        "A room now: what it's doing, whether it waits for your decision, its branch, changes and cost, and the manager's latest answer. Pass page or limit for the history of your exchange with the manager, newest page first. Input times show delivery; notices show creation time.",
       inputSchema: z.object({ room: RoomId, ...Paging }),
     },
     ({ room, page, limit }) =>
@@ -29,7 +29,7 @@ export function roomReadTools(server: McpServer, answer: Answer) {
         const found = await rooms.get(room);
         const header = roomHeader(await overview.room(found));
         if (page === undefined && limit === undefined)
-          return [text(header), ...answerContent(await history.latest({ room: found }), "manager", "your message")];
+          return [text(header), ...answerContent(await history.latest({ room: found }), "manager")];
         const exchange = await history.exchange(found, page ?? 1, limit ?? 1);
         const items = exchange.items.map((message) => ({
           text: messageText(message, message.images),
@@ -69,7 +69,7 @@ export function roomReadTools(server: McpServer, answer: Answer) {
         const view = (await overview.sessions(who.room)).find((known) => known.key === session);
         const header = `#${room} ${view ? sessionLine(view) : name}`;
         if (page === undefined && limit === undefined)
-          return [text(header), ...answerContent(await history.latest(who), name, "its latest message")];
+          return [text(header), ...answerContent(await history.latest(who), name)];
         const record = await history.record(who, page ?? 1, limit ?? 1);
         const items = record.items.map((item) => ({ text: recordText(item, name), images: imagesOf(item) }));
         return [text(header), ...pageContent({ items, older: record.older }, page ?? 1, "entries")];
@@ -108,10 +108,10 @@ function roomHeader(room: RoomView): string {
 }
 
 /** The latest answer, said as what it is: current, previous to newer work, or missing. */
-function answerContent({ answer, newer, failed }: Latest, from: string, input: string): Content[] {
+function answerContent({ answer, newer, failed }: Latest, from: string): Content[] {
   const notes = [
     ...(failed ? [`Its last run ended without an answer: ${failed}`] : []),
-    ...(newer && answer ? [`It hasn't answered ${input} yet; this answers an earlier one.`] : []),
+    ...(newer && answer ? ["This answers an earlier input; a newer one has not been answered yet."] : []),
   ];
   if (!answer) return [text([...notes, `No answer from ${from} yet.`].join("\n"))];
   const head = `${newer ? "Previous answer" : "Latest answer"} from ${from}, ${ago(answer.at)}:`;
@@ -131,7 +131,8 @@ function pageContent(
 
 function messageText(message: Message, images: readonly ImageContent[]): string {
   const count = images.length ? `  [${images.length} image${images.length === 1 ? "" : "s"}]` : "";
-  return `── ${message.from} · ${new Date(message.at).toLocaleString()}${count}\n${message.text}`;
+  const time = new Date(message.at).toLocaleString();
+  return `── ${message.from} · ${message.notice ? `created ${time}` : time}${count}\n${message.text}`;
 }
 
 /** An item of a session's record as text: tool arguments and output cut short. */

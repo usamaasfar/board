@@ -177,16 +177,17 @@ type Call = { call: string };
  */
 function conversation(items: (Message | Call)[], width: number, lead: string): string[] {
   const lines: string[] = [];
-  const first = items.find((item): item is Message => "at" in item);
-  const spansDays = items.some((item) => "at" in item && first && !sameDay(item.at, first.at));
-  // The message before, for headers and days; a tool call in between still groups its author's messages.
+  const first = items.find((item): item is Message => "at" in item && !item.notice);
+  const spansDays = items.some((item) => "at" in item && !item.notice && first && !sameDay(item.at, first.at));
   let prev: Message | undefined;
+  let lastMessageAt: number | undefined;
   for (const item of items) {
     if ("call" in item) {
       lines.push(`  ${theme.dim(`▸ ${item.call}`)}`);
       continue;
     }
-    const newDay = spansDays && (!prev || !sameDay(prev.at, item.at));
+    const newDay = !item.notice && spansDays && (lastMessageAt === undefined || !sameDay(lastMessageAt, item.at));
+    if (!item.notice) lastMessageAt = item.at;
     if (newDay) {
       if (lines.length) lines.push("");
       lines.push(dayDivider(item.at, width));
@@ -195,10 +196,14 @@ function conversation(items: (Message | Call)[], width: number, lead: string): s
       if (lines.length) lines.push("");
       lines.push(...userText(item, width));
     } else {
-      const grouped = !newDay && prev?.from === item.from && item.at - prev.at < GROUP_MS;
+      const grouped =
+        !item.notice && !prev?.notice && !newDay && prev?.from === item.from && item.at - prev.at < GROUP_MS;
       if (!grouped) {
         if (lines.length) lines.push("");
-        lines.push(`${author(item.from, `◆ ${item.from}`, true)}  ${theme.dim(clock(item.at))}`);
+        const time = clock(item.at);
+        lines.push(
+          `${author(item.from, `◆ ${item.from}`, true)}  ${theme.dim(item.notice ? `created ${dayLabel(item.at)} ${time}` : time)}`,
+        );
       }
       lines.push(...messageText(item, width));
     }

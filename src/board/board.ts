@@ -21,6 +21,7 @@ import { imageFitter } from "./rooms/images.ts";
 import { Anchor, reporter } from "./rooms/reporter.ts";
 import { Rooms } from "./rooms/rooms.ts";
 import { regrant, Sessions } from "./rooms/sessions.ts";
+import { requireHostGit } from "./sandbox/git.ts";
 import { sandboxOperation } from "./sandbox/operations.ts";
 import { Sandboxes } from "./sandbox/sandboxes.ts";
 import { BoardError, readState, StateDoc, whoIs } from "./state.ts";
@@ -59,9 +60,10 @@ export class Board {
 
   /**
    * Opens the Board of `config`. Every extension is installed before pending work resumes, and a room whose first
-   * message wasn't admitted yet gets it. Throws what keeps it from running: a sign-in, an MCP server.
+   * message wasn't admitted yet gets it. Throws what keeps it from running: Git, a sign-in, an MCP server.
    */
   static async open(initial: Config, paths: BoardPaths): Promise<Board> {
+    await requireHostGit();
     const settings = { config: initial };
     const config = () => settings.config;
     const auth = new Auth(paths.auth);
