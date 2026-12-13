@@ -5,6 +5,7 @@
 # Board
 
 <div align="center">
+
 **A persistent workspace for coding agents.**
 
 The workspace is permanent. Conversations are temporary.
