@@ -23,6 +23,8 @@ export function boardPaths(name: string) {
     registration: join(dir, "board.json"),
     /** The private token the CLI and TUI present; rewritten at every start. */
     token: join(dir, "token"),
+    /** Held by the one process that runs the Board, for as long as it runs: its storage is that process's alone. */
+    lock: join(dir, "lock"),
     /** The running process's id, while it runs. */
     pid: join(dir, "pid"),
     log: join(dir, "board.log"),
@@ -34,6 +36,9 @@ export function boardPaths(name: string) {
 }
 
 export type BoardPaths = ReturnType<typeof boardPaths>;
+
+/** `path` as the developer reads it: `~/code/acme` for a path in their home. */
+export const tilde = (path: string) => path.replace(homedir(), "~");
 
 /** Where a Board on `port` serves: on this machine only. */
 export const urlOf = (port: number) => `http://127.0.0.1:${port}`;

@@ -1,6 +1,5 @@
-import { homedir } from "node:os";
 import { defineCommand } from "citty";
-import { boardPaths, mcpUrlOf } from "../../paths.ts";
+import { boardPaths, mcpUrlOf, tilde } from "../../config/paths.ts";
 import { find, health, registrations, reporting } from "../boards.ts";
 import { newer } from "../version.ts";
 
@@ -16,11 +15,11 @@ export default defineCommand({
         console.log(
           [
             `${reg.name}  ${running ? "running" : "stopped"}`,
-            `  config  ${short(reg.file)}`,
+            `  config  ${tilde(reg.file)}`,
             `  port    ${reg.port}`,
             ...(running ? [`  pid     ${running.pid}`, `  MCP     ${mcpUrlOf(reg.port)}`] : []),
-            `  data    ${short(paths.dir)}`,
-            `  log     ${short(paths.log)}`,
+            `  data    ${tilde(paths.dir)}`,
+            `  log     ${tilde(paths.log)}`,
           ].join("\n"),
         );
         return;
@@ -29,11 +28,9 @@ export default defineCommand({
       if (!regs.length) console.log("No Boards yet. board start <path> starts one.");
       for (const reg of regs) {
         const running = await health(reg);
-        console.log(`${running ? "running" : "stopped"}  ${reg.name}  ${short(reg.file)}  ${reg.port}`);
+        console.log(`${running ? "running" : "stopped"}  ${reg.name}  ${tilde(reg.file)}  ${reg.port}`);
       }
       const available = await newer();
       if (available) console.log(`\nboard ${available} is available: board update`);
     }),
 });
-
-const short = (path: string) => path.replace(homedir(), "~");

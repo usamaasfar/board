@@ -1,8 +1,38 @@
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import * as z from "zod";
-import { PAGE_PATH, PAGE_SCOPE } from "./pages.ts";
-import type { Agent, Status, Template } from "./types.ts";
+import { PAGE_PATH, PAGE_SCOPE } from "../shared/pages.ts";
+import type { Status } from "../shared/tasks.ts";
+
+const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+
+/** The manager, or an agent from `board.yaml`. */
+export type Agent = {
+  name: string;
+  role: string;
+  /** `provider/model`: `anthropic/claude-opus-5-5`. */
+  model: string;
+  thinking: (typeof THINKING)[number];
+  /** Written inline, or the paths of pages, put in its prompt in order and read again on every request. */
+  instructions: string | string[];
+  /** Skills it can load, by name: the pages under `skills/` (`react` is `skills/react`). */
+  skills: string[];
+  /** MCP servers it gets the tools of, by name. */
+  mcp: string[];
+  /** Where it may write pages (`design`, `*`): only the manager writes. Everyone reads every page. */
+  pages: string[];
+};
+
+/** The sandbox every room gets, from `board.yaml`. Sizes in MiB. */
+export type Template = {
+  /** An OCI image: `node:24`. */
+  image: string;
+  /** Runs once in a new clone, before anyone works in it. */
+  setup?: string;
+  cpus: number;
+  memory: number;
+  disk: number;
+};
 
 const Name = z.string().regex(/^[a-z][a-z0-9-]*$/, "Use lowercase letters, digits and dashes");
 const PAGE_PATH_HINT = "Use a page path: lowercase letters, digits and dashes, joined by /";
@@ -15,7 +45,7 @@ const Size = z
 
 const Hire = z.strictObject({
   model: z.string().regex(/^[^/]+\/.+$/, "Use provider/model, like anthropic/claude-opus-5-5"),
-  thinking: z.enum(["off", "minimal", "low", "medium", "high", "xhigh", "max"]),
+  thinking: z.enum(THINKING),
   role: z.string(),
   instructions: z.union([z.string(), z.array(z.string().regex(PAGE_PATH, PAGE_PATH_HINT))]).default(""),
   mcp: z.array(Name).default([]),
@@ -60,12 +90,9 @@ const DEFAULT_STATUSES: Status[] = [
 ];
 
 /** An MCP server agents can use, by name. */
-export interface McpServer {
-  name: string;
-  url: string;
-}
+export type McpServer = { name: string; url: string };
 
-export interface Config {
+export type Config = {
   name: string;
   /** Absolute: the `board.yaml` file. */
   file: string;
@@ -81,7 +108,7 @@ export interface Config {
   statuses: Status[];
   sandbox: Template;
   mcp: McpServer[];
-}
+};
 
 /** A `board.yaml` that can't be used: every problem, each with where it is. */
 export class ConfigError extends Error {

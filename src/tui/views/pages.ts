@@ -1,6 +1,14 @@
 import { Markdown, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { invalidSkill, isSkillPage, linksOf, type PageNode, pageNode, SKILLS } from "../../pages.ts";
-import type { PageVersion, PageView } from "../../types.ts";
+import {
+  invalidSkill,
+  isSkillPage,
+  linksOf,
+  type PageNode,
+  type PageVersion,
+  type PageView,
+  pageNode,
+  SKILLS,
+} from "../../shared/pages.ts";
 import { type Column, detailColumn, type Scroll } from "../frame.ts";
 import { author, icons, markdownTheme, textStyles } from "../style.ts";
 import { ago, spread } from "../text.ts";

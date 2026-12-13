@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { mkdir, open, readdir, writeFile } from "node:fs/promises";
-import { boardPaths, urlOf, workspaces } from "../paths.ts";
+import { boardPaths, urlOf, workspaces } from "../config/paths.ts";
 import type { Health } from "../server/serve.ts";
 
 /** A Board this machine knows: its name, its `board.yaml`, and the port its URL keeps. */

@@ -122,7 +122,7 @@ board update                    # Install the latest release and restart running
 
 `stop`, `restart` and `reload` take `--all` for every running Board.
 
-`reload` keeps the old configuration when the new one doesn't work, and says why. Roles, instructions, skills, page scopes and statuses apply at the next request; models and thinking levels to new sessions; sandbox settings to the next VM. A new model provider or MCP server needs `board login` first. Changing `name` or `cwd` needs `restart`.
+`reload` keeps the old configuration when the new one doesn't work, and says why. Roles, instructions, skills, MCP servers, page scopes and statuses apply at the next request, to existing managers and sessions too (a grant removed is gone); models and thinking levels to new sessions; sandbox settings to the next VM. A new model provider or MCP server needs `board login` first. Changing `name` or `cwd` needs `restart`.
 
 </details>
 
@@ -131,7 +131,7 @@ board update                    # Install the latest release and restart running
 
 A room is open or closed, and working or idle. Its manager says when it needs a decision. The coding agent can name a room with `room_create` (otherwise it uses the brief's first line) or rename it with `room_rename`. Renaming leaves its history and branch alone.
 
-A room's VM stops after five idle minutes. Closing a room or leaving its sandbox unused for 14 days saves the work on `board/room-<n>` in your repo and removes the sandbox. `room_reopen` brings a closed room back with its history, and sending it a message does too; its next sandbox is a fresh clone of that branch.
+A room's VM stops after five idle minutes. Closing a room or leaving its sandbox unused for 14 days saves the work on its branch in your repo, `board/<board>/room-<n>` (each Board has its own, so several Boards can share a repo), and removes the sandbox. `room_reopen` brings a closed room back with its history, and sending it a message does too; while the close is still saving its work, the message waits and reopens the room once it's done. Its next sandbox is a fresh clone of that branch.
 
 Your coding agent moves work in either direction over MCP:
 

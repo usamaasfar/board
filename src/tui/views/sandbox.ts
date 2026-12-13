@@ -1,4 +1,5 @@
-import type { Diff, FileChange, FileEntry, RoomView, SandboxPath } from "../../types.ts";
+import type { RoomView } from "../../shared/overview.ts";
+import type { Diff, FileChange, FileEntry, SandboxPath } from "../../shared/sandbox.ts";
 import { type Column, detailColumn, inView, type Scroll } from "../frame.ts";
 import { invert } from "../style.ts";
 import { spread } from "../text.ts";

@@ -1,5 +1,5 @@
 import { Markdown, truncateToWidth } from "@earendil-works/pi-tui";
-import type { StatusKind, Task } from "../../types.ts";
+import type { StatusKind, Task } from "../../shared/tasks.ts";
 import { type Column, type Scroll, scrollArea } from "../frame.ts";
 import { markdownTheme, statusGlyph, textStyles } from "../style.ts";
 import { ago, spread } from "../text.ts";

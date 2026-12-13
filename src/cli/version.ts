@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import pkg from "../../package.json";
-import { home } from "../paths.ts";
+import { home } from "../config/paths.ts";
 
 /** This board's version, from `package.json`: a release's, which the release job sets from its tag, or `0.0.0`. */
 export const VERSION = pkg.version;

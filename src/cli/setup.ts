@@ -1,12 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import type { AuthInteraction, AuthType, Models } from "@earendil-works/pi-ai";
-import { type Config, ConfigError, loadConfig, loadEnv, type McpServer } from "../config.ts";
+import { type Config, ConfigError, loadConfig, loadEnv, type McpServer } from "../config/config.ts";
+import { deviceIdFile, home, tilde } from "../config/paths.ts";
 import type { Auth } from "../integrations/auth.ts";
 import { connectMcp, McpSignInRequired, signInMcp } from "../integrations/mcp.ts";
 import { loadModels, providersOf, splitModel } from "../integrations/models.ts";
-import { deviceIdFile, home } from "../paths.ts";
 import { cancelled, type Screen } from "../tui/screen.ts";
 import { isPulled, pull } from "./images.ts";
 
@@ -23,13 +22,13 @@ export async function check(screen: Screen, path: string): Promise<Config | unde
   try {
     const config = await loadConfig(path);
     loadEnv(config);
-    screen.title(`board · ${config.name}`, shortPath(config.file));
+    screen.title(`board · ${config.name}`, tilde(config.file));
     screen.section("board.yaml");
     screen.ok([count(config.agents.length, "agent"), count(config.mcp.length, "MCP server")].join(" · "));
     return config;
   } catch (error) {
     if (!(error instanceof ConfigError)) throw error;
-    screen.title("board", shortPath(error.file));
+    screen.title("board", tilde(error.file));
     screen.section("board.yaml");
     for (const problem of error.problems) screen.fail(problem);
     return undefined;
@@ -172,4 +171,3 @@ function deviceId(): string {
 }
 
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const shortPath = (path: string) => path.replace(homedir(), "~");

@@ -1,5 +1,18 @@
-/** Pages' rules, shared by the runtime, MCP and the TUI: paths, write access, titles, links, levels and skills. */
-import type { PageView } from "./types.ts";
+/** Pages as the runtime and the TUI both see them: paths, titles, links, levels and skills. */
+
+/** A page as listed: its latest version's title and skill fields, never its text. */
+export type PageView = {
+  path: string;
+  title: string;
+  /** The `name` and `description` in its frontmatter: a skill's. */
+  name?: string;
+  description?: string;
+  /** Its latest version: the id of the entry that holds it. */
+  version: number;
+};
+
+/** A version of a page: its text, who wrote it (`coding agent`, `#3 manager`) and when. */
+export type PageVersion = { version: number; text: string; by: string; at: number };
 
 const SEGMENT = "[a-z0-9][a-z0-9-]*";
 
@@ -11,11 +24,6 @@ export const PAGE_SCOPE = new RegExp(`^(\\*|${SEGMENT}(/${SEGMENT})*)$`);
 
 /** Skills are the pages under this one: `skills/react`. */
 export const SKILLS = "skills";
-
-/** Whether `scopes` (the manager's `pages`) cover `path`: a path covers the pages under it, `*` every page. */
-export function canWrite(scopes: string[], path: string): boolean {
-  return scopes.some((scope) => scope === "*" || path === scope || path.startsWith(`${scope}/`));
-}
 
 /** The pages `text` links to with `[[path]]`, in order, once each. Links are only text: nothing stores them. */
 export function linksOf(text: string): string[] {

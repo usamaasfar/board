@@ -1,5 +1,6 @@
-import { pageNode, pagesUnder } from "../../pages.ts";
-import type { Overview, RoomView, Status } from "../../types.ts";
+import type { BoardView, RoomView } from "../../shared/overview.ts";
+import { pageNode, pagesUnder } from "../../shared/pages.ts";
+import type { Status } from "../../shared/tasks.ts";
 import type { Column } from "../frame.ts";
 import { inView } from "../frame.ts";
 import { icons, invert, spinner, statusGlyph } from "../style.ts";
@@ -20,7 +21,7 @@ const GROUPS: Record<Exclude<Section["kind"], "rooms" | "room">, string> = {
   page: "Pages",
 };
 
-export function sections(board: Overview): Section[] {
+export function sections(board: BoardView): Section[] {
   return [
     // Design: Tasks, Pages, Rooms. New rooms don't push other groups down.
     ...board.statuses.map((status) => ({ kind: "status" as const, status })),
@@ -38,7 +39,7 @@ export function sections(board: Overview): Section[] {
  * Rooms, task statuses and top-level pages, each under a bold label.
  */
 export function sidebarColumn(
-  board: Overview,
+  board: BoardView,
   all: Section[],
   selected: number,
   focused: boolean,
@@ -85,7 +86,7 @@ export function sidebarColumn(
 }
 
 /** A section's name with its icon, and its dim count on the right: blank when 0. */
-function describe(board: Overview, section: Exclude<Section, { kind: "rooms" }>): { name: string; count: string } {
+function describe(board: BoardView, section: Exclude<Section, { kind: "rooms" }>): { name: string; count: string } {
   const count = (n: number) => (n ? theme.dim(String(n)) : "");
   // Design: anything but agents is white, or dim when empty. Every row is the same plain weight, never bold, so the
   // bold labels are the only headings.

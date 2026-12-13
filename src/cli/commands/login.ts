@@ -1,9 +1,9 @@
 import { defineCommand } from "citty";
-import { type Config, loadConfig, loadEnv } from "../../config.ts";
+import { type Config, loadConfig, loadEnv } from "../../config/config.ts";
+import { boardPaths } from "../../config/paths.ts";
 import { Auth } from "../../integrations/auth.ts";
 import { connectMcp, McpSignInRequired } from "../../integrations/mcp.ts";
 import { loadModels, providersOf } from "../../integrations/models.ts";
-import { boardPaths } from "../../paths.ts";
 import { cancelled, Screen } from "../../tui/screen.ts";
 import { find, health, type Registration, registrations } from "../boards.ts";
 import { browserSignIn, login as signIn } from "../setup.ts";

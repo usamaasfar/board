@@ -10,7 +10,7 @@ import {
   startMcpSignIn,
   waitForLoopbackSignIn,
 } from "@earendil-works/pi-mcp/oauth";
-import type { McpServer } from "../config.ts";
+import type { McpServer } from "../config/config.ts";
 import type { Auth } from "./auth.ts";
 
 const CLIENT = { name: "board", version: "0" };

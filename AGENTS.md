@@ -96,21 +96,25 @@ process. Its machine-local data lives under
 
     board.json       registration: config file and port
     token            private access token for the CLI and TUI
+    lock             held by the running process
     pid              the running process
     board.log        its log
     auth.json        its model and MCP sign-ins
     durable.sqlite   Pi Durable storage
     clones/          room clones
 
-The process alone opens its storage. It binds loopback only, and its
-port is its lock: a second process for the same Board can't bind it.
+The process alone opens its storage: before writing anything, it
+takes an exclusive SQLite lock on `lock` for its lifetime, which the
+system releases when it ends, so a second process for the same Board
+stops on any port. It binds loopback only.
 Management and observation endpoints need the token; MCP checks
 host and origin.
 
 `board reload` applies a changed `board.yaml` without stopping work,
-or keeps the old configuration and says why. Agent roles,
-instructions, skills, page scopes and statuses apply at the next
-request. Models and thinking levels apply to new sessions and rooms.
+or keeps the old configuration and says why; reloads apply one at a
+time. Agent roles, instructions, skills, MCP servers, page scopes
+and statuses apply at the next request, to existing managers and
+sessions too: a grant removed is gone. Models and thinking levels apply to new sessions and rooms.
 Sandbox settings apply to the next VM. A new MCP server or model
 provider must be signed in first. A changed `name` or `cwd` needs
 `board restart`.
@@ -142,6 +146,10 @@ in the room's history. Git transfers and close cleanup belong to
 the Board's own conversation, outside every room's abort. The room
 leaves the open lists but remains readable. `room_reopen` returns
 it without sending anything, and sending a message reopens it too.
+A message or reopen that arrives while the close is still under way
+waits with the room, and the close task reopens the room and
+delivers it once the work is saved, so nothing sent after a close
+is stopped or cleaned up by it.
 
 Stopping the Board closes its Harness without aborting anything;
 starting it resumes what was pending.
@@ -185,7 +193,8 @@ the participant's next answer.
 
 ### Sandboxes
 
-Each room gets an isolated clone on `board/room-<n>` and a microVM
+Each room gets an isolated clone on its own branch,
+`board/<board>/room-<n>`, recorded with the room, and a microVM
 configured by `board.yaml`.
 
 Coding tools run in the VM. Models, MCP, pages, and credentials
@@ -201,10 +210,15 @@ Moving work between the repository and a sandbox is explicit:
 a durable task that reports in the room's history. Reading a room
 never starts its VM or changes Git state.
 
-The VM doesn't see files the host replaces under it, and Git
-replaces its index and refs that way. The host only reads a clone,
-with commands that never write (`diff-index`, not `diff`); Git
-that changes a clone while its VM may run runs in the VM.
+A clone is the VM's, its Git configuration included, so the host
+never runs Git in it: Git that reads or changes a clone runs in its
+VM, and work moves between the clone and the repository as bundles.
+The VM reports the room's changes and files whenever its work may
+have changed; the host keeps the report beside the clone, out of
+the VM's reach, and reads only the files it lists, inside the
+clone, through no link. A report from before a restart shows as of
+when it was made. Host Git gets a minimal environment, never the
+Board's credentials.
 
 ### The terminal
 
@@ -216,27 +230,49 @@ the observation.
 ## Where things live
 
     src/
-      main.ts           CLI entry point
-      config.ts         board.yaml schema and loading
-      paths.ts          Board home and per-Board paths
-      types.ts          Types shared by the runtime and the TUI
-      board/            The Board runtime: rooms, sessions, tasks, pages
-        agents/         Manager and agent extensions, skills, MCP tools
-        sandbox/        Clones, VMs, Git transfers and file observation
+      main.ts           CLI entry point; the only file directly under src/
+      config/           board.yaml schema and loading; Board home and per-Board paths
+      shared/           Shapes and rules the runtime and the TUI both read:
+                        the overview, pages, tasks, sandbox files, messages
+      board/            The Board runtime
+        board.ts        Opens, reloads and closes one Board: composes the rest
+        state.ts        The persisted state document and identities
+        tasks.ts        Commitments and status rules
+        pages.ts        Page versions, writes, deletion, history and search
+        overview.ts     Live room and session summaries, and their watch
+        observation.ts  Watch lifetimes: values now and after each change
+        format.ts       Text agents read, from Board's tools and MCP alike
+        rooms/          Room lifecycle and recovery, sessions, reporters,
+                        visible history and answers, images
+        agents/         Extensions: workspace tools, the manager, skills,
+                        outgoing MCP servers
+        sandbox/        Clones and VMs, the VM's execution environment,
+                        durable Git transfers, read-only clone inspection
       server/           The process: HTTP, lifecycle, private streams
-      mcp/              Tools exposed to coding agents
+      mcp/              Tools exposed to coding agents, one module per
+                        capability, assembled in server.ts
       cli/              Registration, process control, setup
         commands/       Developer commands
-      tui/              Read-only terminal
+      tui/              Read-only terminal: app (navigation and selection),
+                        connection (streams and reconnect), rendering
         views/          Rooms, sessions, sandbox, tasks, pages
-      integrations/     Credentials, models and outgoing MCP
+      integrations/     Credentials, models and outgoing MCP clients
 
     skills/board/       How coding agents use Board
     docs/               Project memory
 
 The runtime doesn't import the server, MCP, CLI or TUI. The server
 hosts one runtime. The CLI loads the server lazily for
-`board serve` and opens the TUI.
+`board serve` and opens the TUI, which reads `shared/` and the
+private streams, never the runtime.
+
+Each capability owns its decisions: `Tasks` its status rules,
+`History` what counts as an answer or a page of history, `Rooms`
+each room's commits, `Overview` activity and cost. `Board` only
+composes them and hands each the dependencies it uses; nothing
+reaches back to it. Extensions and durable tasks take what they
+need when they're made, and read state through the reader Pi
+gives them.
 
 ## How we write code
 
@@ -251,6 +287,11 @@ Write the simplest code that expresses the intended behavior.
 - Let Git, Pi Durable, and the VM enforce their own constraints.
 - Add a refusal only when the request cannot mean anything.
 - Keep abstractions proportional to the problem they solve.
+- Make each durable change one visible commit at its owner.
+- Use classes for capabilities with state or dependencies, factories
+  for Pi definitions that need them, plain functions otherwise.
+- Present in the interface: the runtime decides what an answer or
+  item is, MCP and the TUI decide how it reads.
 
 Read `.pi/skills/blunt-code` when working on commands, tools,
 or server operations.

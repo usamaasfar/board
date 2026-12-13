@@ -1,3 +1,4 @@
+import { Database, SQLiteError } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import {
@@ -7,9 +8,9 @@ import {
   originValidationResponse,
 } from "@modelcontextprotocol/server";
 import { Board } from "../board/board.ts";
-import { loadConfig, loadEnv } from "../config.ts";
-import { mcpHandler } from "../mcp/tools.ts";
-import { boardPaths, mcpUrlOf } from "../paths.ts";
+import { loadConfig, loadEnv } from "../config/config.ts";
+import { boardPaths, mcpUrlOf } from "../config/paths.ts";
+import { mcpHandler } from "../mcp/server.ts";
 import { detail, ndjson } from "./streams.ts";
 
 /** What `GET /board` answers: who this process is, so a caller knows it reached the Board it meant. */
@@ -17,15 +18,21 @@ export type Health = { name: string; file: string; pid: number; port: number; re
 
 /**
  * Runs one Board in this process until it's told to stop: its MCP endpoint (`/mcp`), and the private endpoints of the
- * CLI and TUI (`/board`), on 127.0.0.1 only. The port is the Board's lock: a second process for it can't bind it. The
- * port is bound and the token written first, so the launcher sees the process start; the Board opens next, resuming
- * its pending work before any client is served.
+ * CLI and TUI (`/board`), on 127.0.0.1 only. The process takes the Board's lock before anything else, so a second
+ * process for the same Board, on any port, stops before it writes a file or opens storage. The port is bound and the
+ * token written next, so the launcher sees the process start; the Board opens last, resuming its pending work before
+ * any client is served.
  */
 export async function serve(path: string, port: number): Promise<void> {
   const config = await loadConfig(path);
   loadEnv(config);
   const paths = boardPaths(config.name);
   await mkdir(paths.dir, { recursive: true, mode: 0o700 });
+  const lock = lockBoard(paths.lock);
+  if (!lock) {
+    console.error(`${config.name} already runs in another process.`);
+    process.exit(1);
+  }
   const token = randomUUID();
   let board: Board | undefined;
   let stopping = false;
@@ -65,7 +72,7 @@ export async function serve(path: string, port: number): Promise<void> {
             return Response.json({ ok: false, error: error instanceof Error ? error.message : String(error) });
           }
         case "GET /board/overview":
-          return ndjson((signal) => open.watchOverview(signal));
+          return ndjson((signal) => open.overview.watch(signal));
         case "GET /board/detail":
           return ndjson((signal) => detail(open, url.searchParams, signal));
       }
@@ -77,7 +84,7 @@ export async function serve(path: string, port: number): Promise<void> {
   console.error(`${config.name}: serving ${mcpUrlOf(port)}`);
 
   /** Stops taking work, closes the Harness (pending work stays pending), and exits. */
-  async function shutdown() {
+  const shutdown = async () => {
     if (stopping) return;
     stopping = true;
     console.error(`${config.name}: stopping`);
@@ -85,8 +92,9 @@ export async function serve(path: string, port: number): Promise<void> {
     await board?.close().catch((error) => console.error(error));
     await mcp.close?.();
     await rm(paths.pid, { force: true });
+    lock.close();
     process.exit(0);
-  }
+  };
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
 
@@ -99,4 +107,21 @@ export async function serve(path: string, port: number): Promise<void> {
     process.exit(1);
   }
   console.error(`${config.name}: ready`);
+}
+
+/**
+ * The Board's lock: an exclusive SQLite lock on its lock file, held open for the process's lifetime and released by
+ * the system when the process ends, however it ends. Undefined when another process holds it.
+ */
+function lockBoard(file: string): Database | undefined {
+  const lock = new Database(file);
+  lock.exec("PRAGMA locking_mode = EXCLUSIVE");
+  try {
+    lock.exec("BEGIN EXCLUSIVE");
+    return lock;
+  } catch (error) {
+    lock.close();
+    if (error instanceof SQLiteError && error.code === "SQLITE_BUSY") return undefined;
+    throw error;
+  }
 }

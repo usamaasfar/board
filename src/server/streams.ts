@@ -1,7 +1,5 @@
 import type { Board } from "../board/board.ts";
-import { watchPath } from "../board/sandbox/files.ts";
 import { BoardError } from "../board/state.ts";
-import type { SessionKey } from "../types.ts";
 
 /**
  * A private read-only stream: newline-delimited JSON, one value per line, each the whole current value. Values are
@@ -17,9 +15,12 @@ export function ndjson(watch: (signal: AbortSignal) => AsyncGenerator<unknown>):
       async pull(sink) {
         try {
           const next = await values.next();
+          // The client went away while the value was made: the stream is cancelled, and nobody reads it.
+          if (controller.signal.aborted) return;
           if (next.done) sink.close();
           else sink.enqueue(encoder.encode(`${JSON.stringify(next.value)}\n`));
         } catch (error) {
+          if (controller.signal.aborted) return;
           if (!(error instanceof BoardError)) console.error(error);
           sink.enqueue(
             encoder.encode(`${JSON.stringify({ error: error instanceof Error ? error.message : String(error) })}\n`),
@@ -48,31 +49,21 @@ export async function* detail(board: Board, params: URLSearchParams, signal: Abo
   switch (kind) {
     case "conversation": {
       const session = params.get("session") ?? "manager";
-      const key: SessionKey = session === "manager" ? "manager" : Number(session);
-      yield* board.watchConversation(await board.who(room, key), signal);
+      yield* board.history.watch(
+        await board.rooms.who(room, session === "manager" ? "manager" : Number(session)),
+        signal,
+      );
       return;
     }
     case "page":
       yield* board.pages.watch(path, signal);
       return;
-    case "files": {
-      const clone = board.sandboxes.path(await board.room(room));
-      yield* watchPath(clone, path, signal);
+    case "files":
+      yield* board.sandboxes.files(await board.rooms.get(room), path, signal);
       return;
-    }
-    case "patch": {
-      const found = await board.room(room);
-      const clone = board.sandboxes.path(found);
-      // The top folder changes with any file, the deleted one too.
-      let last: string | undefined;
-      for await (const _ of watchPath(clone, "", signal)) {
-        const patch = await board.sandboxes.patch(found, path);
-        if (patch === last) continue;
-        last = patch;
-        yield patch;
-      }
+    case "patch":
+      yield* board.sandboxes.changes(await board.rooms.get(room), path, signal);
       return;
-    }
   }
   throw new BoardError(`No detail "${kind}".`);
 }

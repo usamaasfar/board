@@ -1,5 +1,5 @@
-import { homedir } from "node:os";
 import { ProcessTerminal, TuiAltScreen } from "@earendil-works/pi-tui";
+import { tilde } from "../config/paths.ts";
 import { App } from "./app.ts";
 import type { Board } from "./connection.ts";
 import { cancelled, Screen } from "./screen.ts";
@@ -30,7 +30,7 @@ export async function pickBoard<T extends Board & { file: string }>(boards: T[])
       boards.map((board) => ({
         value: board.name,
         label: board.name,
-        description: board.file.replace(homedir(), "~"),
+        description: tilde(board.file),
       })),
     );
     return boards.find((board) => board.name === name);

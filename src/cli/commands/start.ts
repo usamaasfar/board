@@ -1,7 +1,6 @@
-import { homedir } from "node:os";
 import { defineCommand } from "citty";
+import { boardPaths, mcpUrlOf, tilde } from "../../config/paths.ts";
 import { Auth } from "../../integrations/auth.ts";
-import { boardPaths, mcpUrlOf } from "../../paths.ts";
 import { cancelled, Screen } from "../../tui/screen.ts";
 import { each, freePort, health, isFree, launch, register, registration, stop } from "../boards.ts";
 import { check, prepare } from "../setup.ts";
@@ -46,8 +45,8 @@ async function start(path: string, port?: number): Promise<boolean> {
     const known = await registration(config.name);
     if (known && known.file !== config.file) {
       screen.fail(
-        `The Board "${config.name}" is ${shortPath(known.file)}.`,
-        `Rename one in its board.yaml; if that Board is gone, delete ${shortPath(boardPaths(config.name).dir)}.`,
+        `The Board "${config.name}" is ${tilde(known.file)}.`,
+        `Rename one in its board.yaml; if that Board is gone, delete ${tilde(boardPaths(config.name).dir)}.`,
       );
       return false;
     }
@@ -83,5 +82,3 @@ async function start(path: string, port?: number): Promise<boolean> {
     await screen.close();
   }
 }
-
-const shortPath = (path: string) => path.replace(homedir(), "~");

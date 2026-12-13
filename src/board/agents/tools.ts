@@ -2,6 +2,7 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import {
   type AnyTask,
   type ConversationId,
+  type DocumentReader,
   defineExtension,
   defineTool,
   GenerationTask,
@@ -10,13 +11,24 @@ import {
   ToolTask,
 } from "@earendil-works/pi-durable";
 import { int, obj, opt, str } from "@earendil-works/pi-schema";
-import { SHARE_IMAGE } from "../../transcript.ts";
-import type { Board, Who } from "../board.ts";
-import { pageHistory, pageLevel, taskCard } from "../format.ts";
-import { BoardError } from "../state.ts";
+import type { Config } from "../../config/config.ts";
+import { pageHistory, pageLevel, pageMatches, pageText, taskCard, taskLines } from "../format.ts";
+import type { Pages } from "../pages.ts";
+import { findImage, SHARE_IMAGE } from "../rooms/images.ts";
+import type { Sandboxes } from "../sandbox/sandboxes.ts";
+import { agentOf, BoardError, readState, roomConversations, type Who, whoIs } from "../state.ts";
+import type { Tasks } from "../tasks.ts";
+
+/** The extension every manager and session runs with. */
+export const WORKSPACE = "board";
 
 /** A tool's result: one text part. */
 export const text = (value: string) => ({ output: [{ type: "text" as const, text: value }] });
+
+/** Who a conversation is in its room, or undefined when it isn't in one. */
+export async function whoAmI(read: DocumentReader, conversation: ConversationId): Promise<Who | undefined> {
+  return whoIs(await readState(read), conversation);
+}
 
 /** Files the coding tools change: after them, the room's diff is worked out again. */
 const CHANGES_FILES = new Set(["bash", "write", "edit"]);
@@ -32,27 +44,33 @@ const IMAGE_TYPES: Record<string, string> = {
 
 /**
  * What every manager and session runs with: who and where it is, its instructions from pages (read again on every
- * request, so an edit reaches everyone at once), reading pages and tasks, and sharing images. It brings Board's durable
- * tasks too, so pending ones resume once it's installed.
+ * request, so an edit reaches everyone at once), reading pages and tasks, and sharing images. Board's durable tasks
+ * come with it, so pending ones resume once it's installed.
  */
-export function boardExtension(board: () => Board, tasks: AnyTask[]) {
-  const whoIs = async (conversation: ConversationId): Promise<Who> => {
-    const who = await board().whoIs(conversation);
-    if (!who) throw new BoardError("This conversation isn't in a room.");
-    return who;
+export function workspaceExtension(deps: {
+  config: () => Config;
+  pages: Pages;
+  tasks: Tasks;
+  sandboxes: Sandboxes;
+  durable: AnyTask[];
+}) {
+  const { config, pages, tasks, sandboxes } = deps;
+  /** Works the room's sandbox out again, in the background: its work may have changed. */
+  const refresh = async (read: DocumentReader, conversation: ConversationId) => {
+    const who = await whoAmI(read, conversation);
+    if (who) void sandboxes.refresh(who.room);
   };
 
   return defineExtension({
-    name: "board",
-    tasks,
+    name: WORKSPACE,
+    tasks: deps.durable,
     sections: [
-      section("board", async ({ conversationId }) => {
-        const b = board();
-        const who = await b.whoIs(conversationId);
+      section("board", async ({ conversationId, read }) => {
+        const who = await whoAmI(read, conversationId);
         if (!who) return undefined;
         const { room, session } = who;
-        const where = `You work in room #${room.id} of the Board "${b.config.name}": ${room.title}`;
-        const sandbox = `Its sandbox is a Linux VM with the repo cloned at your working directory, on branch board/room-${room.id}. Everyone in the room works there.`;
+        const where = `You work in room #${room.id} of the Board "${config().name}": ${room.title}`;
+        const sandbox = `Its sandbox is a Linux VM with the repo cloned at your working directory, on branch ${room.branch}. Everyone in the room works there.`;
         const images =
           "Images you receive are labelled [image <ref>]. Pass a ref to forward that image, or to share_image to attach it to your answer; share_image also attaches an image file from the sandbox.";
         if (!session) return [where, sandbox, images].join("\n");
@@ -65,16 +83,16 @@ export function boardExtension(board: () => Board, tasks: AnyTask[]) {
         ].join("\n");
       }),
       section(
-        "instructions-pages",
-        async ({ conversationId }) => {
-          const b = board();
-          const who = await b.whoIs(conversationId);
-          const instructions = who && b.agentOf(who.session)?.instructions;
-          if (!Array.isArray(instructions)) return undefined;
-          const pages = await Promise.all(instructions.map((path) => b.pages.read(path).catch(() => undefined)));
+        "agent-instructions",
+        async ({ conversationId, read }) => {
+          const who = await whoAmI(read, conversationId);
+          const instructions = who && agentOf(config(), who)?.instructions;
+          if (!instructions) return undefined;
+          if (!Array.isArray(instructions)) return instructions;
+          const texts = await Promise.all(instructions.map((path) => pages.read(path).catch(() => undefined)));
           return (
-            pages
-              .map((found) => found?.text.trim())
+            texts
+              .map((page) => page?.text.trim())
               .filter(Boolean)
               .join("\n\n") || undefined
           );
@@ -95,48 +113,37 @@ export function boardExtension(board: () => Board, tasks: AnyTask[]) {
         description:
           "List pages one level at a time: the top ones, or those under `path`, with how many are below each.",
         parameters: obj({ path: opt(str({ description: "A path: design" })) }),
-        execute: async ({ path }) => text(pageLevel(await board().pages.list(), path)),
+        execute: async ({ path }) => text(pageLevel(await pages.list(), path)),
       }),
       defineTool({
         name: "page_read",
         description: "Read a page in full: its latest version, or an earlier one from page_history.",
         parameters: obj({ path: str(), version: opt(int()) }),
-        execute: async ({ path, version }) => {
-          const page = await board().pages.read(path, version);
-          return text(
-            `${path}  version ${page.version}, by ${page.by}, ${new Date(page.at).toISOString()}\n\n${page.text}`,
-          );
-        },
+        execute: async ({ path, version }) => text(pageText(path, await pages.read(path, version))),
       }),
       defineTool({
         name: "page_search",
         description: "Pages where every word of the query is in the path, title or text.",
         parameters: obj({ query: str() }),
-        execute: async ({ query }) => {
-          const found = await board().pages.search(query);
-          return text(found.map((page) => `${page.path}  ${page.title}`).join("\n") || "No page matches.");
-        },
+        execute: async ({ query }) => text(pageMatches(await pages.search(query))),
       }),
       defineTool({
         name: "page_history",
         description: "A page's versions, newest first: who wrote each and when.",
         parameters: obj({ path: str() }),
-        execute: async ({ path }) => text(pageHistory(path, await board().pages.history(path))),
+        execute: async ({ path }) => text(pageHistory(path, await pages.history(path))),
       }),
       defineTool({
         name: "task_list",
         description: "The Board's tasks, or those in one status.",
         parameters: obj({ status: opt(str()) }),
-        execute: async ({ status }) => {
-          const tasks = await board().tasks(status);
-          return text(tasks.map((task) => taskCard(task).split("\n")[0]).join("\n") || "No tasks.");
-        },
+        execute: async ({ status }) => text(taskLines(await tasks.list(status))),
       }),
       defineTool({
         name: "task_read",
         description: "A task in full.",
         parameters: obj({ task: str({ description: "t-3" }) }),
-        execute: async ({ task }) => text(taskCard(await board().task(task))),
+        execute: async ({ task }) => text(taskCard(await tasks.read(task))),
       }),
       defineTool({
         name: SHARE_IMAGE,
@@ -147,17 +154,20 @@ export function boardExtension(board: () => Board, tasks: AnyTask[]) {
           image: opt(str({ description: "The ref of an image you received: m-1a2b3c4d#1" })),
         }),
         execute: async ({ path, image }, api, context) => {
-          if ((path === undefined) === (image === undefined)) throw new BoardError("Give path or image, one of them.");
           let found: ImageContent;
-          if (image !== undefined) {
-            [found] = (await board().resolveImages((await whoIs(api.conversationId)).room, [image])) as [ImageContent];
-          } else {
-            const mimeType = IMAGE_TYPES[path?.split(".").at(-1)?.toLowerCase() ?? ""];
+          if (image !== undefined && path === undefined) {
+            const state = await readState(api);
+            const who = whoIs(state, api.conversationId);
+            if (!who) throw new BoardError("This conversation isn't in a room.");
+            const conversations = roomConversations(state, who.room);
+            found = await api.commit((tx) => findImage(tx, conversations, image), context);
+          } else if (path !== undefined && image === undefined) {
+            const mimeType = IMAGE_TYPES[path.split(".").at(-1)?.toLowerCase() ?? ""];
             if (!mimeType) throw new BoardError(`${path} isn't an image file: use png, jpg, gif or webp.`);
-            const bytes = await api.env?.readBinaryFile(path ?? "", context);
+            const bytes = await api.env?.readBinaryFile(path, context);
             if (!bytes?.ok) throw new BoardError(`Can't read ${path}: ${bytes?.error.message ?? "no sandbox"}.`);
             found = { type: "image", data: bytes.value.toBase64(), mimeType };
-          }
+          } else throw new BoardError("Give path or image, one of them.");
           return { output: [{ type: "text", text: "Shared: it goes with the answer that ends this run." }, found] };
         },
       }),
@@ -165,22 +175,16 @@ export function boardExtension(board: () => Board, tasks: AnyTask[]) {
     hooks: [
       hook(ToolTask, {
         afterTool: async (call, _result, api) => {
-          if (CHANGES_FILES.has(call.name)) await refresh(board, api.conversationId);
+          if (CHANGES_FILES.has(call.name)) await refresh(api, api.conversationId);
           return undefined;
         },
       }),
       hook(GenerationTask, {
         afterRun: async (_run, api) => {
-          await refresh(board, api.conversationId);
+          await refresh(api, api.conversationId);
           return undefined;
         },
       }),
     ],
   });
-}
-
-/** Works the room's sandbox out again, in the background: its work may have changed. */
-async function refresh(board: () => Board, conversation: ConversationId): Promise<void> {
-  const who = await board().whoIs(conversation);
-  if (who) void board().sandboxes.refresh(who.room);
 }

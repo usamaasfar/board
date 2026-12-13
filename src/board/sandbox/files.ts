@@ -1,31 +1,91 @@
-import { existsSync, watch } from "node:fs";
-import { lstat, readFile } from "node:fs/promises";
-import { join } from "node:path";
-import type { FileEntry, SandboxPath } from "../../types.ts";
-import { git } from "./git.ts";
+import { constants } from "node:fs";
+import { lstat, open, realpath } from "node:fs/promises";
+import { dirname, join, sep } from "node:path";
+import type { Diff, FileChange, FileEntry, SandboxPath } from "../../shared/sandbox.ts";
+import { commitOf, git } from "./git.ts";
+
+/*
+ * What a room's work looks like, for the overview and the TUI. A clone is the VM's: its files, paths, links and Git
+ * configuration are what the VM made them, so the VM works out its changes (an observation) whenever its work may have
+ * changed, and the host only reads files the observation lists, inside the clone, without following links. Work kept
+ * on the room's branch in the repo is read with the repo's Git.
+ */
 
 /** Larger files are listed but not read. */
 const MAX_TEXT_BYTES = 1024 * 1024;
 
-/** Changes this close together are read once: an agent's edits and git's writes come in bursts. */
-const SETTLE_MS = 100;
-
-/** How often a missing clone is looked for again. */
-const MISSING_MS = 2000;
+/** The room's work as its VM last reported it: its changes against its base, its files, and each change's patch. */
+export type Observation = { at: number; diff: Diff; files: string[]; patches: Record<string, string> };
 
 /**
- * A folder or file of the repo in the clone `root` (`src/auth`, `""` for the top), read on the host: the clone is
- * mounted in the VM, so this never starts it, and git only lists. Only the repo's files show, as git sees them: tracked
- * and untracked, never ignored. A path is only ever one git listed, so nothing outside the clone can be read.
+ * Run in the clone, in the VM, with the room's base and a separator: the files that aren't ignored against the base,
+ * new ones included, through a throwaway index that only marks new files as intended. The clone stays as it is.
  */
-async function readPath(root: string, path: string): Promise<SandboxPath> {
-  if (!existsSync(root)) return { kind: "missing", reason: "This room has no sandbox now: its clone was removed." };
-  const files = await repoFiles(root);
-  if (files.includes(path)) return readText(join(root, path));
+export const OBSERVE = `set -e
+index=$(mktemp)
+trap 'rm -f "$index"' EXIT
+cp .git/index "$index" 2>/dev/null || true
+export GIT_INDEX_FILE="$index"
+git add --all --intent-to-add
+git diff --no-renames -z --numstat "$1"; printf '%s' "$2"
+git diff --no-renames -z --name-status "$1"; printf '%s' "$2"
+git ls-files -z --cached; printf '%s' "$2"
+git -c core.quotePath=false diff --no-renames "$1"`;
+
+/** An observation from the output of `OBSERVE`. */
+export function observation(output: string, separator: string): Observation {
+  const [numstat = "", status = "", listed = "", patch = ""] = output.split(separator);
+  const diff = diffFrom(numstat, status);
+  const patches: Record<string, string> = {};
+  // Sections come in path order, one per changed file: `diff --git a/<path> b/<path>`, the path written twice.
+  for (const section of patch.split(/^(?=diff --git )/m)) {
+    const header = section.slice("diff --git ".length, section.indexOf("\n"));
+    const path = header.slice(2, 2 + (header.length - 5) / 2);
+    if (header === `a/${path} b/${path}`) patches[path] = section;
+  }
+  return { at: Date.now(), diff, files: listed.split("\0").filter(Boolean), patches };
+}
+
+/** The work on the room's `branch` in the repo against `base`; nothing when the repo has no such branch. */
+export async function branchDiff(repo: string, branch: string, base: string): Promise<Diff | undefined> {
+  const head = await commitOf(repo, `refs/heads/${branch}`);
+  if (!head) return undefined;
+  const run = (format: string) => git(repo, "diff", "--no-renames", "-z", format, base, head);
+  const [numstat, status] = await Promise.all([run("--numstat"), run("--name-status")]);
+  return diffFrom(numstat, status);
+}
+
+/** One file's changes on the room's `branch` in the repo; empty when it has none. */
+export async function branchPatch(repo: string, branch: string, base: string, path: string): Promise<string> {
+  const head = await commitOf(repo, `refs/heads/${branch}`);
+  return head ? git(repo, "diff", "--no-renames", base, head, "--", path) : "";
+}
+
+/** A diff from `--numstat -z` (added, removed and path, tab-separated; `-` for binary) and `--name-status -z`. */
+function diffFrom(numstat: string, status: string): Diff {
+  const statuses = new Map<string, string>();
+  const fields = status.split("\0");
+  for (let i = 0; i + 1 < fields.length; i += 2) statuses.set(fields[i + 1] ?? "", fields[i] ?? "");
+  const files: FileChange[] = numstat
+    .split("\0")
+    .filter(Boolean)
+    .map((line) => {
+      const [added = "", removed = "", path = ""] = line.split("\t");
+      return { path, status: statuses.get(path) ?? "M", added: Number(added) || 0, removed: Number(removed) || 0 };
+    });
+  const sum = (key: "added" | "removed") => files.reduce((total, file) => total + file[key], 0);
+  return { files, added: sum("added"), removed: sum("removed") };
+}
+
+/**
+ * A folder or file of the clone at `root` (`src/auth`, `""` for the top), among the `files` its VM listed. A file is
+ * read only inside the clone, through no link: one the VM made a link, or put behind one, isn't read.
+ */
+export async function readPath(root: string, files: string[], path: string): Promise<SandboxPath> {
+  if (files.includes(path)) return readFile(root, path);
   const prefix = path ? `${path}/` : "";
   const below = files.filter((file) => file.startsWith(prefix)).map((file) => file.slice(prefix.length));
   if (path && !below.length) return { kind: "missing", reason: `No file or folder "${path}" in this sandbox.` };
-
   const folders = new Map<string, number>();
   const names: string[] = [];
   for (const file of below) {
@@ -35,64 +95,39 @@ async function readPath(root: string, path: string): Promise<SandboxPath> {
   }
   const entries: FileEntry[] = [...folders].map(([name, count]) => ({ kind: "folder", name, files: count }));
   for (const name of names) {
-    const info = await lstat(join(root, prefix, name)).catch(() => undefined);
+    const full = await inside(root, `${prefix}${name}`);
+    const info = full && (await lstat(full).catch(() => undefined));
     if (info) entries.push({ kind: "file", name, size: info.size, modifiedAt: info.mtimeMs });
   }
   return { kind: "folder", entries: entries.sort(byKindThenName) };
 }
 
-/** `readPath`, now and again whenever the clone's files change, until `signal` aborts. */
-export async function* watchPath(root: string, path: string, signal: AbortSignal): AsyncGenerator<SandboxPath> {
-  let changed = Promise.withResolvers<void>();
-  const wake = () => changed.resolve();
-  signal.addEventListener("abort", wake);
-  let watcher: ReturnType<typeof watch> | undefined;
-  try {
-    let last = "";
-    while (!signal.aborted) {
-      // Git's own bookkeeping isn't a change to the files.
-      if (!watcher && existsSync(root))
-        watcher = watch(root, { recursive: true }, (_, file) => {
-          if (file !== ".git" && !file?.startsWith(".git/")) wake();
-        });
-      const value = await readPath(root, path);
-      const key = JSON.stringify(value);
-      if (key !== last) {
-        last = key;
-        yield value;
-      }
-      const timer = watcher ? undefined : setTimeout(wake, MISSING_MS);
-      await changed.promise;
-      clearTimeout(timer);
-      await Bun.sleep(SETTLE_MS);
-      changed = Promise.withResolvers<void>();
-      if (watcher && !existsSync(root)) {
-        watcher.close();
-        watcher = undefined;
-      }
-    }
-  } finally {
-    signal.removeEventListener("abort", wake);
-    watcher?.close();
-  }
-}
-
-/** Paths of the repo's files under `root`, as they are on disk: tracked and untracked, not ignored, not deleted. */
-async function repoFiles(root: string): Promise<string[]> {
-  const list = async (...args: string[]) => (await git(root, "ls-files", "-z", ...args)).split("\0").filter(Boolean);
-  const [present, deleted] = await Promise.all([list("--cached", "--others", "--exclude-standard"), list("--deleted")]);
-  const gone = new Set(deleted);
-  return [...new Set(present)].filter((file) => !gone.has(file));
-}
-
-async function readText(path: string): Promise<SandboxPath> {
-  const info = await lstat(path);
+async function readFile(root: string, path: string): Promise<SandboxPath> {
+  const full = await inside(root, path);
+  const info = full && (await lstat(full).catch(() => undefined));
+  if (!full || !info) return { kind: "missing", reason: `${path} isn't in this sandbox now.` };
   const file = { kind: "file" as const, size: info.size };
   if (info.isSymbolicLink()) return { ...file, skipped: "link" };
   if (info.size > MAX_TEXT_BYTES) return { ...file, skipped: "large" };
-  const bytes = await readFile(path);
-  if (bytes.includes(0)) return { ...file, skipped: "binary" };
-  return { ...file, text: new TextDecoder().decode(bytes) };
+  // No link is followed: the VM may have swapped one in since.
+  const handle = await open(full, constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => undefined);
+  if (!handle) return { ...file, skipped: "link" };
+  try {
+    const bytes = await handle.readFile();
+    if (bytes.includes(0)) return { ...file, skipped: "binary" };
+    return { ...file, text: new TextDecoder().decode(bytes) };
+  } finally {
+    await handle.close();
+  }
+}
+
+/** `path` under `root`, when the folder it's in really is inside the clone: no `..`, no link out. */
+async function inside(root: string, path: string): Promise<string | undefined> {
+  if (path.split("/").some((part) => part === ".." || part === "")) return undefined;
+  const [top, folder] = await Promise.all([realpath(root), realpath(dirname(join(root, path)))]).catch(() => []);
+  return top && folder && (folder === top || folder.startsWith(top + sep))
+    ? join(folder, path.split("/").at(-1) ?? "")
+    : undefined;
 }
 
 /** Folders first, then files, each by name. */

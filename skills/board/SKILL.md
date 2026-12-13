@@ -141,9 +141,11 @@ Both report in the room's history. Neither pushes to a remote.
 Merge or publish with the developer's agreement.
 
 Once the work has landed or the developer has dropped it, close
-the room with `room_close`. Its history and branch remain. Read it
+the room with `room_close`. Its history and its branch,
+`board/<board>/room-<n>`, remain. Read it
 later, bring it back with `room_reopen`, or reopen it by sending a
-message.
+message. Sent while the close is still saving its work, the message
+waits and reopens the room once that's done.
 
 ## Connection
 

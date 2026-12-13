@@ -1,7 +1,8 @@
 import type { ConversationView } from "@earendil-works/pi-durable";
 import { Markdown, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { type Message, messageOf as parse, toolCalls } from "../../transcript.ts";
-import type { Diff, RoomView, SessionView } from "../../types.ts";
+import type { RoomView, SessionView } from "../../shared/overview.ts";
+import type { Diff } from "../../shared/sandbox.ts";
+import { type Message, messageOf as parse, toolCalls } from "../../shared/transcript.ts";
 import { type Column, detailColumn, type Scroll } from "../frame.ts";
 import { author, invert, MUTED_OPEN, messageTheme, spinner, textStyles } from "../style.ts";
 import { ago, clock, dayLabel, sameDay, spread } from "../text.ts";
@@ -152,6 +153,8 @@ function roomStatus(room: RoomView): string {
   return [
     `${mark} ${theme.muted(room.sandbox === "none" ? "no sandbox" : room.sandbox)}`,
     ...(room.diff ? [diffSummary(room.diff)] : []),
+    // A report from before the Board restarted: work since then may not show until its VM runs again.
+    ...(room.observedAt ? [theme.dim(`as of ${dayLabel(room.observedAt)} ${clock(room.observedAt)}`)] : []),
     ...room.operations.map((operation) => `${spinner()} ${theme.muted(operation)}`),
     theme.muted(dollars(room.cost)),
   ].join("   ");

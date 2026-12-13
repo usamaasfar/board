@@ -1,9 +1,10 @@
-import { homedir } from "node:os";
 import type { ConversationView } from "@earendil-works/pi-durable";
 import { type Component, type KeyId, matchesKey, type TUI, truncateToWidth } from "@earendil-works/pi-tui";
-import { type PageNode, pageNode, pagesUnder } from "../pages.ts";
-import type { Overview, PageVersion, RoomView, SandboxPath, SessionView } from "../types.ts";
-import { type Board, follow } from "./connection.ts";
+import { tilde } from "../config/paths.ts";
+import type { BoardView, RoomView, SessionView } from "../shared/overview.ts";
+import { type PageNode, type PageVersion, pageNode, pagesUnder } from "../shared/pages.ts";
+import type { SandboxPath } from "../shared/sandbox.ts";
+import { type Board, Connection, type Detail, type Followed } from "./connection.ts";
 import { type Column, renderFrame, type Scroll, scrollBy, scrollEnd, scrollTop } from "./frame.ts";
 import { colorNames, SPINNER_INTERVAL_MS } from "./style.ts";
 import { clamp } from "./text.ts";
@@ -17,15 +18,6 @@ import { taskDetail, taskList } from "./views/tasks.ts";
 /** The sidebar, the middle list, the detail on the right, a room's Agents list under it, or its sandbox's rows. */
 type Focus = "sidebar" | "list" | "detail" | "agents" | "files";
 
-/**
- * What the detail column follows live: a room's manager or session, a page, a folder or file in a room's sandbox, or
- * a file's changes there. Its fields are the detail stream's query.
- */
-type Detail =
-  | { kind: "conversation"; room: number; session: "manager" | number }
-  | { kind: "page"; path: string }
-  | { kind: "files" | "patch"; room: number; path: string };
-
 /** A room's sandbox, open in place of its conversation: the folder shown, the folders above it, and an open file. */
 interface Files {
   dir: string;
@@ -34,20 +26,13 @@ interface Files {
   open?: { path: string; change: boolean };
 }
 
-interface Followed {
-  detail: Detail;
-  value?: ConversationView | PageVersion | SandboxPath | string;
-  unavailable?: boolean;
-  stop: AbortController;
-}
-
 /**
- * The whole screen, view only. Follows the board, and the selected room or page; owns what is
- * selected and focused, and turns keys into changes of both.
+ * The whole screen, view only. Owns what is selected and focused, turns keys into changes of both, and tells its
+ * connection which detail the selection shows.
  * Design: two halves. The left one is the sidebar (40%) and the list (60%); the right one, the selection in full.
  */
 export class App implements Component {
-  private board: Overview | undefined;
+  private board: BoardView | undefined;
   // Design: the TUI opens on the first agent's sessions with the list focused, so `↑↓` work at once.
   private focus: Focus = "list";
   private section = 0;
@@ -61,35 +46,37 @@ export class App implements Component {
   private files: Files | undefined;
   /** The detail's scrolling part. */
   private scroll: Scroll = scrollEnd();
-  private followed: Followed | undefined;
-  private readonly connection = new AbortController();
+  private readonly connection: Connection;
   private ticker?: ReturnType<typeof setInterval>;
-  private disconnected = false;
 
   constructor(
     private readonly tui: TUI,
     private readonly target: Board,
     private readonly quit: () => void,
-  ) {}
+  ) {
+    this.connection = new Connection(target, {
+      board: (board) => this.show(board),
+      changed: () => tui.requestRender(),
+    });
+  }
 
   start(): void {
-    void this.followBoard();
+    void this.connection.open();
     // Spinners turn only while something is busy.
     this.ticker = setInterval(() => {
-      if (!this.disconnected && this.board?.rooms.some((room) => room.working)) this.tui.requestRender();
+      if (!this.connection.disconnected && this.board?.rooms.some((room) => room.working)) this.tui.requestRender();
     }, SPINNER_INTERVAL_MS);
   }
 
   stop(): void {
     clearInterval(this.ticker);
-    this.connection.abort();
-    this.followed?.stop.abort();
+    this.connection.close();
   }
 
   invalidate(): void {}
 
   render(width: number): string[] {
-    if (this.disconnected)
+    if (this.connection.disconnected)
       return [truncateToWidth(`Disconnected from ${this.target.name}. Reconnecting… (q to quit)`, width)];
     const board = this.board;
     const section = this.current();
@@ -106,7 +93,7 @@ export class App implements Component {
       width,
       this.tui.terminal.rows - 1,
       {
-        title: `${theme.strong(`${board.name.charAt(0).toUpperCase()}${board.name.slice(1)}`)} ${theme.dim("·")} ${theme.muted(board.cwd.replace(homedir(), "~"))}`,
+        title: `${theme.strong(`${board.name.charAt(0).toUpperCase()}${board.name.slice(1)}`)} ${theme.dim("·")} ${theme.muted(tilde(board.cwd))}`,
         dropFirst: this.focus !== "sidebar",
       },
     );
@@ -138,7 +125,7 @@ export class App implements Component {
   // ── columns ────────────────────────────────────────────────────────────────
 
   /** The list and detail columns for the selected sidebar entry. */
-  private columns(board: Overview, section: Section): Column[] {
+  private columns(board: BoardView, section: Section): Column[] {
     const listFocused = this.focus === "list";
     const focused = this.focus === "detail";
     const followed = this.current() && this.live();
@@ -438,69 +425,26 @@ export class App implements Component {
 
   // ── live data ──────────────────────────────────────────────────────────────
 
-  /** Follows the Board; when it goes away, as on `board restart`, tries again every second until it's back. */
-  private async followBoard(): Promise<void> {
-    const { signal } = this.connection;
-    let first = true;
-    while (!signal.aborted) {
-      try {
-        for await (const board of follow<Overview>(this.target, "/board/overview", signal)) {
-          this.board = board;
-          this.disconnected = false;
-          colorNames(board);
-          if (first) this.resetDetail();
-          first = false;
-          // Sections and items come and go (`board.yaml` changes on restart); keep the selection on ones that exist.
-          this.section = clamp(this.section, sections(board).length);
-          // A page the list was inside may be gone: go back up to one that still has pages.
-          while (this.inside.length && !this.pageNodes().length) this.item = this.inside.pop()?.item ?? 0;
-          this.item = clamp(this.item, this.items().length);
-          this.agent = clamp(this.agent, this.roomAgents().length);
-          if (!this.hasDetail() && this.focus !== "sidebar") this.focus = "list";
-          this.followSelected();
-          this.tui.requestRender();
-        }
-      } catch {
-        // A failed stream is shown as disconnected, just like a closed stream.
-      }
-      if (signal.aborted) return;
-      if (!this.disconnected) {
-        this.disconnected = true;
-        // Follow the selection again once the board is back.
-        this.followed?.stop.abort();
-        this.followed = undefined;
-        this.tui.requestRender();
-      }
-      await Bun.sleep(1000);
-    }
+  /** A new overview: keeps the selection on sections and items that still exist, and follows what it shows. */
+  private show(board: BoardView): void {
+    const first = !this.board;
+    this.board = board;
+    colorNames(board);
+    if (first) this.resetDetail();
+    // Sections and items come and go (`board.yaml` changes on restart); keep the selection on ones that exist.
+    this.section = clamp(this.section, sections(board).length);
+    // A page the list was inside may be gone: go back up to one that still has pages.
+    while (this.inside.length && !this.pageNodes().length) this.item = this.inside.pop()?.item ?? 0;
+    this.item = clamp(this.item, this.items().length);
+    this.agent = clamp(this.agent, this.roomAgents().length);
+    if (!this.hasDetail() && this.focus !== "sidebar") this.focus = "list";
+    this.followSelected();
+    this.tui.requestRender();
   }
 
   /** Follows the selected room, session, page or sandbox folder, and stops following the one before. */
   private followSelected(): void {
-    const detail = this.detail();
-    if (same(detail, this.followed?.detail)) return;
-    this.followed?.stop.abort();
-    this.followed = detail && { detail, stop: new AbortController() };
-    if (this.followed) void this.follow(this.followed);
-  }
-
-  private async follow(followed: Followed): Promise<void> {
-    const { detail, stop } = followed;
-    const query = new URLSearchParams(
-      Object.entries(detail).map(([key, value]): [string, string] => [key, String(value)]),
-    );
-    try {
-      for await (const value of follow<Followed["value"]>(this.target, `/board/detail?${query}`, stop.signal)) {
-        if (stop.signal.aborted) return;
-        followed.value = value;
-        this.tui.requestRender();
-      }
-    } catch {
-      // Keep the board usable if only this stream fails.
-    }
-    if (stop.signal.aborted) return;
-    followed.unavailable = true;
-    this.tui.requestRender();
+    this.connection.select(this.detail());
   }
 
   /** What the right follows: the shown room's manager, session or sandbox, or the selected page. */
@@ -528,10 +472,6 @@ export class App implements Component {
 
   /** The followed stream, while it's still the selected one. */
   private live(): Followed | undefined {
-    return same(this.detail(), this.followed?.detail) ? this.followed : undefined;
+    return this.connection.live(this.detail());
   }
-}
-
-function same(a: Detail | undefined, b: Detail | undefined): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
 }
