@@ -50,6 +50,8 @@ export type Room = {
   conversation: number;
   /** The commit checked out in the repo when the room opened: where its branch starts. */
   base: string;
+  /** The branch checked out in the repo when the room opened, if one was: what its changes compare to. */
+  from?: string;
   /** Epoch ms. */
   createdAt: number;
   /** The last message in or out of the room, or its last use of the sandbox. */
@@ -110,18 +112,14 @@ export type Message = {
   at: number;
 };
 
-/** A room's sandbox, as the TUI shows it. */
-export type Sandbox = {
-  /** `room-3`. */
-  id: string;
-  room: number;
-  /** `board/room-3`. */
-  branch: string;
-  /** Absolute: the clone on the host, mounted at the same path in the VM. */
-  path: string;
-  /** Epoch ms. */
-  createdAt: number;
-};
+/** Lines added and removed, and files touched, as `git diff --shortstat` counts them. */
+export type Diff = { files: number; added: number; removed: number };
+
+/**
+ * A room's sandbox: `active` while its VM runs, `idle` with only its clone on disk, `removed` once the clone is gone
+ * and its work is on its branch in the repo. `diff` is the room's work against the branch it opened from.
+ */
+export type Sandbox = { room: number; status: "active" | "idle" | "removed"; diff?: Diff };
 
 /** An entry of a folder in a sandbox's clone; `files` counts what a folder holds at any depth. */
 export type FileEntry =
@@ -147,8 +145,11 @@ export type Board = {
   rooms: Room[];
   tasks: Task[];
   sessions: Session[];
+  /** Rooms that have or had a sandbox. */
   sandboxes: Sandbox[];
   pages: Page[];
+  /** Dollars spent by each room's manager (`manager-3`) and each session. */
+  costs: Record<string, number>;
   /** Sessions with a run under way, and rooms whose manager has one: `manager-3`. */
   busy: string[];
 };

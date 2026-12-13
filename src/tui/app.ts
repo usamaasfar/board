@@ -166,8 +166,15 @@ export class App implements Component {
   /** A room as a conversation, with a line for everyone in it at work. */
   private roomColumn(room: Room, followed: Followed | undefined, unavailable: boolean, focused: boolean) {
     const working = this.running(room);
+    const board = this.board;
+    const cost = [managerOf(room), ...this.people(room).map((s) => s.id)].reduce(
+      (sum, id) => sum + (board?.costs[id] ?? 0),
+      0,
+    );
     return roomDetail(
       room,
+      board?.sandboxes.find((sandbox) => sandbox.room === room.id),
+      cost,
       followed?.value as ConversationView | undefined,
       working,
       unavailable,

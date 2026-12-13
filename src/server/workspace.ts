@@ -8,6 +8,7 @@ import {
   Harness,
   type Submission,
   type Tx,
+  UsageDoc,
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
@@ -93,7 +94,8 @@ export class Workspace {
     );
     harness.resume();
     await workspace.forwardOpen();
-    void sandboxes.sweep((await workspace.state()).rooms);
+    const { rooms } = await workspace.state();
+    void sandboxes.sweep(rooms).then(() => Promise.all(rooms.map((room) => sandboxes.refresh(room))));
     return workspace;
   }
 
@@ -115,6 +117,7 @@ export class Workspace {
   async createRoom(message: string, title = message.split("\n")[0]?.trim().slice(0, 80) || "Untitled"): Promise<Room> {
     const { cwd, manager } = this.config;
     const base = (await git(cwd, "rev-parse", "HEAD")).trim();
+    const from = (await git(cwd, "branch", "--show-current")).trim() || undefined;
     const room = await this.harness.commit(async (tx) => {
       const state = await tx.doc(StateDoc);
       const conversation = await this.createConversation(tx, manager, [MANAGER]);
@@ -124,6 +127,7 @@ export class Workspace {
         title,
         conversation,
         base,
+        ...(from && { from }),
         createdAt: now,
         activeAt: now,
       });
@@ -416,8 +420,9 @@ export class Workspace {
     const state = await this.harness.watchDoc(StateDoc, context);
     if (!state) return;
     const graph = await this.harness.watchTaskGraph(context);
+    const shown = this.sandboxes.shown.watch();
     const { name, cwd, manager, agents, statuses, sandbox } = this.config;
-    for await (const _ of changes([state, graph], signal)) {
+    for await (const _ of changes([state, graph, shown], signal)) {
       const { rooms, tasks, sessions, pages } = state.value;
       const working = new Set(
         Object.values(graph.value.tasks).flatMap((task) => (task.background ? [] : [task.conversationId as number])),
@@ -435,16 +440,31 @@ export class Workspace {
         rooms,
         tasks,
         sessions,
-        sandboxes: this.sandboxes.made(rooms).map((room) => this.sandboxes.of(room)),
+        sandboxes: Object.values(shown.value),
         pages,
         busy,
+        costs: Object.fromEntries(
+          await Promise.all([
+            ...rooms.map(async (room) => [`manager-${room.id}`, await this.cost(room.conversation)] as const),
+            ...sessions.map(async (session) => [session.id, await this.cost(session.conversation)] as const),
+          ]),
+        ),
       };
     }
   }
 
   /** A folder or file in a room's sandbox now, then again after every change. */
   async watchSandbox(room: number, path: string, signal?: AbortSignal): Promise<AsyncGenerator<SandboxPath>> {
-    return watchPath(this.sandboxes.of(await this.room(room)).path, path, signal);
+    return watchPath(this.sandboxes.path(await this.room(room)), path, signal);
+  }
+
+  /** Dollars a conversation's model calls and tools have cost. */
+  private async cost(conversation: number): Promise<number> {
+    const usage = await this.harness.snapshot(UsageDoc, conversation as ConversationId, context);
+    return [...Object.values(usage?.models ?? {}), ...Object.values(usage?.tools ?? {})].reduce(
+      (sum, { cost }) => sum + cost.total,
+      0,
+    );
   }
 
   /** A room's manager or a session's conversation, by its id: `manager-3` or `engineer-1`. */

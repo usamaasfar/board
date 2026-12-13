@@ -4,9 +4,10 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { SandboxNotFoundError, Sandbox as Vm } from "microsandbox";
 import type { Config } from "../config.ts";
-import type { Room, Sandbox } from "../types.ts";
+import type { Diff, Room, Sandbox } from "../types.ts";
 import { BoardError } from "./errors.ts";
-import { clone, git, isAncestor } from "./git.ts";
+import { clone, git, isAncestor, isBranch } from "./git.ts";
+import { Live } from "./live.ts";
 import { SandboxEnv } from "./sandbox-env.ts";
 
 /** A VM with no command for this long stops; the next command starts it again. */
@@ -19,6 +20,10 @@ const KEEP_MS = 14 * 24 * 60 * 60 * 1000;
  * Made on first use, with the setup run once; stopped when idle; given back when the room goes unused for 14 days.
  */
 export class Sandboxes {
+  /** Each room's sandbox as the TUI shows it; rooms that never had one aren't in it. */
+  readonly shown = new Live<Record<number, Sandbox>>({});
+  private readonly running = new Set<number>();
+  private readonly refreshing = new Map<number, Promise<void>>();
   private readonly ready = new Map<number, Promise<void>>();
   private readonly prefix: string;
 
@@ -42,20 +47,16 @@ export class Sandboxes {
     return this.boot(room);
   }
 
-  /** The room's sandbox, as the TUI shows it. */
-  of(room: Room): Sandbox {
-    return {
-      id: `room-${room.id}`,
-      room: room.id,
-      branch: this.branch(room),
-      path: this.path(room),
-      createdAt: room.createdAt,
-    };
-  }
-
-  /** The rooms whose sandbox exists now. */
-  made(rooms: Room[]): Room[] {
-    return rooms.filter((room) => existsSync(this.marker(room)));
+  /**
+   * Works out the room's sandbox again: its status, and its work against the branch it opened from. Called when that
+   * work may have changed, never on a timer; one room's refreshes run in turn.
+   */
+  refresh(room: Room): Promise<void> {
+    const next = (this.refreshing.get(room.id) ?? Promise.resolve())
+      .then(async () => this.show(room, await this.diff(room)))
+      .catch((error) => console.error(`#${room.id}'s sandbox: ${error instanceof Error ? error.message : error}`));
+    this.refreshing.set(room.id, next);
+    return next;
   }
 
   /** Brings the room's work to its branch in the repo, committed when it wasn't, and gives back its clone and VM. */
@@ -66,6 +67,7 @@ export class Sandboxes {
       await this.fetch(room, this.branch(room));
     }
     await this.remove(room);
+    await this.refresh(room);
     return made;
   }
 
@@ -74,7 +76,8 @@ export class Sandboxes {
    * when it wasn't; a sandbox whose work the repo can't take (its branch checked out there, or moved on) stays.
    */
   async sweep(rooms: Room[]): Promise<void> {
-    for (const room of this.made(rooms).filter((room) => Date.now() - room.activeAt > KEEP_MS)) {
+    const unused = rooms.filter((room) => existsSync(this.marker(room)) && Date.now() - room.activeAt > KEEP_MS);
+    for (const room of unused) {
       try {
         await this.close(room);
       } catch (error) {
@@ -106,10 +109,7 @@ export class Sandboxes {
     await mkdir(path, { recursive: true });
     // Work kept in the repo when the room's last sandbox went is where the new one starts. A branch without the
     // room's base is another room's, from a workspace whose data went.
-    const kept = await git(cwd, "rev-parse", "--verify", "--quiet", branch).then(
-      () => true,
-      () => false,
-    );
+    const kept = await isBranch(cwd, branch);
     if (kept && !(await isAncestor(cwd, room.base, branch)))
       throw new BoardError(
         `${branch} in the repo isn't from #${room.id}: it doesn't contain the commit the room opened on. Rename or delete that branch.`,
@@ -129,6 +129,7 @@ export class Sandboxes {
         `The sandbox image ${sandbox.image} has no git. Use an image with git, or install it in sandbox.setup.`,
       );
     await writeFile(this.marker(room), "");
+    await this.refresh(room);
   }
 
   private async boot(room: Room): Promise<Vm> {
@@ -144,6 +145,7 @@ export class Sandboxes {
       .workdir(path)
       .idleTimeoutSeconds(IDLE_SECONDS)
       .connectOrCreate();
+    this.follow(room, vm);
     return vm;
   }
 
@@ -164,6 +166,7 @@ export class Sandboxes {
     const range = `${before || room.base}..${ref}`;
     const commits = (await git(cwd, "log", "--oneline", range)).trim();
     const files = (await git(cwd, "diff", "--name-status", range)).trim();
+    await this.refresh(room);
     return `${branch}, new:\n${commits}${files ? `\n\nFiles:\n${files}` : ""}`;
   }
 
@@ -196,6 +199,7 @@ export class Sandboxes {
       }
       const destination = (await run("branch", "--show-current")).trim() || "detached HEAD";
       const head = (await run("log", "-1", "--format=%H %s")).trim();
+      await this.refresh(room);
       const files = (await run("diff", "--stat=80,50,20", before, "HEAD")).trim();
       return { commits, conflicts: [], summary: `Sandbox ${destination}: ${head}${files ? `\n\n${files}` : ""}` };
     } finally {
@@ -251,7 +255,46 @@ export class Sandboxes {
     this.ready.delete(room.id);
   }
 
-  private path = (room: Room) => join(this.dir, `room-${room.id}`);
+  private show(room: Room, diff: Diff | undefined): void {
+    const status = this.running.has(room.id) ? "active" : existsSync(this.marker(room)) ? "idle" : "removed";
+    const { [room.id]: _, ...rest } = this.shown.value;
+    // A room that never had a sandbox has no work anywhere: nothing to show.
+    this.shown.set(diff || status === "active" ? { ...rest, [room.id]: { room: room.id, status, diff } } : rest);
+  }
+
+  /**
+   * The room's work against the branch it opened from (the commit it opened on, when that's gone or there was none),
+   * from where they diverged, as a pull request counts it: in its clone, with what isn't committed yet; else on its
+   * branch in the repo.
+   */
+  private async diff(room: Room): Promise<Diff | undefined> {
+    const { cwd } = this.config;
+    const clone = existsSync(this.marker(room));
+    const branch = this.branch(room);
+    if (!clone && !(await isBranch(cwd, branch))) return undefined;
+    // The clone's origin is the repo: fetching it is local and cheap.
+    if (clone) await git(this.path(room), "fetch", "--quiet", "origin");
+    const from = room.from && (await isBranch(cwd, room.from)) ? room.from : undefined;
+    const stat = clone
+      ? await git(this.path(room), "diff", "--shortstat", "--merge-base", from ? `origin/${from}` : room.base)
+      : await git(cwd, "diff", "--shortstat", "--merge-base", from ?? room.base, branch);
+    const count = (word: string) => Number(stat.match(new RegExp(`(\\d+) ${word}`))?.[1] ?? 0);
+    return { files: count("file"), added: count("insertion"), removed: count("deletion") };
+  }
+
+  /** Marks the room's VM active until it stops, by idleness or anything else. */
+  private follow(room: Room, vm: Vm): void {
+    if (this.running.has(room.id)) return;
+    this.running.add(room.id);
+    this.show(room, this.shown.value[room.id]?.diff);
+    void vm.waitUntilStopped().finally(() => {
+      this.running.delete(room.id);
+      this.show(room, this.shown.value[room.id]?.diff);
+    });
+  }
+
+  /** The room's clone: on the host, and at the same path in its VM. */
+  readonly path = (room: Room) => join(this.dir, `room-${room.id}`);
   private marker = (room: Room) => join(this.dir, `room-${room.id}.ready`);
   private branch = (room: Room) => `board/room-${room.id}`;
   private name = (room: Room) => `${this.prefix}-room-${room.id}`;

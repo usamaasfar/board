@@ -1,4 +1,4 @@
-import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool, GenerationTask, hook, section } from "@earendil-works/pi-durable";
 import { obj, opt, str } from "@earendil-works/pi-schema";
 import { pagesUnder } from "../../pages.ts";
 import type { Workspace } from "../workspace.ts";
@@ -6,7 +6,8 @@ import { text } from "./text.ts";
 
 /**
  * What every manager and session runs with: who it is, its instructions from pages (read again on every request, so an
- * edit reaches everyone at once), and reading pages.
+ * edit reaches everyone at once), and reading pages. After each run, its room's sandbox is worked out again: the run may
+ * have changed the room's work.
  */
 export function agentExtension(workspace: () => Workspace) {
   return defineExtension({
@@ -77,6 +78,15 @@ export function agentExtension(workspace: () => Workspace) {
           return text(
             `${page.path}  edited by ${page.editedBy}, ${new Date(page.editedAt).toLocaleString()}\n\n${body}`,
           );
+        },
+      }),
+    ],
+    hooks: [
+      hook(GenerationTask, {
+        afterRun: async (_run, { conversationId }) => {
+          const found = await workspace().whoIs(conversationId);
+          if (found) void workspace().sandboxes.refresh(found.room);
+          return undefined;
         },
       }),
     ],

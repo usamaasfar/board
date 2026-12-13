@@ -2,7 +2,7 @@ import { Markdown, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui
 import type { ConversationView } from "../../contract.ts";
 import { theme } from "../../theme.ts";
 import { roomMessage } from "../../transcript.ts";
-import type { Message, Room } from "../../types.ts";
+import type { Message, Room, Sandbox } from "../../types.ts";
 import { type Column, detailColumn, type Scroll } from "../frame.ts";
 import { author, MUTED_OPEN, messageTheme, spinner, textStyles } from "../style.ts";
 import { ago, clock, dayLabel, sameDay, spread } from "../text.ts";
@@ -27,11 +27,13 @@ export function roomList(rooms: Room[], running: (room: Room) => number, selecte
 }
 
 /**
- * A room as a conversation, live, under its number: what the coding agent and the sessions sent its manager, and the
+ * A room as a conversation, live, under its header: what the coding agent and the sessions sent its manager, and the
  * manager's answers; then a line for each one at work.
  */
 export function roomDetail(
   room: Room,
+  sandbox: Sandbox | undefined,
+  cost: number,
   view: ConversationView | undefined,
   working: string[],
   unavailable: boolean,
@@ -41,7 +43,7 @@ export function roomDetail(
   return detailColumn(scroll, focused, (width) => {
     const messages = view?.entries.flatMap((entry) => messageOf(entry) ?? []);
     return {
-      head: [spread(theme.strong(`#${room.id} ${room.title}`), theme.dim(`board/room-${room.id}`), width), ""],
+      head: [spread(theme.strong(`#${room.id} ${room.title}`), roomStatus(sandbox, cost), width), ""],
       body: (w) => [
         ...(messages ? conversation(messages, w) : [theme.dim("Loading…")]),
         ...(working.length ? [""] : []),
@@ -50,6 +52,23 @@ export function roomDetail(
       ],
     };
   });
+}
+
+/** The room's sandbox, its work against the branch it opened from, and what the room has cost. */
+function roomStatus(sandbox: Sandbox | undefined, cost: number): string {
+  const parts: string[] = [];
+  if (sandbox) {
+    const mark = { active: theme.green("●"), idle: theme.dim("○"), removed: theme.dim("◌") }[sandbox.status];
+    parts.push(`${mark} ${theme.muted(sandbox.status)}`);
+    const diff = sandbox.diff;
+    if (diff?.files)
+      parts.push(
+        `${theme.green(`+${diff.added}`)} ${theme.red(`−${diff.removed}`)} ${theme.dim(`· ${diff.files} ${diff.files === 1 ? "file" : "files"}`)}`,
+      );
+    else if (diff) parts.push(theme.dim("no changes"));
+  }
+  parts.push(theme.muted(`$${cost.toFixed(2)}`));
+  return parts.join("   ");
 }
 
 /**

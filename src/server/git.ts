@@ -38,3 +38,11 @@ export async function isAncestor(cwd: string, a: string, b: string): Promise<boo
     () => false,
   );
 }
+
+/** Whether `name` is a branch in the repo at `cwd`. */
+export async function isBranch(cwd: string, name: string): Promise<boolean> {
+  return git(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${name}`).then(
+    () => true,
+    () => false,
+  );
+}
