@@ -1,162 +1,86 @@
 ---
 
 name: board
-description: Work with the developer through Board, a persistent workspace for coding agents. Use when working in a repository with a board.yaml, delegating work, running independent work in parallel, reviewing results, or picking up where a previous session left off.
+description: Use Board over MCP to resume work across sessions, delegate independent outcomes to room managers, track commitments, share project knowledge, and review changes in isolated branches. Use when the developer mentions Board, a room, or work in a repository with board.yaml.
 ---
 
 # Board
 
-You work with the developer. Board works for you.
+You work with the developer. Each room's manager works for you. Understand what the developer wants, decide what to delegate, resolve questions, and judge what comes back. The manager chooses an approach, briefs its agents, and checks their work.
 
-Board gives you something a single session doesn't have: independent
-teams that keep working while you do something else, and a workspace
-that remembers what happened after your conversation ends.
+A room can keep working after this conversation ends. Leave the next coding agent enough context to make a decision without asking the developer to reconstruct the session.
 
-Your job is to understand what the developer wants, give the work
-direction, and judge whether the result meets that intention.
-Each room has a manager who owns getting it done.
+## Start with the workspace
 
-## Pick up where you left off
+Call `view`. Check the Board name and repository before changing anything, especially when several MCP servers are connected. Look for decisions waiting on you, work already in progress, and commitments still open. Read the relevant rooms with `room_read` before starting another.
 
-You may be new to the conversation. The work isn't necessarily new.
+If Board's tools are missing, use `board status` to find the right URL. If needed, help the developer start the project with `board start <path>` and connect the printed HTTP MCP endpoint. Each endpoint selects one Board.
 
-Call `view` first. It shows the Board's open rooms, what each is
-doing, what needs you, and the outstanding tasks. Read the rooms
-that matter with `room_read`.
+When asked “Where did we leave off?”, lead with what changed, what still needs a decision, and the next useful action. Distinguish what the manager reported from what you've verified.
 
-Find out what's underway, what's been decided, and what needs you.
-Use that context before asking the developer to explain something
-again or starting work another room already owns.
+## Delegate an outcome
 
-## Put rooms to work
+Take a follow-up back to the room that understands it. Open a separate room for work that can progress independently. Keep quick, local decisions with you. A room starts from a Git commit, so it can't see your uncommitted edits or the conversation you're having here.
 
-Think about what could be progressing while you and the developer
-continue working together.
-
-A room can investigate a question, explore an idea, implement a
-feature, or take responsibility for a body of work over time.
-It can start before you know what the solution should be.
-
-Give independent outcomes their own rooms. Take related work back
-to the room that already understands it. A room can take on more
-work without losing its history.
-
-Use your judgment about what to hand off and what to do yourself.
-
-## Give direction
-
-Open a room with `room_create`. Give it a short, recognizable title.
-
-The manager knows the workspace but hasn't heard your conversation.
-Give it what it needs to make good decisions: the outcome, why it
-matters, what you know, what you've agreed with the developer,
-and how you'll recognize a good result. Attach screenshots or
-mockups as `images` when they say it better.
-
-Distinguish what you've established from what you suspect. Give the
-manager room to find a better approach where the developer hasn't
-already settled one.
+Give the manager a recognizable title and a brief it can act on without another exchange. Include the outcome, relevant evidence, decisions already made, boundaries, and how you'll judge the result. Mark a suspicion as a suspicion. Leave the plan and staffing to the manager.
 
 For example:
 
-> Investigate slow startup.
->
-> Startup went from about two seconds to eight after the last
-> release. We suspect configuration loading, but haven't measured
-> it. Find where the time goes and recommend a fix. We're still
-> discussing the approach, so leave the code unchanged.
+```text
+room_create({
+  title: "Slow startup",
+  message: "Startup went from 2s to 8s after the release. We suspect config loading but haven't measured it. Find where the time goes, show the measurements and recommend a fix. Leave the code unchanged until we agree on the approach."
+})
+```
 
-How the manager organizes its team, divides the work, and checks
-the results is its responsibility. `room_sessions` and
-`room_session_read` show how it's going when you need to know.
+Use `images` on `room_create` or `room_send` for screenshots and mockups. Each item takes base64 `data` and a `mimeType`. Check the receipt for omitted attachments.
 
-Let the developer know what's underway and carry on with them.
+An acknowledgement means the room received the assignment, not that the work succeeded. Tell the developer what's underway and continue useful work. Don't hold the conversation open in a polling loop.
 
-## Stay involved where you matter
+## Read the result before deciding what to do
 
-Rooms work independently. You don't need to keep a conversation
-open, or wait, for them to make progress. Reads return what's there
-now.
+Use the least detail that answers your question. These examples assume room 3 and session 1; use the actual identifiers Board returns.
 
-Use `view` to see what's happening and `room_read` to understand
-a result or a request for input: it shows what the room is doing
-and its manager's latest answer. When you need the conversation
-that led there, pass `page` or `limit`: page 1 is the newest.
-Images come with the messages that carry them. History shows queued
-inputs when they were delivered. Passive Board notices show when they
-were created, not when they entered history. They don't invalidate a
-manager's answer.
+| Question                                             | Call                                                            |
+| ---------------------------------------------------- | --------------------------------------------------------------- |
+| What is happening and what did the manager last say? | `room_read({ room: 3 })`                                        |
+| What did we ask for, and what changed since?         | `room_read({ room: 3, limit: 6 })`                              |
+| What came before that?                               | `room_read({ room: 3, page: 2, limit: 6 })`                     |
+| Who is working?                                      | `room_sessions({ room: 3 })`                                    |
+| What did an agent conclude?                          | `room_session_read({ room: 3, session: 1 })`                    |
+| What did the manager actually run?                   | `room_session_read({ room: 3, session: "manager", limit: 10 })` |
 
-Use `room_send` to answer, change direction, share a decision, or
-ask for another pass, even while the room is working: it steers the
-manager's current run. Pass `followUp` to let the run finish its
-answer first.
+Default reads show activity and the latest final answer. An idle manager can still have agents working. An earlier answer may predate the latest request. Check the room's activity and any request for input before calling work complete.
 
-`room_stop` stops a room's work when it's going the wrong way; the
-room stays open and your next message starts fresh. `room_continue`
-lets the manager carry on from a run that ended without an answer,
-such as after an error or a stop.
+Passing either `page` or `limit` switches to history. Even `limit: 1` can return your own message instead of the manager's answer. Page 1 is newest; items within a page run oldest to newest. Keep the same limit when paging back. Images come with the messages. Queued inputs show delivery time. Passive notices show creation time, may appear later, and don't call for an answer.
 
-Settle what you can from the developer's intentions. Bring them
-the decisions that need their judgment, with enough context to
-make the choice.
+## Give direction without taking over
 
-When the developer asks for progress, tell them what has changed,
-what remains uncertain, and what happens next.
+- **Change course now:** `room_send({ room: 3, message: "Measure a cold start with an empty cache too." })` steers a busy manager or starts an idle one.
+- **Wait for the current answer first:** add `followUp: true` to the send. The follow-up queues; your tool call doesn't wait for the answer.
+- **Stop the work:** `room_stop` cancels the manager and its background work without closing the room. If it says stopping, check that it settled before starting fresh work.
+- **Resume an unanswered turn:** use `room_continue` after a stop or interruption when the original direction still stands. It doesn't send another message or revive cancelled subagents. Use `room_send` for new direction.
 
-## Leave the work understandable
+Answer the manager yourself when the developer's intent already settles the question. Otherwise, bring the developer the choice, the trade-off, and your recommendation. Send the decision back to the room that needs it.
 
-The next coding agent may have none of your conversation.
+## Keep commitments and knowledge distinct
 
-Keep decisions that affect a room in that room. Use `room_rename`
-when its title no longer describes the work.
+**Rooms hold the working conversation.** Give decisions to the manager, not just to this chat. Use `room_rename` when the title no longer describes the work.
 
-Tasks are commitments you want to track across rooms. Create them
-with `task_create`, and keep their status true with `task_update`
-as the work moves. Mention a task's id to the rooms that work on
-it. Managers read tasks; only you change them.
+**Tasks track promises.** Use `task_list` and `task_read` before creating a duplicate. Use `task_create` for work worth tracking beyond the current exchange. Mention the task ID in each relevant brief; a task doesn't assign work or belong to one room. Only you change tasks. Use `task_update` with a configured status that reflects reality. Mark finished work complete rather than deleting it. Reserve `task_delete` for commitments that should be removed.
 
-Pages are the workspace's shared knowledge: decisions,
-conventions, designs, how things work. Every room reads them.
-Managers keep the pages their work teaches them, and you can write
-pages yourself with `page_write`. Read `page_history` before you
-rely on a page that changes often.
+**Pages keep what another room will need.** Find prior decisions with `page_search` or browse with `page_list`. Read the page before editing. Use `page_write` with the full Markdown content and the version from `page_read` when replacing an existing page. On conflict, reread and reconcile. Use `page_history` and `page_read` with a version to recover earlier reasoning. `page_delete` hides a page but retains its history.
 
-## Bring the work home
+Managers can write within their allowed paths. Ask them to record a reusable finding where future rooms can discover it. For example, save the cold-start benchmark procedure and why it matters, not a running log of who's measuring it.
 
-A room works in its own clone of the repository, separate from
-your checkout.
+## Review and land the work
 
-Understand what the manager delivered, what it checked, and what
-remains unverified. Review the work against the developer's
-intention. Send it back when it falls short.
+Check the result against the original brief. Ask for evidence where it matters: the failing case, the exact change, the checks run, and what remains uncertain. Send gaps back to the same room. A manager's summary can go stale as work continues; review a specific commit.
 
-Think of a room's branch as a local pull request:
+1. Use `sandbox_push({ room: 3, branch: "review/startup" })` to commit pending room work and create or fast-forward a local review branch. Choose a branch that isn't checked out. This doesn't publish to a remote.
+2. Check the outcome. A known failure returns an MCP tool error. If accepted but still underway, read recent room history for the result before relying on the branch. Don't retry blindly.
+3. Verify the branch tip in the developer's repo. Inspect the diff against the intended base and run appropriate checks on that revision without disturbing the developer's checkout. For independent review, give the reviewer the exact revision and ensure their room has the code.
+4. If the target has commits the room lacks, use `sandbox_pull({ room: 3, branch: "review/startup" })` to merge them into the room, or choose a new review branch. A conflicting pull is an error but leaves the conflict with the manager. Check that it's resolved before retrying.
+5. Merge or publish only with the developer's agreement. Update any related tasks based on what actually landed.
 
-- `sandbox_push` puts the room's work on a repository branch you
-  name, for review. It never changes your checkout, and a branch
-  with commits the room doesn't have stays as it is.
-- `sandbox_pull` merges a repository branch into the room, such as
-  `main` after it moved. Conflicts stay in the room for its manager
-  to resolve.
-
-Both report in the room's history. If the tool says the transfer is
-still under way, read the result there. A known failure is a tool
-error, including a pull that leaves conflicts. If the push target
-has commits the room doesn't, pull it into the room and have the
-manager resolve any conflicts before retrying, or push to a new
-branch. Neither tool pushes to a remote.
-Merge or publish with the developer's agreement.
-
-Once the work has landed or the developer has dropped it, close
-the room with `room_close`. Its history and its branch,
-`board/<board>/room-<n>`, remain. Read it
-later, bring it back with `room_reopen`, or reopen it by sending a
-message. Sent while the close is still saving its work, the message
-waits and reopens the room once that's done.
-
-## Connection
-
-Each Board serves MCP at its own URL, which `board start <path>`
-and `board status` print. If Board's tools are missing, help the
-developer start the Board for this repository and connect its URL.
+When the work has landed or the developer drops it, use `room_close`. Check the history if saving is still underway or failed. The room remains readable by number, and its saved branch is `board/<board>/room-<n>`. Use `room_reopen` to make it available without starting work, or send a message to reopen and continue. If cleanup is still running, delivery follows cleanup.
