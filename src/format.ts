@@ -1,51 +1,19 @@
-/** Plain-text forms of board objects, shared by the CLI and the agents' board tools. */
-import type { Message, Page, Task, Thread } from "./contract/index.ts";
-import type { PageNode } from "./pages.ts";
+/** Times as people and agents write them, shared by the server, the CLI and the TUI. */
 
-export function taskLine(task: Task): string {
-  const labels = task.labels.length ? `  {${task.labels.join(", ")}}` : "";
-  const assignees = task.assignees.length ? `  → ${task.assignees.join(", ")}` : "";
-  return `${task.id}  [${task.status}]${labels}  ${task.title}${assignees}`;
+const UNIT = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 };
+
+/** The time `age` ago (`30s`, `5m`, `2h`, `3d`, `2w`), in epoch ms. */
+export function timeOf(age: string): number {
+  const match = age.match(/^(\d+)([smhdw])$/);
+  if (!match) throw new Error(`"${age}" isn't an age. Use 30s, 5m, 2h, 3d, 2w.`);
+  return Date.now() - Number(match[1]) * UNIT[match[2] as keyof typeof UNIT];
 }
 
-/** A task in full. */
-export function taskCard(task: Task): string {
-  const lines = [
-    `${task.id}  ${task.title}`,
-    `status     ${task.status}`,
-    `labels     ${task.labels.join(", ") || "(none)"}`,
-    `assignees  ${task.assignees.join(", ") || "nobody"}`,
-  ];
-  return [...lines, ...(task.description ? ["", task.description] : [])].join("\n");
-}
-
-/** `api/23`. */
-export function address(thread: Thread): string {
-  return `${thread.channel}/${thread.id}`;
-}
-
-export function threadLine(thread: Thread): string {
-  return `${address(thread)}  ${thread.messages} msg  ${thread.preview}`;
-}
-
-/** A page in a list of one level: `design  Design  3 under`. */
-export function nodeLine(node: PageNode): string {
-  return [node.path, node.page ? node.title : "", node.below ? `${node.below} under` : ""].filter(Boolean).join("  ");
-}
-
-export function pageLine(page: Page): string {
-  return `${page.path}  ${page.title}  ${new Date(page.editedAt).toLocaleString()}`;
-}
-
-export function messageText(message: Message): string {
-  return `${message.author}  ${new Date(message.at).toLocaleString()}\n${message.text}`;
-}
-
-/** Whether every word of `query` is in `text`, in any case and order: the board's search. */
-export function matches(text: string, query: string): boolean {
-  const haystack = text.toLowerCase();
-  return query
-    .toLowerCase()
-    .split(/\s+/)
-    .every((word) => haystack.includes(word));
+/** How long ago, compactly: `now`, `5m`, `3h`, `2d`. */
+export function ago(time: number): string {
+  const minutes = Math.floor((Date.now() - time) / 60_000);
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }

@@ -8,7 +8,8 @@
     "board": "src/main.ts"
   },
   "scripts": {
-    "board": "BOARD_HOME=${BOARD_HOME:-.board} BOARD_FILE=${BOARD_FILE:-board-dev.yaml} bun src/main.ts",
+    "board": "BOARD_HOME=${BOARD_HOME:-.board} BOARD_PORT=${BOARD_PORT:-7374} BOARD_FILE=${BOARD_FILE:-board-dev.yaml} bun src/main.ts",
+    "dev": "bun run board open",
     "typecheck": "bun check",
     "format": "biome check --write --files-ignore-unknown=true .",
     "format:check": "biome check --files-ignore-unknown=true .",
@@ -22,6 +23,7 @@
     "@earendil-works/pi-mcp": "1.8.0",
     "@earendil-works/pi-schema": "1.8.0",
     "@earendil-works/pi-tui": "1.8.0",
+    "@modelcontextprotocol/server": "2.5.0",
     "@orpc/client": "2.0.0-beta.55",
     "@orpc/contract": "2.0.0-beta.55",
     "@orpc/server": "2.0.0-beta.55",

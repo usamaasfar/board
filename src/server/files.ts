@@ -1,7 +1,7 @@
 import { watch } from "node:fs";
 import { lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { FileEntry, SandboxPath } from "../contract/index.ts";
+import type { FileEntry, SandboxPath } from "../types.ts";
 import { BoardError } from "./errors.ts";
 import { git } from "./git.ts";
 

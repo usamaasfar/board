@@ -13,8 +13,6 @@ import type { McpServer } from "../../config.ts";
 /** The extension of an MCP server, named like its tools' prefix: `mcp__context7`. */
 export const mcpExtensionName = (server: string) => mcpNamespace(server);
 
-export const isMcpExtension = (extension: Extension) => extension.name.startsWith("mcp__");
-
 /** An MCP server's tools, named `mcp__<server>__<tool>` and called over `client`. */
 export async function mcpExtension(server: McpServer, client: McpClient): Promise<Extension> {
   const tools = await client.listTools();

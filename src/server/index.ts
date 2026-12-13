@@ -1,163 +1,130 @@
-import { mkdir, realpath, rm } from "node:fs/promises";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { createRegistry, Harness } from "@earendil-works/pi-durable";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { createCodingTools } from "@earendil-works/pi-durable/tools";
-import type { McpClient } from "@earendil-works/pi-mcp";
-import { ORPCError } from "@orpc/server";
+import { mkdir } from "node:fs/promises";
+import {
+  hostHeaderValidationResponse,
+  localhostAllowedHostnames,
+  localhostAllowedOrigins,
+  originValidationResponse,
+} from "@modelcontextprotocol/server";
+import { implement, ORPCError } from "@orpc/server";
 import { RPCHandler } from "@orpc/server/fetch";
-import { type Config, ConfigError, loadConfig, loadEnv, type McpServer } from "../config.ts";
-import { connectMcp } from "../mcp.ts";
-import { loadModels, modelProblems } from "../models.ts";
-import { SKILLS_EXTENSION } from "../pages.ts";
-import { home } from "../paths.ts";
-import { Board } from "./board.ts";
+import { loadConfig, loadEnv } from "../config.ts";
+import { contract } from "../contract.ts";
+import { home, server } from "../paths.ts";
+import { readWorkspaces, writeWorkspaces } from "../workspaces.ts";
 import { BoardError } from "./errors.ts";
-import { boardExtension } from "./extensions/board.ts";
-import { isMcpExtension, mcpExtension } from "./extensions/mcp.ts";
-import { pageTools } from "./extensions/pages.ts";
-import { skillTools } from "./extensions/skills.ts";
-import { taskTools } from "./extensions/tasks.ts";
-import { threadTools } from "./extensions/threads.ts";
-import { Live } from "./live.ts";
 import { lock } from "./lock.ts";
-import { router } from "./router.ts";
-import { Vms } from "./sandbox.ts";
-import { SandboxEnv } from "./sandbox-env.ts";
-import { claim } from "./storage.ts";
+import { mcpHandler } from "./mcp.ts";
+import { Workspace } from "./workspace.ts";
 
 /**
- * Runs the board of `file` until the process is told to stop. One server runs per machine. It never asks for anything:
- * `board start` signs in first, and the server exits with every problem it finds instead.
+ * Runs board's one server on this machine until it's told to stop: every open workspace, the MCP endpoint coding
+ * agents use (`/mcp`), and the API of the CLI and the TUI (`/rpc`), on 127.0.0.1 only. Workspaces that were open when
+ * it last stopped open again.
  */
-export async function serve(file: string): Promise<void> {
-  const context = BACKGROUND_CONTEXT;
-  const config = await loadConfig(file);
-  const models = loadModels();
-  const registry = createRegistry();
-  const clients = new Map<string, { url: string; client: McpClient }>();
-
-  /** Connects the MCP servers not connected yet (or at a new URL) and installs their tools. Returns what failed. */
-  const connect = async (servers: McpServer[]) => {
-    const problems: string[] = [];
-    for (const server of servers) {
-      if (clients.get(server.name)?.url === server.url) continue;
-      try {
-        const client = await connectMcp(server);
-        registry.install(await mcpExtension(server, client));
-        await clients.get(server.name)?.client.close();
-        clients.set(server.name, { url: server.url, client });
-      } catch (error) {
-        problems.push(`${server.name}: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    }
-    return problems;
-  };
-  /** What keeps `config` from running here: its models' sign-ins and its MCP servers. */
-  const check = async (config: Config) => {
-    loadEnv(config);
-    return [...(await modelProblems(models, config.agents)), ...(await connect(config.mcp))];
-  };
-
-  const problems = await check(config);
-  if (problems.length) throw new Error(problems.join("\n"));
-
+export async function serve(): Promise<void> {
   await mkdir(home.dir, { recursive: true, mode: 0o700 });
   if (!(await lock(home.pid))) throw new Error("A board server already runs on this machine.");
-  const data = await claim(config);
-  await Bun.write(home.current, JSON.stringify({ name: config.name, file: config.file }));
 
-  registry.install(createCodingTools());
-  const live = new Live(config);
-  const vms = new Vms(data.dir, () => live.value.templates);
-  // Set before the Harness resumes, which is before any run asks for an environment.
-  let opened: Board | undefined;
-  const harness = await Harness.open(
-    await openNodeSqliteStorage(data.database),
-    {
-      models,
-      registry,
-      // Sessions get MCP and skill tools only as their agent lists them (`Board.createSession`).
-      settings: () => ({
-        extensions: registry
-          .snapshot()
-          .installed()
-          .filter((extension) => !isMcpExtension(extension) && extension.name !== SKILLS_EXTENSION),
-      }),
-      // A session's sandbox; sessions without one have no coding tools.
-      env: async ({ conversationId }) => {
-        const sandbox = await opened?.sandboxOf(conversationId);
-        return sandbox && new SandboxEnv(sandbox, () => vms.vm(sandbox));
-      },
-      onReport: (report) => console.error(`[${report.kind}]`, report.error),
-    },
-    context,
-  );
-  // A storage error ends the Harness; exit, and the next `board start` starts a fresh server.
-  void harness.closed.then((end) => end.kind === "failed" && process.exit(1));
-  const board = await Board.open(harness, live, vms, context);
-  opened = board;
-  if (data.moved) {
-    // The clones moved, so their VMs, which mount them where they were, go; the next command starts new ones.
-    const old = new Vms(config.root, () => []);
-    for (const sandbox of await board.moveSandboxes(await realpath(data.sandboxes))) await old.remove(sandbox);
-    console.error(`Moved this board's data from ${data.moved} to ${data.dir}.`);
-  }
-  registry.install(boardExtension(board));
-  registry.install(taskTools(board));
-  registry.install(threadTools(board));
-  registry.install(pageTools(board));
-  registry.install(skillTools(board));
-  harness.resume();
+  const open = new Map<string, Workspace>();
+  /** Opens or closes workspaces one at a time, and records which are open. */
+  let queue: Promise<unknown> = Promise.resolve();
+  const serially = <T>(work: () => Promise<T>) => {
+    const run = queue.then(work);
+    queue = run.catch(() => {});
+    return run;
+  };
+  const record = async (name: string, file: string, isOpen: boolean) =>
+    writeWorkspaces({ ...(await readWorkspaces()), [name]: { file, open: isOpen } });
 
-  // `board reload`: `board.yaml` read again and used from now on; any problem leaves the board as it was.
-  const reload = async () => {
-    const unchanged = (problems: string[]) =>
-      new BoardError([...problems, "Nothing changed: the board runs on its old board.yaml."].join("\n"));
-    const next = await loadConfig(live.value.file).catch((error) => {
-      throw error instanceof ConfigError ? unchanged(error.problems) : error;
+  const openFile = (file: string) =>
+    serially(async () => {
+      const config = await loadConfig(file);
+      loadEnv(config);
+      const known = (await readWorkspaces())[config.name];
+      if (known && known.file !== config.file)
+        throw new BoardError(`The workspace "${config.name}" is ${known.file}. Rename one of them in board.yaml.`);
+      if (!open.has(config.name)) open.set(config.name, await Workspace.open(config));
+      await record(config.name, config.file, true);
+      return config.name;
     });
-    // The name says where its data is: renaming is moving `boards/<name>`, with the board stopped.
-    if (next.name !== live.value.name) throw unchanged([`name: a running board keeps its name (${live.value.name}).`]);
-    const problems = await check(next);
-    if (problems.length) throw unchanged(problems);
-    live.set(next);
-    return next.name;
+  const stop = (name: string) =>
+    serially(async () => {
+      const workspace = open.get(name);
+      if (!workspace) throw new BoardError(`No workspace "${name}" is open.`);
+      open.delete(name);
+      await workspace.close();
+      await record(name, workspace.config.file, false);
+    });
+  const find = (name: string) => {
+    const workspace = open.get(name);
+    if (!workspace) throw new BoardError(`No workspace "${name}" is open.`);
+    return workspace;
   };
 
-  const handler = new RPCHandler(router(board, reload), {
-    interceptors: [
-      async ({ next }) => {
-        try {
-          return await next();
-        } catch (error) {
-          if (error instanceof BoardError) throw new ORPCError("BAD_REQUEST", { message: error.message });
-          console.error(error);
-          throw error;
-        }
-      },
-    ],
-  });
+  for (const [name, { file, open: wasOpen }] of Object.entries(await readWorkspaces()))
+    if (wasOpen) await openFile(file).catch((error) => console.error(`${name} didn't open: ${error.message}`));
 
-  await rm(home.socket, { force: true });
-  // Watches stay open for as long as the client follows them: `idleTimeout: 0`. Bun honors it on unix sockets too,
-  // though its types allow it only with a port.
-  // @ts-expect-error
-  const server = Bun.serve({
-    unix: home.socket,
+  const os = implement(contract);
+  const rpc = new RPCHandler(
+    os.router({
+      list: os.list.handler(async () =>
+        Object.entries(await readWorkspaces()).map(([name, { file }]) => ({ name, file, open: open.has(name) })),
+      ),
+      open: os.open.handler(({ input }) => openFile(input.file)),
+      stop: os.stop.handler(({ input }) => stop(input.workspace)),
+      board: os.board.handler(({ input, signal }) => find(input.workspace).watch(signal)),
+      session: os.session.handler(async ({ input, signal }) => {
+        const workspace = find(input.workspace);
+        return workspace.watchConversation(await workspace.conversationOf(input.id), signal);
+      }),
+      page: os.page.handler(({ input, signal }) => find(input.workspace).watchPage(input.path, signal)),
+      sandbox: os.sandbox.handler(({ input, signal }) =>
+        find(input.workspace).watchSandbox(input.room, input.path, signal),
+      ),
+      patch: os.patch.handler(({ input, signal }) => find(input.workspace).watchPatch(input.room, input.path, signal)),
+    }),
+    {
+      interceptors: [
+        async ({ next }) => {
+          try {
+            return await next();
+          } catch (error) {
+            if (error instanceof BoardError) throw new ORPCError("BAD_REQUEST", { message: error.message });
+            console.error(error);
+            throw error;
+          }
+        },
+      ],
+    },
+  );
+  const mcp = mcpHandler(() => open);
+
+  const http = Bun.serve({
+    hostname: "127.0.0.1",
+    port: server.port,
+    // Watches stay open for as long as a client follows them.
     idleTimeout: 0,
-    fetch: async (request) => (await handler.handle(request)).response ?? new Response("Not found", { status: 404 }),
+    fetch: async (request) => {
+      // A web page can't reach the server through this machine's browser (DNS rebinding).
+      const refused =
+        hostHeaderValidationResponse(request, localhostAllowedHostnames()) ??
+        originValidationResponse(request, localhostAllowedOrigins());
+      if (refused) return refused;
+      const { pathname } = new URL(request.url);
+      if (pathname === "/mcp") return mcp.fetch(request);
+      const { matched, response } = await rpc.handle(request, { prefix: "/rpc" });
+      return matched ? response : new Response("Not found", { status: 404 });
+    },
   });
-  console.error(`Serving ${config.file}`);
+  console.error(`Serving ${server.mcp}`);
 
-  const stop = async () => {
-    await server.stop(true);
-    await harness.close(context);
-    await Promise.allSettled([...clients.values()].map(({ client }) => client.close()));
-    await rm(home.socket, { force: true });
-    await rm(home.pid, { force: true });
+  const shutdown = async () => {
+    await http.stop(true);
+    await Promise.allSettled([...open.values()].map((workspace) => workspace.close()));
+    await mcp.close?.();
+    await Bun.file(home.pid).delete();
     process.exit(0);
   };
-  process.on("SIGINT", stop);
-  process.on("SIGTERM", stop);
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
 }

@@ -18,11 +18,6 @@ export async function git(cwd: string, ...args: string[]): Promise<string> {
   return new TextDecoder().decode(await run(cwd, ["git", ...args]));
 }
 
-/** A bundle of `ref` in `cwd`, without what `base` has. */
-export function bundle(cwd: string, ref: string, base: string): Promise<Uint8Array> {
-  return run(cwd, ["git", "bundle", "create", "-", ref, "--not", base]);
-}
-
 /**
  * A clone of `from` at `path`, on a new `branch` from `base`. Sessions commit in it from their VM, so it takes the
  * user's name and email from `from`.
@@ -34,4 +29,20 @@ export async function clone(from: string, path: string, branch: string, base: st
     const value = (await git(from, "config", "--get", key).catch(() => "")).trim();
     if (value) await git(path, "config", key, value);
   }
+}
+
+/** Whether commit `a` is `b` or an ancestor of it. */
+export async function isAncestor(cwd: string, a: string, b: string): Promise<boolean> {
+  return git(cwd, "merge-base", "--is-ancestor", a, b).then(
+    () => true,
+    () => false,
+  );
+}
+
+/** Whether `name` is a branch in the repo at `cwd`. */
+export async function isBranch(cwd: string, name: string): Promise<boolean> {
+  return git(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${name}`).then(
+    () => true,
+    () => false,
+  );
 }

@@ -1,29 +1,10 @@
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { theme } from "../theme.ts";
 
 /** `left` with `right` at the end of the line; the left gives way when they don't both fit. */
 export function spread(left: string, right: string, width: number): string {
   if (!right) return truncateToWidth(left, width, "…");
   const room = Math.max(0, width - visibleWidth(right) - 2);
   return truncateToWidth(`${truncateToWidth(left, room, "…", true)}  ${right}`, width);
-}
-
-/** `text` then `suffix`; the text gives way when they don't both fit. */
-export function fit(text: string, suffix: string, width: number): string {
-  const room = Math.max(0, width - visibleWidth(suffix));
-  return truncateToWidth(truncateToWidth(text, room, "…") + suffix, width, "…");
-}
-
-/** A dim label and a value, for detail views: `model     anthropic/claude-opus-5-5`. */
-export function field(label: string, value: string): string {
-  return theme.dim(label.padEnd(10)) + value;
-}
-
-/** Elapsed time in its two largest units: `45s`, `4m 12s`. */
-export function duration(ms: number): string {
-  const seconds = Math.max(0, Math.floor(ms / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
 }
 
 /** How long ago, compactly: `now`, `5m`, `3h`, `2d`. */

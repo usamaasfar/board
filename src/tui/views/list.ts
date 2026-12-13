@@ -2,12 +2,6 @@ import { theme } from "../../theme.ts";
 import type { Column } from "../frame.ts";
 import { invert } from "../style.ts";
 
-/**
- * Every middle column is this wide, so switching sections never moves the divider.
- * Design: one shared width, not one per section; per-section widths (34/36/40) made the divider jump.
- */
-const LIST_WIDTH = 50;
-
 /** One item as a single line, without its selection marker. */
 export type Row<T> = (item: T, width: number) => string;
 
@@ -17,10 +11,14 @@ export type Row<T> = (item: T, width: number) => string;
  */
 export const rowText = (text: string) => theme.text(text);
 
-/** The middle column: one line per item, `›` on the selected one, inverted while the column has focus. */
+/**
+ * The middle column: one line per item, `›` on the selected one, inverted while the column has focus. Its width comes
+ * from the layout (`App.render`), the same in every section.
+ * Design: one shared width, not one per section; per-section widths (34/36/40) made the divider jump.
+ */
 export function listColumn<T>(items: T[], selected: number, focused: boolean, empty: string, row: Row<T>): Column {
   return {
-    width: LIST_WIDTH,
+    width: 0,
     scrollTo: selected,
     render: (width) => {
       if (!items.length) return [theme.dim(`  ${empty}`)];

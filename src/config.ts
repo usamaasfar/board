@@ -1,16 +1,8 @@
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import * as z from "zod";
-import {
-  type Agent,
-  type Channel,
-  type Label,
-  type Status,
-  StatusKind,
-  type Template,
-  Thinking,
-} from "./contract/index.ts";
 import { PAGE_PATH, PAGE_SCOPE } from "./pages.ts";
+import type { Agent, Status, Template } from "./types.ts";
 
 const Name = z.string().regex(/^[a-z][a-z0-9-]*$/, "Use lowercase letters, digits and dashes");
 const PAGE_PATH_HINT = "Use a page path: lowercase letters, digits and dashes, joined by /";
@@ -21,70 +13,51 @@ const Size = z
   .regex(/^\d+(MiB|GiB)$/, "Use MiB or GiB, like 2GiB")
   .transform((size) => Number.parseInt(size, 10) * (size.endsWith("GiB") ? 1024 : 1));
 
-const Resources = z.strictObject({
-  cpus: z.int().positive().default(2),
-  memory: Size.prefault("2GiB"),
-  disk: Size.prefault("8GiB"),
+const Hire = z.strictObject({
+  model: z.string().regex(/^[^/]+\/.+$/, "Use provider/model, like anthropic/claude-opus-5-5"),
+  thinking: z.enum(["off", "minimal", "low", "medium", "high", "xhigh", "max"]),
+  role: z.string(),
+  instructions: z.union([z.string(), z.array(z.string().regex(PAGE_PATH, PAGE_PATH_HINT))]).default(""),
+  mcp: z.array(Name).default([]),
+  skills: z.array(Name).default([]),
 });
 
 const File = z.strictObject({
   // Also the folder of its data: `~/.board/boards/<name>`.
   name: Name,
   cwd: z.string().default("."),
-  tasks: z
-    .strictObject({
-      statuses: z
-        .record(Name, z.strictObject({ description: z.string().default(""), kind: StatusKind.default("todo") }))
-        .optional(),
-      labels: z.record(Name, z.strictObject({ description: z.string().default("") })).optional(),
-    })
-    .default({}),
-  channels: z
-    .record(
-      Name,
-      z
-        .strictObject({ description: z.string().default("") })
-        .nullish()
-        .transform((channel) => channel ?? { description: "" }),
-    )
-    .default({}),
-  mcp: z.record(Name, z.strictObject({ url: z.url({ protocol: /^https?$/ }) })).default({}),
-  sandboxes: z
+  manager: Hire.extend({
+    role: z.string().default(""),
+    pages: z.array(z.string().regex(PAGE_SCOPE, `${PAGE_PATH_HINT}, or *`)).default(["*"]),
+  }),
+  agents: z.record(Name, Hire),
+  statuses: z
     .record(
       Name,
       z.strictObject({
-        image: z.string().min(1),
-        setup: z.string().optional(),
-        resources: Resources.prefault({}),
+        description: z.string().default(""),
+        kind: z.enum(["backlog", "todo", "working", "completed", "canceled"]).default("todo"),
       }),
     )
-    .prefault({ default: { image: "node:24" } }),
-  agents: z.record(
-    Name,
-    z.strictObject({
-      model: z.string().regex(/^[^/]+\/.+$/, "Use provider/model, like anthropic/claude-opus-5-5"),
-      thinking: Thinking,
-      role: z.string(),
-      instructions: z.union([z.string(), z.array(z.string().regex(PAGE_PATH, PAGE_PATH_HINT))]).default(""),
-      mcp: z.array(Name).default([]),
-      skills: z.array(Name).default([]),
-      pages: z
-        .record(
-          z.string().regex(PAGE_SCOPE, `${PAGE_PATH_HINT}, or *`),
-          z.literal("write", "Use write: every agent reads every page"),
-        )
-        .default({}),
-    }),
-  ),
+    .optional(),
+  sandbox: z
+    .strictObject({
+      image: z.string().min(1),
+      setup: z.string().optional(),
+      cpus: z.int().positive().default(2),
+      memory: Size.prefault("2GiB"),
+      disk: Size.prefault("8GiB"),
+    })
+    .prefault({ image: "node:24" }),
+  mcp: z.record(Name, z.strictObject({ url: z.url({ protocol: /^https?$/ }) })).default({}),
 });
 
 const DEFAULT_STATUSES: Status[] = [
-  { name: "backlog", description: "Not started.", kind: "backlog" },
-  { name: "working", description: "Someone is on it.", kind: "working" },
+  { name: "todo", description: "Not started.", kind: "todo" },
+  { name: "working", description: "A room is on it.", kind: "working" },
   { name: "done", description: "Finished.", kind: "completed" },
+  { name: "canceled", description: "Won't be done.", kind: "canceled" },
 ];
-
-const GENERAL: Channel = { name: "general", description: "Everything else; threads that assigning opens go here." };
 
 /** An MCP server agents can use, by name. */
 export interface McpServer {
@@ -100,14 +73,14 @@ export interface Config {
   root: string;
   /** Absolute: the repository agents work on. */
   cwd: string;
-  statuses: Status[];
-  labels: Label[];
-  /** Always has `general`. */
-  channels: Channel[];
-  mcp: McpServer[];
-  /** Sandbox templates; the first is the default. Always at least one. */
-  templates: Template[];
+  /** Every room's manager. */
+  manager: Agent;
+  /** The hires managers start sessions of. */
   agents: Agent[];
+  /** In order; new tasks start in the first. */
+  statuses: Status[];
+  sandbox: Template;
+  mcp: McpServer[];
 }
 
 /** A `board.yaml` that can't be used: every problem, each with where it is. */
@@ -126,9 +99,14 @@ export function loadEnv({ root }: Config): void {
   if (existsSync(file)) process.loadEnvFile(file);
 }
 
-/** Reads and checks `board.yaml` at `path`, or the `board.yaml` in the directory `path`. */
+/** The `board.yaml` of `path`: the file, or the one in the directory. */
+export function configFile(path: string): string {
+  return path.endsWith(".yaml") || path.endsWith(".yml") ? resolve(path) : resolve(path, "board.yaml");
+}
+
+/** Reads and checks the `board.yaml` of `path`. */
 export async function loadConfig(path: string): Promise<Config> {
-  const file = path.endsWith(".yaml") || path.endsWith(".yml") ? resolve(path) : resolve(path, "board.yaml");
+  const file = configFile(path);
   const source = Bun.file(file);
   if (!(await source.exists())) throw new ConfigError(file, ["No such file."]);
 
@@ -150,27 +128,26 @@ export async function loadConfig(path: string): Promise<Config> {
     );
   }
 
-  const { name, cwd, tasks, channels, mcp, sandboxes, agents } = parsed.data;
-  const unknown = Object.entries(agents).flatMap(([agent, { mcp: servers }]) =>
-    servers.filter((server) => !(server in mcp)).map((server) => `agents.${agent}.mcp: no server "${server}" in mcp`),
+  const { name, cwd, manager, agents, statuses, sandbox, mcp } = parsed.data;
+  const hires = [{ name: "manager", ...manager }, ...named(agents)];
+  const problems = hires.flatMap((hire) =>
+    hire.mcp.filter((server) => !(server in mcp)).map((server) => `${hire.name}.mcp: no server "${server}" in mcp`),
   );
-  if (unknown.length) throw new ConfigError(file, unknown);
+  if ("manager" in agents) problems.push("agents.manager: the manager has its own entry, manager:");
+  if (problems.length) throw new ConfigError(file, problems);
 
   const root = dirname(file);
-  const named = <T>(record: Record<string, T>) => Object.entries(record).map(([name, value]) => ({ name, ...value }));
-  const declared = named(channels);
-  const templates = named(sandboxes).map(({ resources, ...template }) => ({ ...template, ...resources }));
-  if (!templates.length) throw new ConfigError(file, ["sandboxes: name at least one template, or leave it out"]);
   return {
     name,
     file,
     root,
     cwd: resolve(root, cwd),
-    statuses: tasks.statuses ? named(tasks.statuses) : DEFAULT_STATUSES,
-    labels: named(tasks.labels ?? {}),
-    channels: declared.some((channel) => channel.name === GENERAL.name) ? declared : [GENERAL, ...declared],
+    manager: { name: "manager", ...manager },
+    agents: named(agents).map((agent) => ({ ...agent, pages: [] })),
+    statuses: statuses ? named(statuses) : DEFAULT_STATUSES,
+    sandbox,
     mcp: named(mcp),
-    templates,
-    agents: named(agents),
   };
 }
+
+const named = <T>(record: Record<string, T>) => Object.entries(record).map(([name, value]) => ({ name, ...value }));

@@ -6,8 +6,8 @@ import {
   styleText,
   truncateToWidth,
 } from "@earendil-works/pi-tui";
-import type { Board, StatusKind } from "../contract/index.ts";
 import { colorMode, paint, palette, theme } from "../theme.ts";
+import type { Board, StatusKind } from "../types.ts";
 
 /** A glyph and a color per status kind. Only the glyph is colored; the status name stays neutral. */
 const STATUS_GLYPHS: Record<StatusKind, [string, (text: string) => string]> = {
@@ -72,8 +72,8 @@ export function spinner(): string {
 }
 
 /**
- * Design: every kind of thing has its own icon shape, used by nothing else: `#` channels, circles task statuses,
- * diamonds agents and sessions, `§` skill pages and `¶` the others, squares sandboxes. Amber stays with task statuses.
+ * Design: every kind of thing has its own icon shape, used by nothing else: `#` rooms, circles task statuses,
+ * diamonds agents and sessions, `§` skill pages and `¶` the others. Amber stays with task statuses.
  */
 export const icons = {
   /** An agent or session at work: filled, in the agent's pastel. */
@@ -84,30 +84,7 @@ export const icons = {
   skill: "§",
   /** Every other page. Design: `¶` pairs with `§`, both typesetting marks, so skills read as special pages. */
   page: "¶",
-  /** A sandbox whose VM runs: white. */
-  running: "◧",
-  /** A sandbox whose VM is stopped: dim. */
-  stopped: "□",
 };
-
-/** The filled half flips between left and right. */
-const TURNING = ["◧", "◨"];
-const TURNING_INTERVAL_MS = 4 * SPINNER_INTERVAL_MS;
-
-/**
- * A sandbox's icon: white `◧` while its VM runs, flipping to `◨` and back every 600 ms while a session in it works;
- * dim `□` while stopped.
- * Design: neutral, not amber: amber means a working task status, and the square's shape and motion already say
- * active, so a color would only repeat it.
- * Design: both glyphs come from the same Unicode block (Geometric Shapes), so the terminal draws them in one font
- * with the same size and baseline. `◧ ⬒ ◨ ⬓` was tried: `⬒ ⬓` come from another block, fall back to another font,
- * and the icon shook. The flip is slow on purpose; at the spinner's 150 ms it was too busy. Task statuses never move.
- */
-export function sandboxIcon(running: boolean, busy: boolean): string {
-  if (!running) return theme.dim(icons.stopped);
-  if (!busy) return theme.text(icons.running);
-  return theme.text(TURNING[Math.floor(Date.now() / TURNING_INTERVAL_MS) % TURNING.length] ?? icons.running);
-}
 
 /** Soft pastels, none near red or green, so a name never reads as a failure or a success. */
 const PASTELS = [
@@ -123,12 +100,10 @@ const PASTELS = [
 
 type NameColors = Map<string, (typeof PASTELS)[number]>;
 let agentColors: NameColors = new Map();
-let labelColors: NameColors = new Map();
 
-/** Agents and task labels get pastels independently. */
-export function colorNames({ agents, labels }: Pick<Board, "agents" | "labels">): void {
-  agentColors = pastelsByName(agents);
-  labelColors = pastelsByName(labels);
+/** Every hire gets its pastel; the manager stays white, like the user. */
+export function colorNames({ agents }: Pick<Board, "agents">): void {
+  agentColors = pastelsByName(agents.filter((agent) => agent.name !== "manager"));
 }
 
 /** A name's hash picks a pastel; if taken, use the next free one in `board.yaml` order. */
@@ -145,17 +120,11 @@ function pastelsByName(names: { name: string }[]): NameColors {
   return colors;
 }
 
-/** `text` in the color of `name`: an agent or one of its sessions in the agent's pastel, the manager in white. */
+/** `text` in the color of `name`: an agent or one of its sessions in the agent's pastel; the user and managers in white. */
 export function author(name: string, text = name, bold = false): string {
   const color = agentColors.get(name.replace(/-\d+$/, ""));
   if (color) return styleText(text, { fg: color, bold }, colorMode);
   return bold ? theme.strong(text) : theme.text(text);
-}
-
-/** A task label in its pastel, or dim if it has been removed from `board.yaml`. */
-export function labelName(name: string): string {
-  const color = labelColors.get(name);
-  return color ? styleText(name, { fg: color }, colorMode) : theme.dim(name);
 }
 
 /** FNV-1a: small and stable across runs and machines. */

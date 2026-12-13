@@ -1,25 +1,20 @@
 /** Pages' rules, shared by the server, the CLI and the TUI: paths, write access, titles, links, levels and skills. */
-import type { Agent, Page } from "./contract/index.ts";
+import type { Page } from "./types.ts";
 
 const SEGMENT = "[a-z0-9][a-z0-9-]*";
 
 /** `design/product`: lowercase segments joined by `/`. */
 export const PAGE_PATH = new RegExp(`^${SEGMENT}(/${SEGMENT})*$`);
 
-/** A key of an agent's `pages`: a path, which covers the pages under it, or `*` for every page. */
+/** An entry of the manager's `pages`: a path, which covers the pages under it, or `*` for every page. */
 export const PAGE_SCOPE = new RegExp(`^(\\*|${SEGMENT}(/${SEGMENT})*)$`);
-
-/** The extension only agents with `skills` get: the skill tool. */
-export const SKILLS_EXTENSION = "board-skills";
 
 /** Skills are the pages under this one: `skills/react`. */
 export const SKILLS = "skills";
 
-/** Whether `agent` may write the page at `path`: a path in its `pages` covers it, or `*` does. Every agent reads all. */
-export function canWrite(agent: Pick<Agent, "pages"> | undefined, path: string): boolean {
-  return Object.keys(agent?.pages ?? {}).some(
-    (scope) => scope === "*" || path === scope || path.startsWith(`${scope}/`),
-  );
+/** Whether `scopes` (the manager's `pages`) cover `path`: a path covers the pages under it, `*` every page. */
+export function canWrite(scopes: string[], path: string): boolean {
+  return scopes.some((scope) => scope === "*" || path === scope || path.startsWith(`${scope}/`));
 }
 
 /** The pages `text` links to with `[[path]]`, in order, once each. Links are only text: nothing stores them. */
@@ -69,11 +64,6 @@ function field(yaml: string, key: string): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-/** The pages an agent's `instructions` list, or none when they're written inline. */
-export function instructionPages(agent: Pick<Agent, "instructions">): string[] {
-  return typeof agent.instructions === "string" ? [] : agent.instructions;
 }
 
 /** `react`: `skills/react`. */
