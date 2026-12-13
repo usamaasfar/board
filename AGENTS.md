@@ -1,78 +1,225 @@
 # AGENTS.md
 
-Guide for coding agents working on this repository. Read it before changing anything.
+You're working on Board, a persistent workspace for coding agents.
 
-## What board is
+Read this before changing anything.
 
-Board is a persistent workspace for coding agents, built on Pi Durable. A developer's coding agent (pi, Claude Code)
-opens **rooms** over MCP and hands each one an outcome. Every room has its own **manager**, which runs a team of
-**agents** in the room's **sandbox**, moves its **tasks**, and keeps the shared **pages**. Work goes on when
-conversations end; any coding agent picks up a room where another left it.
+## What we're building
 
+A developer should be able to hand work to their coding agent and
+continue the conversation while that work progresses independently.
+
+They can close their terminal, come back tomorrow with a different
+coding agent, and continue where they left off.
+
+They shouldn't have to repeat themselves, reconstruct previous
+sessions, coordinate agents, or maintain the workspace.
+
+The workspace is permanent. Conversations are temporary.
+
+## Who owns what
+
+    developer ↔ coding agent ↔ room manager ↔ agents
+
+The developer works with their coding agent.
+
+The coding agent understands the developer's intentions, delegates
+outcomes through MCP, makes decisions, reviews results, and lands
+the work.
+
+Each room has its own manager. The manager decides how to accomplish
+the outcome, who to involve, how to organize the work, and whether
+the result is good enough to hand back.
+
+Agents carry out assignments in the room's sandbox and report to
+their manager.
+
+Board provides the runtime, persistence, isolation, and communication
+that let all of this happen independently of the original conversation.
+
+Keep these responsibilities distinct.
+
+## How to think about Board
+
+**Design for coding agents.** MCP is the primary interface. Think
+about what an agent needs to understand, decide, and accomplish.
+The terminal UI lets the developer observe the workspace.
+
+**Protect the developer's attention.** A feature that requires the
+developer or their coding agent to supervise routine work deserves
+another look.
+
+**Give agents judgment.** Managers decide how to organize work.
+The runtime provides capabilities and enforces real boundaries.
+Don't turn decisions an agent can make into orchestration code.
+
+**Make continuation natural.** A new session should be able to
+understand ongoing work from the workspace itself. Keep operational
+state in the system and lasting knowledge in pages.
+
+**Keep the workspace simple.** Rooms, tasks, agents, pages, and
+sandboxes are the core concepts. Start with what they already
+express before introducing another concept.
+
+When you're unsure about a design, ask:
+
+If the developer and their coding agent walked away immediately
+after delegating the work, would Board still know what to do,
+keep making progress, retain what it learns, and know when it
+needs their attention?
+
+## How it fits together
+
+Board runs locally, built on Pi Durable.
+
+### Workspaces
+
+A workspace is a `board.yaml` and its repository. One server
+runs multiple workspaces, each with its own Harness and storage
+under `~/.board/boards/<name>/`.
+
+### Rooms
+
+A room is a manager's durable conversation. Its identity and
+history survive the coding agent that opened it.
+
+The coding agent gives the manager direction through MCP.
+The manager's final answers are what the coding agent reads.
+
+Closing a room stops its sessions, preserves its work on the
+room branch, and removes its sandbox. The room leaves the open
+lists but remains readable. Sending a message reopens it.
+
+### Tasks
+
+Tasks track commitments across the workspace. The coding agent
+creates, edits, assigns, and deletes them. Managers move their
+assigned tasks through the configured statuses.
+
+A room can have several tasks or none.
+
+### Agents
+
+Agent definitions live in `board.yaml`. A session is a running
+instance of an agent, belonging to one room.
+
+The manager briefs sessions and receives their final answers as
+input. Agents communicate through their manager.
+
+### Pages
+
+Pages are shared Markdown documents addressed by path. Each is
+a Pi Durable conversation whose entries are its versions.
+
+Everyone can read them. Managers write where `manager.pages`
+allows. Instructions and skills can be pages.
+
+### Sandboxes
+
+Each room gets an isolated clone on `board/room-<n>` and a
+microVM configured by `board.yaml`.
+
+Coding tools run in the VM. Models, MCP, pages, and credentials
+stay in the server.
+
+The VM stops after five idle minutes. Closing a room or leaving
+its sandbox unused for fourteen days preserves the branch in the
+repository and removes the clone.
+
+Moving work between the repository and a sandbox is explicit.
+Reading a room never changes Git state.
+
+## Where things live
+
+    src/
+      main.ts             CLI entry point
+      cli/                Installation-facing and workspace commands
+      tui/                Read-only terminal workspace
+      server/
+        index.ts          Server, workspaces, MCP and RPC endpoints
+        workspace.ts      Workspace operations and Pi Durable
+        mcp.ts            Tools exposed to coding agents
+        sandboxes.ts      Room environments and lifecycle
+        extensions/       Manager and agent prompts, tools and skills
+      contract.ts         RPC contract for the CLI and TUI
+      config.ts           board.yaml schema and loading
+      *.ts                Shared modules
+
+    skills/board/         How coding agents use Board
+    docs/                 Project memory
+
+The server is the only process that opens workspace storage.
+
+The server, CLI, and TUI share top-level modules rather than
+importing each other's implementations. The exceptions are
+`board serve` loading the server lazily and the CLI opening
+the TUI.
+
+## How we write code
+
+Understand the existing behavior before deciding what to change.
+Find the part of the system that owns it.
+
+Write the simplest code that expresses the intended behavior.
+
+- Change the owner of the behavior rather than working around it.
+- Replace what a change makes obsolete.
+- Prefer existing capabilities over parallel implementations.
+- Let Git, Pi Durable, and the VM enforce their own constraints.
+- Add a refusal only when the request cannot mean anything.
+- Keep abstractions proportional to the problem they solve.
+
+Read `.pi/skills/blunt-code` when working on commands, tools,
+or server operations.
+
+TUI choices marked `// Design:` were settled with the developer.
+Keep those comments beside the code and ask before changing
+those decisions.
+
+## Working on a change
+
+Read `docs/README.md` when it exists, then the documentation
+relevant to the work. Document new features before implementing
+them and keep the documentation current.
+
+Keep the MCP tools, `skills/board/SKILL.md`, and `README.md`
+in step. A tool change touches all three.
+
+Use Bun for everything.
+
+```sh
+bun install
+bun dev
 ```
-developer <-> coding agent <-(MCP)-> manager <-> agents
+
+`bun dev` opens the development workspace using `board-dev.yaml`,
+the repository's `.board/` directory, and a separate port.
+It runs beside the installed Board.
+
+Test the behavior through the interface that uses it. For
+agent-facing changes, drive a running Board over MCP as a coding
+agent would. Use a scratch repository for anything that merges
+or pushes.
+
+Before finishing, run:
+
+```sh
+bun format:check
+bun typecheck
+bun knip
 ```
 
-The developer only watches (`board open`); the TUI changes nothing.
+Use `bun format` to apply formatting.
 
-## The model
+Be clear about what you verified, what you observed, and what
+remains untested.
 
-- **Workspace**: one `board.yaml` and its repo. One server per machine runs any number of them; each has its own Pi
-  Durable Harness and data in `~/.board/boards/<name>/`.
-- **Room** (`#3`): the manager's Pi Durable conversation. The coding agent's messages are inputs to it (`[user]`);
-  its final answers are what the coding agent reads. The coding agent names it (by default, the first message's first
-  line), can rename it with `room_rename`, and closes it once the work has landed (`room_close`). Closing stops the
-  manager and sessions, preserves the work on the room branch, and removes the sandbox. Closed rooms leave `view`
-  and the sidebar’s open-room list but remain readable. Sending a message reopens the room.
-- **Session** (`engineer-1`): an instance of a hire in `board.yaml`, in one room for good. Only its manager reaches
-  it (`session_message`); its final answer goes back to the manager as input, by the server. Agents never talk to
-  each other.
-- **Task** (`t-3`): title, description, status, and the room working on it. The coding agent creates, edits, deletes
-  and assigns tasks; managers only move their room's tasks' status. Statuses come from `board.yaml`.
-- **Page**: markdown by path, a Pi Durable conversation whose entries are its versions. Everyone reads every page;
-  only managers write, where `manager.pages` allows. Instructions and skills can be pages.
-- **Sandbox**: one per room, from the one `sandbox:` in `board.yaml`: a clone of the repo on `board/room-<n>` from the
-  commit checked out when the room opened, and a microVM with it mounted at the same path. The VM stops after 5 idle
-  minutes; when the room closes, or after 14 days unused, the branch goes to the repo and the clone goes. Coding tools run in the VM; models,
-  MCP, pages and sign-ins stay in the server.
+## Releases
 
-## Code map
+Releases come from Git tags. The tag is the version.
+`release.yml` builds and publishes it. Users install through
+`install.sh`.
 
-```
-src/
-  main.ts, cli/      the `board` command (citty): open, list, stop, login, update, and the hidden serve
-  tui/               the view `board open` shows (pi-tui), a client of the server's /rpc
-  server/            the one process that opens storage
-    index.ts         the open workspaces, /mcp for coding agents, /rpc for the CLI and TUI, on 127.0.0.1
-    workspace.ts     one board.yaml: its Harness and its rooms, tasks, sessions and pages
-    mcp.ts           the MCP tools coding agents use
-    sandboxes.ts     each room's clone and VM
-    extensions/      what managers and sessions run with: prompt and page reading, manager tools, skills, MCP
-  contract.ts        the oRPC contract between the server and the CLI and TUI
-  config.ts types.ts paths.ts …   shared by all three
-skills/board/        the coding agent's guide to board's MCP tools, published on skills.sh
-docs/                project memory (gitignored)
-```
+Keep `package.json` at `0.0.0` on main. Never reuse a version.
 
-`server/`, `cli/` and `tui/` never import from each other; they share only top-level modules. The exceptions are
-`board serve`, which imports the server lazily, and the CLI opening the TUI.
-
-## Working on this repo
-
-- **Start by reading `docs/README.md`** when it exists, then the docs your task touches, and update them with the
-  code. New features go into the docs first.
-- **Keep `skills/board/SKILL.md`, the MCP tools and the README in step.** A tool change touches all three.
-- **Releases** come from a tag (`git tag v0.1.0 && git push --tags`): the tag is the version, and `release.yml` builds
-  and publishes it; users install with `install.sh`. `main` stays `0.0.0`. Never reuse a version number.
-- **Use Bun for everything:** `bun install`, `bun board …`, `bun typecheck`, `bun format`, `bun knip`. CI runs
-  `format:check`, `typecheck` and `knip`; run them before you finish.
-- **Write idiomatic, minimal code.** Change the part that owns the behavior. Don't add parallel paths or
-  abstractions for one caller. Replace what a change makes obsolete instead of keeping both.
-- **Test for real.** `bun board open` runs `board-dev.yaml` (cheap models, a small sandbox) with its own home (the
-  repo's `.board`) and port, beside an installed board. Drive it over MCP as a coding agent would. Use a scratch repo
-  for anything that merges or pushes.
-- **Write blunt code** (`.pi/skills/blunt-code`): do the obvious thing, let git, Pi Durable and the VM refuse what
-  they refuse, and refuse only what can't mean anything.
-- **TUI choices marked `// Design:`** were settled with the user. Keep those comments next to the code, and don't
-  change those choices without asking.
-- **Follow `CLAUDE.md`:** never attribute work to Claude or Anthropic.
+Follow the attribution instructions in `CLAUDE.md`.
