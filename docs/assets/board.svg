@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor">
+  <title>Board logo</title>
+  <path d="M0 14Q0 0 14 0H28V64H14Q0 64 0 50Z"/>
+  <path d="M36 0H50Q64 0 64 14V28H36Z"/>
+  <path d="M36 36H64V50Q64 64 50 64H36Z"/>
+</svg>
