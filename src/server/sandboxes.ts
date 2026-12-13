@@ -262,24 +262,49 @@ export class Sandboxes {
     this.shown.set(diff || status === "active" ? { ...rest, [room.id]: { room: room.id, status, diff } } : rest);
   }
 
-  /**
-   * The room's work against the branch it opened from (the commit it opened on, when that's gone or there was none),
-   * from where they diverged, as a pull request counts it: in its clone, with what isn't committed yet; else on its
-   * branch in the repo.
-   */
+  /** One file's changes in the room's work, as `git diff` shows them; empty when it has none. */
+  async patch(room: Room, path: string): Promise<string> {
+    const at = await this.compare(room);
+    return at ? git(at.cwd, "diff", "--no-renames", ...at.range, "--", path) : "";
+  }
+
+  /** The room's work: each file it changed, with lines added and removed. */
   private async diff(room: Room): Promise<Diff | undefined> {
+    const at = await this.compare(room);
+    if (!at) return undefined;
+    const run = (format: string) => git(at.cwd, "diff", "--no-renames", "-z", format, ...at.range);
+    const [numstat, status] = await Promise.all([run("--numstat"), run("--name-status")]);
+    // `--name-status -z`: status and path, each ended by NUL.
+    const statuses = new Map<string, string>();
+    const fields = status.split("\0");
+    for (let i = 0; i + 1 < fields.length; i += 2) statuses.set(fields[i + 1] ?? "", fields[i] ?? "");
+    // `--numstat -z`: added, removed and path, tab-separated, ended by NUL; `-` for binary files.
+    const files = numstat
+      .split("\0")
+      .filter(Boolean)
+      .map((line) => {
+        const [added = "", removed = "", path = ""] = line.split("\t");
+        return { path, status: statuses.get(path) ?? "M", added: Number(added) || 0, removed: Number(removed) || 0 };
+      });
+    const sum = (key: "added" | "removed") => files.reduce((total, file) => total + file[key], 0);
+    return { files, added: sum("added"), removed: sum("removed") };
+  }
+
+  /**
+   * Where `git diff` compares the room's work against the branch it opened from (the commit it opened on, when that's
+   * gone or there was none), from where they diverged, as a pull request does: in its clone, with what isn't committed
+   * yet; else on its branch in the repo. Nothing when the room has no work anywhere.
+   */
+  private async compare(room: Room): Promise<{ cwd: string; range: string[] } | undefined> {
     const { cwd } = this.config;
     const clone = existsSync(this.marker(room));
     const branch = this.branch(room);
     if (!clone && !(await isBranch(cwd, branch))) return undefined;
-    // The clone's origin is the repo: fetching it is local and cheap.
-    if (clone) await git(this.path(room), "fetch", "--quiet", "origin");
     const from = room.from && (await isBranch(cwd, room.from)) ? room.from : undefined;
-    const stat = clone
-      ? await git(this.path(room), "diff", "--shortstat", "--merge-base", from ? `origin/${from}` : room.base)
-      : await git(cwd, "diff", "--shortstat", "--merge-base", from ?? room.base, branch);
-    const count = (word: string) => Number(stat.match(new RegExp(`(\\d+) ${word}`))?.[1] ?? 0);
-    return { files: count("file"), added: count("insertion"), removed: count("deletion") };
+    if (!clone) return { cwd, range: ["--merge-base", from ?? room.base, branch] };
+    // The clone's origin is the repo: fetching it is local and cheap.
+    await git(this.path(room), "fetch", "--quiet", "origin");
+    return { cwd: this.path(room), range: ["--merge-base", from ? `origin/${from}` : room.base] };
   }
 
   /** Marks the room's VM active until it stops, by idleness or anything else. */

@@ -2,7 +2,7 @@ import { Markdown, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@eare
 import type { ConversationView } from "../../contract.ts";
 import { theme } from "../../theme.ts";
 import { roomMessage, toolCalls } from "../../transcript.ts";
-import type { Message, Room, Sandbox, Session } from "../../types.ts";
+import type { Diff, Message, Room, Sandbox, Session } from "../../types.ts";
 import { type Column, detailColumn, type Scroll } from "../frame.ts";
 import { author, invert, MUTED_OPEN, messageTheme, spinner, textStyles } from "../style.ts";
 import { ago, clock, dayLabel, sameDay, spread } from "../text.ts";
@@ -141,15 +141,17 @@ function roomStatus(sandbox: Sandbox | undefined, cost: number): string {
   if (sandbox) {
     const mark = { active: theme.green("●"), idle: theme.dim("○"), removed: theme.dim("◌") }[sandbox.status];
     parts.push(`${mark} ${theme.muted(sandbox.status)}`);
-    const diff = sandbox.diff;
-    if (diff?.files)
-      parts.push(
-        `${theme.green(`+${diff.added}`)} ${theme.red(`−${diff.removed}`)} ${theme.dim(`· ${diff.files} ${diff.files === 1 ? "file" : "files"}`)}`,
-      );
-    else if (diff) parts.push(theme.dim("no changes"));
+    if (sandbox.diff) parts.push(diffSummary(sandbox.diff));
   }
   parts.push(theme.muted(`$${cost.toFixed(2)}`));
   return parts.join("   ");
+}
+
+/** `+12 −3 · 4 files`, or `no changes`. */
+export function diffSummary({ files, added, removed }: Diff): string {
+  if (!files.length) return theme.dim("no changes");
+  const count = `${files.length} ${files.length === 1 ? "file" : "files"}`;
+  return `${theme.green(`+${added}`)} ${theme.red(`−${removed}`)} ${theme.dim(`· ${count}`)}`;
 }
 
 /** A line of a session's conversation: a tool call it made. */

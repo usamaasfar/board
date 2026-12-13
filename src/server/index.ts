@@ -81,6 +81,7 @@ export async function serve(): Promise<void> {
       sandbox: os.sandbox.handler(({ input, signal }) =>
         find(input.workspace).watchSandbox(input.room, input.path, signal),
       ),
+      patch: os.patch.handler(({ input, signal }) => find(input.workspace).watchPatch(input.room, input.path, signal)),
     }),
     {
       interceptors: [

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir, realpath } from "node:fs/promises";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
@@ -481,6 +482,26 @@ export class Workspace {
     // Its call is in the answer before the round's results.
     const { items } = await (await this.conversation(conversation)).entries({}, 20, undefined, context);
     return items.flatMap(toolCalls).find((call) => call.id === running.callId)?.line ?? running.name;
+  }
+
+  /**
+   * One file's changes in a room's work now, then again after every change in its clone. Without a clone, its work is
+   * on its branch and doesn't change.
+   */
+  async watchPatch(room: number, path: string, signal?: AbortSignal): Promise<AsyncGenerator<string>> {
+    const found = await this.room(room);
+    const sandboxes = this.sandboxes;
+    const clone = sandboxes.path(found);
+    return (async function* () {
+      if (!existsSync(clone)) {
+        yield await sandboxes.patch(found, path);
+        // It won't change; the stream stays open, as an ended one reads as the server gone.
+        if (signal && !signal.aborted) await new Promise((resolve) => signal.addEventListener("abort", resolve));
+        return;
+      }
+      // The top folder changes with any file, the deleted one too.
+      for await (const _ of watchPath(clone, "", signal)) yield await sandboxes.patch(found, path);
+    })();
   }
 
   /** Dollars a conversation's model calls and tools have cost. */

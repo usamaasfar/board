@@ -35,6 +35,8 @@ export const contract = {
   sandbox: oc
     .input(workspace.extend({ room: z.number(), path: z.string().default("") }))
     .output(asyncIteratorObject(type<SandboxPath>())),
+  /** One file's changes in a room's work against the branch it opened from, as `git diff` shows them, now and after every change. */
+  patch: oc.input(workspace.extend({ room: z.number(), path: z.string() })).output(asyncIteratorObject(z.string())),
 };
 
 export type Client = RouterContractClient<typeof contract>;

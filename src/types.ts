@@ -114,8 +114,11 @@ export type Message = {
   at: number;
 };
 
-/** Lines added and removed, and files touched, as `git diff --shortstat` counts them. */
-export type Diff = { files: number; added: number; removed: number };
+/** A file a room's work changed: its `git diff` status (`A`, `M`, `D`, …) and the lines added and removed. */
+export type FileChange = { path: string; status: string; added: number; removed: number };
+
+/** A room's work: each file it changed, and the lines added and removed in all. */
+export type Diff = { files: FileChange[]; added: number; removed: number };
 
 /**
  * A room's sandbox: `active` while its VM runs, `idle` with only its clone on disk, `removed` once the clone is gone

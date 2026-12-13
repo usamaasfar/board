@@ -1,0 +1,106 @@
+import { theme } from "../../theme.ts";
+import type { Diff, FileChange, FileEntry, Room, Sandbox, SandboxPath } from "../../types.ts";
+import { type Column, detailColumn, inView, type Scroll } from "../frame.ts";
+import { invert } from "../style.ts";
+import { spread } from "../text.ts";
+import { diffSummary } from "./rooms.ts";
+
+/** A row of the sandbox view: a file the room's work changed, or a folder or file in the clone. */
+export type SandboxRow = { kind: "change"; change: FileChange } | FileEntry;
+
+/** The rows at `dir`: the room's changes at the top level, then what the folder holds. */
+export function sandboxRows(diff: Diff | undefined, dir: string, folder: SandboxPath | undefined): SandboxRow[] {
+  const changes = dir ? [] : (diff?.files ?? []).map((change) => ({ kind: "change" as const, change }));
+  return [...changes, ...(folder?.kind === "folder" ? folder.entries : [])];
+}
+
+const STATUS_COLORS: Record<string, (text: string) => string> = { A: theme.green, D: theme.red };
+
+/**
+ * A room's sandbox like a pull request's files: its changes against the branch it opened from, then its files, one
+ * row each. A removed sandbox has only its changes: its clone is gone.
+ */
+export function sandboxList(
+  room: Room,
+  sandbox: Sandbox | undefined,
+  dir: string,
+  rows: SandboxRow[],
+  selected: number,
+  focused: boolean,
+): Column {
+  return {
+    width: 0,
+    fill: (width, height) => {
+      const where = dir ? `sandbox › ${dir}` : "sandbox";
+      const head = [
+        spread(
+          `${theme.strong(`#${room.id} ${room.title}`)} ${theme.dim(`› ${where}`)}`,
+          sandbox?.diff ? diffSummary(sandbox.diff) : "",
+          width,
+        ),
+        "",
+      ];
+      const lines: string[] = [];
+      let at = 0;
+      rows.forEach((row, i) => {
+        if (i === 0 && row.kind === "change") lines.push(theme.muted("Changes"));
+        if (row.kind !== "change" && rows[i - 1]?.kind !== "folder" && rows[i - 1]?.kind !== "file")
+          lines.push(...(i ? [""] : []), theme.muted("Files"));
+        if (i === selected) at = lines.length;
+        const line = `${i === selected ? "›" : " "} ${rowText(row, width - 2)}`;
+        lines.push(i === selected && focused ? invert(line, width) : line);
+      });
+      if (!rows.length)
+        lines.push(theme.dim(sandbox?.status === "removed" ? "  No changes; the sandbox is removed." : "  Empty."));
+      else if (sandbox?.status === "removed" && !dir)
+        lines.push("", theme.dim(`  The sandbox is removed; its work is on board/room-${room.id}.`));
+      return [...head, ...inView(lines, at, height - head.length)];
+    },
+  };
+}
+
+function rowText(row: SandboxRow, width: number): string {
+  if (row.kind === "change") {
+    const { status, path, added, removed } = row.change;
+    const color = STATUS_COLORS[status] ?? theme.muted;
+    const counts = [added && theme.green(`+${added}`), removed && theme.red(`−${removed}`)].filter(Boolean).join(" ");
+    return spread(`${color(status.padEnd(2))} ${theme.text(path)}`, counts, width);
+  }
+  if (row.kind === "folder") return spread(theme.text(`▸ ${row.name}/`), theme.dim(String(row.files)), width);
+  return `  ${theme.text(row.name)}`;
+}
+
+/** A file in the sandbox: its changes as `git diff` shows them, colored, or its text. */
+export function sandboxFile(
+  room: Room,
+  path: string,
+  value: SandboxPath | string | undefined,
+  unavailable: boolean,
+  scroll: Scroll,
+  focused: boolean,
+): Column {
+  return detailColumn(scroll, focused, () => ({
+    head: [`${theme.strong(`#${room.id}`)} ${theme.dim("› sandbox ›")} ${theme.text(path)}`, ""],
+    body: () => {
+      if (unavailable) return [theme.dim("Not available. Press ← and open it again.")];
+      if (value === undefined) return [theme.dim("Loading…")];
+      if (typeof value === "string") return patchLines(value);
+      if (value.kind !== "file") return [];
+      if (value.text === undefined) return [theme.dim(`Not shown: a ${value.skipped} file.`)];
+      return value.text.replace(/\t/g, "  ").split("\n").map(theme.muted);
+    },
+  }));
+}
+
+/** A patch from its first hunk: additions green, removals red, hunk headers dim. */
+function patchLines(patch: string): string[] {
+  const lines = patch.replace(/\t/g, "  ").split("\n");
+  const start = lines.findIndex((line) => line.startsWith("@@"));
+  if (start < 0) return [theme.dim(patch.trim() ? "A binary file." : "No changes.")];
+  return lines.slice(start).map((line) => {
+    if (line.startsWith("@@")) return theme.dim(line);
+    if (line.startsWith("+")) return theme.green(line);
+    if (line.startsWith("-")) return theme.red(line);
+    return theme.muted(line);
+  });
+}
