@@ -1,32 +1,40 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
-const user = join(homedir(), ".board");
-const dir = resolve(process.env.BOARD_HOME ?? user);
-const port = Number(process.env.BOARD_PORT ?? 7373);
-
 /**
- * Board's home: the one server it runs, the workspaces it serves, and their data under `boards/`. `~/.board` by default;
- * `BOARD_HOME` gives another, such as the repo's `.board` for `bun board`, so a development server runs beside the
- * installed one, on its own `BOARD_PORT`.
+ * Board's home: `~/.board`, or `BOARD_HOME`, such as the repo's `.board` for `bun dev`, so a development Board runs
+ * beside the installed ones. Installation files (`bin/`, `versions/`) live here too; each Board's data lives in
+ * `workspaces/<name>/`.
  */
-export const home = {
-  dir,
-  pid: join(dir, "server.pid"),
-  log: join(dir, "server.log"),
-  /** The `board.yaml` of every workspace the server serves. */
-  workspaces: join(dir, "workspaces.json"),
-  /** Sign-ins are the user's, the same in every home. */
-  auth: join(user, "auth.json"),
-  /** This installation's ID, which some sign-ins (ChatGPT) need to stay the same. */
-  device: join(user, "device-id"),
-};
+export const home = resolve(process.env.BOARD_HOME ?? join(homedir(), ".board"));
 
-/** Where the server listens: on this machine only. */
-export const server = { port, origin: `http://127.0.0.1:${port}`, mcp: `http://127.0.0.1:${port}/mcp` };
+/** Where Boards are registered: one folder each, by name. */
+export const workspaces = join(home, "workspaces");
 
-/** A workspace's data, by its name: outside its repo, so deleting or moving the repo loses nothing. */
-export function workspaceHome(name: string) {
-  const dir = join(home.dir, "boards", name);
-  return { dir, database: join(dir, "workspace.sqlite"), sandboxes: join(dir, "sandboxes") };
+/** This installation's ID, which some sign-ins (ChatGPT) need to stay the same. */
+export const deviceIdFile = join(home, "device-id");
+
+/** One Board's machine-local files, by its name. Nothing here is shared with another Board. */
+export function boardPaths(name: string) {
+  const dir = join(workspaces, name);
+  return {
+    dir,
+    /** Its `board.yaml` and port: `{ file, port }`. */
+    registration: join(dir, "board.json"),
+    /** The private token the CLI and TUI present; rewritten at every start. */
+    token: join(dir, "token"),
+    /** The running process's id, while it runs. */
+    pid: join(dir, "pid"),
+    log: join(dir, "board.log"),
+    /** Its model and MCP sign-ins. */
+    auth: join(dir, "auth.json"),
+    database: join(dir, "durable.sqlite"),
+    clones: join(dir, "clones"),
+  };
 }
+
+export type BoardPaths = ReturnType<typeof boardPaths>;
+
+/** Where a Board on `port` serves: on this machine only. */
+export const urlOf = (port: number) => `http://127.0.0.1:${port}`;
+export const mcpUrlOf = (port: number) => `${urlOf(port)}/mcp`;

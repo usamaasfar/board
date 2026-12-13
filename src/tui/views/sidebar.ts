@@ -1,17 +1,17 @@
 import { pageNode, pagesUnder } from "../../pages.ts";
-import { theme } from "../../theme.ts";
-import type { Board, Room, Status } from "../../types.ts";
-import { isSkill, managerOf, tasksOf } from "../data.ts";
+import type { Overview, RoomView, Status } from "../../types.ts";
 import type { Column } from "../frame.ts";
 import { inView } from "../frame.ts";
 import { icons, invert, spinner, statusGlyph } from "../style.ts";
 import { spread } from "../text.ts";
+import { theme } from "../theme.ts";
+import { isSkill } from "./pages.ts";
 
 /** One sidebar entry, and what opens when it's selected. */
 export type Section =
   /** The Rooms header: every room, closed ones too. */
   | { kind: "rooms" }
-  | { kind: "room"; room: Room }
+  | { kind: "room"; room: RoomView }
   | { kind: "status"; status: Status }
   | { kind: "page"; path: string };
 
@@ -20,7 +20,7 @@ const GROUPS: Record<Exclude<Section["kind"], "rooms" | "room">, string> = {
   page: "Pages",
 };
 
-export function sections(board: Board): Section[] {
+export function sections(board: Overview): Section[] {
   return [
     // Design: Tasks, Pages, Rooms. New rooms don't push other groups down.
     ...board.statuses.map((status) => ({ kind: "status" as const, status })),
@@ -37,7 +37,13 @@ export function sections(board: Board): Section[] {
 /**
  * Rooms, task statuses and top-level pages, each under a bold label.
  */
-export function sidebarColumn(board: Board, all: Section[], selected: number, focused: boolean, width: number): Column {
+export function sidebarColumn(
+  board: Overview,
+  all: Section[],
+  selected: number,
+  focused: boolean,
+  width: number,
+): Column {
   const top: string[] = [];
   let selectedLine = 0;
   all.forEach((section, i) => {
@@ -63,7 +69,7 @@ export function sidebarColumn(board: Board, all: Section[], selected: number, fo
     const marker =
       section.kind === "room" && count
         ? spinner()
-        : section.kind === "room" && section.room.needsInput
+        : section.kind === "room" && section.room.waiting
           ? "?"
           : i === selected
             ? "›"
@@ -79,7 +85,7 @@ export function sidebarColumn(board: Board, all: Section[], selected: number, fo
 }
 
 /** A section's name with its icon, and its dim count on the right: blank when 0. */
-function describe(board: Board, section: Exclude<Section, { kind: "rooms" }>): { name: string; count: string } {
+function describe(board: Overview, section: Exclude<Section, { kind: "rooms" }>): { name: string; count: string } {
   const count = (n: number) => (n ? theme.dim(String(n)) : "");
   // Design: anything but agents is white, or dim when empty. Every row is the same plain weight, never bold, so the
   // bold labels are the only headings.
@@ -87,12 +93,11 @@ function describe(board: Board, section: Exclude<Section, { kind: "rooms" }>): {
   switch (section.kind) {
     case "room": {
       const { room } = section;
-      const people = [managerOf(room), ...board.sessions.filter((s) => s.room === room.id).map((s) => s.id)];
-      const running = people.filter((id) => board.busy.includes(id)).length;
+      const running = room.sessions.filter((session) => session.working).length;
       return { name: label(`#${room.id} ${room.title}`, !running), count: count(running) };
     }
     case "status": {
-      const n = tasksOf(board, section.status.name).length;
+      const n = board.tasks.filter((task) => task.status === section.status.name).length;
       return { name: `${statusGlyph(section.status.kind)} ${label(section.status.name, !n)}`, count: count(n) };
     }
     case "page": {

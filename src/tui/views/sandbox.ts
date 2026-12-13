@@ -1,8 +1,8 @@
-import { theme } from "../../theme.ts";
-import type { Diff, FileChange, FileEntry, Room, Sandbox, SandboxPath } from "../../types.ts";
+import type { Diff, FileChange, FileEntry, RoomView, SandboxPath } from "../../types.ts";
 import { type Column, detailColumn, inView, type Scroll } from "../frame.ts";
 import { invert } from "../style.ts";
 import { spread } from "../text.ts";
+import { theme } from "../theme.ts";
 import { diffSummary } from "./rooms.ts";
 
 /** A row of the sandbox view: a file the room's work changed, or a folder or file in the clone. */
@@ -17,12 +17,11 @@ export function sandboxRows(diff: Diff | undefined, dir: string, folder: Sandbox
 const STATUS_COLORS: Record<string, (text: string) => string> = { A: theme.green, D: theme.red };
 
 /**
- * A room's sandbox like a pull request's files: its changes against the branch it opened from, then its files, one
- * row each. A removed sandbox has only its changes: its clone is gone.
+ * A room's sandbox like a pull request's files: its changes against the commit it opened on, then its files, one
+ * row each. A room without a sandbox has only its changes, on its branch: its clone is gone.
  */
 export function sandboxList(
-  room: Room,
-  sandbox: Sandbox | undefined,
+  room: RoomView,
   dir: string,
   rows: SandboxRow[],
   selected: number,
@@ -35,7 +34,7 @@ export function sandboxList(
       const head = [
         spread(
           `${theme.strong(`#${room.id} ${room.title}`)} ${theme.dim(`› ${where}`)}`,
-          sandbox?.diff ? diffSummary(sandbox.diff) : "",
+          room.diff ? diffSummary(room.diff) : "",
           width,
         ),
         "",
@@ -50,10 +49,9 @@ export function sandboxList(
         const line = `${i === selected ? "›" : " "} ${rowText(row, width - 2)}`;
         lines.push(i === selected && focused ? invert(line, width) : line);
       });
-      if (!rows.length)
-        lines.push(theme.dim(sandbox?.status === "removed" ? "  No changes; the sandbox is removed." : "  Empty."));
-      else if (sandbox?.status === "removed" && !dir)
-        lines.push("", theme.dim(`  The sandbox is removed; its work is on board/room-${room.id}.`));
+      const removed = room.sandbox === "none";
+      if (!rows.length) lines.push(theme.dim(removed ? "  No changes, and no sandbox." : "  Empty."));
+      else if (removed && !dir) lines.push("", theme.dim(`  No sandbox: its work is on ${room.branch}.`));
       return [...head, ...inView(lines, at, height - head.length)];
     },
   };
@@ -72,7 +70,7 @@ function rowText(row: SandboxRow, width: number): string {
 
 /** A file in the sandbox: its changes as `git diff` shows them, colored, or its text. */
 export function sandboxFile(
-  room: Room,
+  room: RoomView,
   path: string,
   value: SandboxPath | string | undefined,
   unavailable: boolean,
@@ -85,6 +83,7 @@ export function sandboxFile(
       if (unavailable) return [theme.dim("Not available. Press ← and open it again.")];
       if (value === undefined) return [theme.dim("Loading…")];
       if (typeof value === "string") return patchLines(value);
+      if (value.kind === "missing") return [theme.dim(value.reason)];
       if (value.kind !== "file") return [];
       if (value.text === undefined) return [theme.dim(`Not shown: a ${value.skipped} file.`)];
       return value.text.replace(/\t/g, "  ").split("\n").map(theme.muted);

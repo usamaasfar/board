@@ -1,5 +1,5 @@
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { theme } from "../theme.ts";
+import { theme } from "./theme.ts";
 
 /** A column of the frame: lines to show, or `rows` lines it lays out itself (`fill`), like the detail column. */
 export type Column =

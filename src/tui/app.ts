@@ -1,15 +1,15 @@
 import { homedir } from "node:os";
+import type { ConversationView } from "@earendil-works/pi-durable";
 import { type Component, type KeyId, matchesKey, type TUI, truncateToWidth } from "@earendil-works/pi-tui";
-import type { Client, ConversationView } from "../contract.ts";
 import { type PageNode, pageNode, pagesUnder } from "../pages.ts";
-import { theme } from "../theme.ts";
-import type { Board, Room, SandboxPath, Session } from "../types.ts";
-import { managerOf, tasksOf } from "./data.ts";
+import type { Overview, PageVersion, RoomView, SandboxPath, SessionView } from "../types.ts";
+import { type Board, follow } from "./connection.ts";
 import { type Column, renderFrame, type Scroll, scrollBy, scrollEnd, scrollTop } from "./frame.ts";
 import { colorNames, SPINNER_INTERVAL_MS } from "./style.ts";
 import { clamp } from "./text.ts";
+import { theme } from "./theme.ts";
 import { pageDetail, pageList } from "./views/pages.ts";
-import { type AgentRow, roomDetail, roomList, sessionDetail } from "./views/rooms.ts";
+import { roomDetail, roomList, sessionDetail } from "./views/rooms.ts";
 import { sandboxFile, sandboxList, sandboxRows } from "./views/sandbox.ts";
 import { type Section, sections, sidebarColumn } from "./views/sidebar.ts";
 import { taskDetail, taskList } from "./views/tasks.ts";
@@ -18,10 +18,13 @@ import { taskDetail, taskList } from "./views/tasks.ts";
 type Focus = "sidebar" | "list" | "detail" | "agents" | "files";
 
 /**
- * What the detail column follows live: a session's transcript, a room's manager (`manager-3`), a page's text, a
- * folder or file in a room's sandbox, or a file's changes there.
+ * What the detail column follows live: a room's manager or session, a page, a folder or file in a room's sandbox, or
+ * a file's changes there. Its fields are the detail stream's query.
  */
-type Target = { kind: "session" | "page"; id: string } | { kind: "sandbox" | "patch"; room: number; id: string };
+type Detail =
+  | { kind: "conversation"; room: number; session: "manager" | number }
+  | { kind: "page"; path: string }
+  | { kind: "files" | "patch"; room: number; path: string };
 
 /** A room's sandbox, open in place of its conversation: the folder shown, the folders above it, and an open file. */
 interface Files {
@@ -32,8 +35,8 @@ interface Files {
 }
 
 interface Followed {
-  target: Target;
-  value?: ConversationView | SandboxPath | string;
+  detail: Detail;
+  value?: ConversationView | PageVersion | SandboxPath | string;
   unavailable?: boolean;
   stop: AbortController;
 }
@@ -44,7 +47,7 @@ interface Followed {
  * Design: two halves. The left one is the sidebar (40%) and the list (60%); the right one, the selection in full.
  */
 export class App implements Component {
-  private board: Board | undefined;
+  private board: Overview | undefined;
   // Design: the TUI opens on the first agent's sessions with the list focused, so `↑↓` work at once.
   private focus: Focus = "list";
   private section = 0;
@@ -53,7 +56,7 @@ export class App implements Component {
   private inside: { path: string; item: number }[] = [];
   /** In a room: the selected row of its Agents list, and the session opened from it in place of the manager. */
   private agent = 0;
-  private opened: string | undefined;
+  private opened: number | undefined;
   /** The shown room's sandbox, while it's open (`s`). */
   private files: Files | undefined;
   /** The detail's scrolling part. */
@@ -65,8 +68,7 @@ export class App implements Component {
 
   constructor(
     private readonly tui: TUI,
-    private readonly client: Client,
-    private readonly workspace: string,
+    private readonly target: Board,
     private readonly quit: () => void,
   ) {}
 
@@ -74,7 +76,7 @@ export class App implements Component {
     void this.followBoard();
     // Spinners turn only while something is busy.
     this.ticker = setInterval(() => {
-      if (!this.disconnected && this.board?.busy.length) this.tui.requestRender();
+      if (!this.disconnected && this.board?.rooms.some((room) => room.working)) this.tui.requestRender();
     }, SPINNER_INTERVAL_MS);
   }
 
@@ -88,7 +90,7 @@ export class App implements Component {
 
   render(width: number): string[] {
     if (this.disconnected)
-      return [truncateToWidth("Disconnected from the board server. Reconnecting… (q to quit)", width)];
+      return [truncateToWidth(`Disconnected from ${this.target.name}. Reconnecting… (q to quit)`, width)];
     const board = this.board;
     const section = this.current();
     if (!board || !section) return [];
@@ -118,11 +120,9 @@ export class App implements Component {
       return;
     }
     if (!this.board) return;
-    const room = this.focus === "list" ? this.selectedTask()?.room : undefined;
 
     if (is("up", "k")) this.move(-1);
     else if (is("down", "j")) this.move(1);
-    else if (is("enter") && room !== undefined) this.openRoom(room);
     else if (is("right", "l", "enter")) this.forward();
     else if (is("left", "h", "escape")) this.back();
     else if (is("s") && this.shownRoom() && ["detail", "agents", "files"].includes(this.focus)) this.toggleFiles();
@@ -138,14 +138,14 @@ export class App implements Component {
   // ── columns ────────────────────────────────────────────────────────────────
 
   /** The list and detail columns for the selected sidebar entry. */
-  private columns(board: Board, section: Section): Column[] {
+  private columns(board: Overview, section: Section): Column[] {
     const listFocused = this.focus === "list";
     const focused = this.focus === "detail";
     const followed = this.current() && this.live();
     const unavailable = Boolean(followed?.unavailable);
     switch (section.kind) {
       case "status": {
-        const tasks = tasksOf(board, section.status.name);
+        const tasks = board.tasks.filter((task) => task.status === section.status.name);
         const { kind } = section.status;
         return [
           taskList(tasks, kind, this.item, listFocused, section.status.name),
@@ -158,7 +158,7 @@ export class App implements Component {
         const room = rooms[this.item];
         if ((focused || this.focus === "agents" || this.files) && room)
           return [this.roomColumn(room, followed, unavailable, focused)];
-        return [roomList(rooms, (r) => this.running(r).length, this.item, listFocused)];
+        return [roomList(rooms, this.item, listFocused)];
       }
       case "room":
         // Design: no list for a room; the right is its manager's conversation, or a session opened from its Agents list.
@@ -166,50 +166,37 @@ export class App implements Component {
       case "page":
         return [
           pageList(this.pageNodes(), this.item, listFocused),
-          pageDetail(this.selectedPage(), board.pages, followed?.value as string | undefined, this.scroll, focused),
+          pageDetail(
+            this.selectedPage(),
+            board.pages,
+            followed?.value as PageVersion | undefined,
+            this.scroll,
+            focused,
+          ),
         ];
     }
   }
 
   /** Every room: open ones, then closed ones, each newest first. */
-  private allRooms(): Room[] {
+  private allRooms(): RoomView[] {
     return (this.board?.rooms ?? []).toSorted((a, b) => Number(!!a.closedAt) - Number(!!b.closedAt) || b.id - a.id);
   }
 
-  /** Who's running in a room: its manager and its sessions. */
-  private running(room: Room): string[] {
-    const busy = this.board?.busy ?? [];
-    return [managerOf(room), ...this.people(room).map((s) => s.id)].filter((id) => busy.includes(id));
-  }
-
   /** A room as its manager's conversation with its Agents list, or as the session opened from that list. */
-  private roomColumn(room: Room, followed: Followed | undefined, unavailable: boolean, focused: boolean) {
-    const board = this.board;
-    const busy = board?.busy ?? [];
-    const agents: AgentRow[] = this.people(room).map((session) => ({
-      session,
-      working: busy.includes(session.id),
-      doing: board?.doing[session.id],
-      cost: board?.costs[session.id] ?? 0,
-    }));
-    const sandbox = board?.sandboxes.find((sandbox) => sandbox.room === room.id);
+  private roomColumn(room: RoomView, followed: Followed | undefined, unavailable: boolean, focused: boolean) {
     if (this.files) {
       const { open, dir, item } = this.files;
       const value = followed?.value as SandboxPath | string | undefined;
       if (open) return sandboxFile(room, open.path, value, unavailable, this.scroll, focused);
-      const rows = sandboxRows(sandbox?.diff, dir, value as SandboxPath | undefined);
-      return sandboxList(room, sandbox, dir, rows, item, this.focus === "files");
+      const rows = sandboxRows(room.diff, dir, value as SandboxPath | undefined);
+      return sandboxList(room, dir, rows, item, this.focus === "files");
     }
     const view = followed?.value as ConversationView | undefined;
-    const opened = agents.find((agent) => agent.session.id === this.opened);
+    const opened = this.people(room).find((session) => session.key === this.opened);
     if (opened) return sessionDetail(room, opened, view, unavailable, this.scroll, focused);
     return roomDetail({
       room,
-      sandbox,
-      cost: agents.reduce((sum, agent) => sum + agent.cost, board?.costs[managerOf(room)] ?? 0),
       view,
-      working: busy.includes(managerOf(room)),
-      agents,
       ...(this.focus === "agents" && { selected: this.agent }),
       unavailable,
       scroll: this.scroll,
@@ -227,7 +214,6 @@ export class App implements Component {
       const open = page?.below ? "Open" : "Read";
       keys.push(key("↑↓", "Select"));
       if (this.hasDetail()) keys.push(key("→", open));
-      if (this.selectedTask()?.room !== undefined) keys.push(key("⏎", "Open room"));
       keys.push(key("←", this.inside.length ? "Up" : "Back"));
     } else if (this.focus === "agents") {
       keys.push(key("↑↓", "Select"), key("→", "Open"), key("s", "Sandbox"), key("←", "Back"));
@@ -279,7 +265,7 @@ export class App implements Component {
     else if (this.focus === "sidebar") this.focus = this.current()?.kind === "room" ? "detail" : "list";
     else if (this.focus === "files") this.openFile();
     else if (this.focus === "agents") {
-      this.opened = this.roomAgents()[this.agent]?.id;
+      this.opened = this.roomAgents()[this.agent]?.key as number | undefined;
       this.focus = "detail";
       this.resetDetail();
     } else if (this.focus !== "list") return;
@@ -314,33 +300,15 @@ export class App implements Component {
     return order[(order.indexOf(this.focus) + 1) % order.length] ?? "sidebar";
   }
 
-  /** From a task to its room. */
-  private openRoom(id: number): void {
-    const board = this.board;
-    if (!board) return;
-    const all = sections(board);
-    const index = all.findIndex((s) => s.kind === "room" && s.room.id === id);
-    const item = index < 0 ? this.allRooms().findIndex((room) => room.id === id) : 0;
-    if (item < 0) return;
-    this.section = index < 0 ? all.findIndex((s) => s.kind === "rooms") : index;
-    this.item = item;
-    this.agent = 0;
-    this.opened = undefined;
-    this.files = undefined;
-    this.focus = "detail";
-    this.inside = [];
-    this.resetDetail();
-  }
-
   /** The room on the right: the room section's, or the one selected under Rooms. */
-  private shownRoom(): Room | undefined {
+  private shownRoom(): RoomView | undefined {
     const section = this.current();
     if (section?.kind === "room") return section.room;
     return section?.kind === "rooms" ? this.allRooms()[this.item] : undefined;
   }
 
   /** The sessions in the shown room's Agents list. */
-  private roomAgents(): Session[] {
+  private roomAgents(): SessionView[] {
     const room = this.shownRoom();
     return room ? this.people(room) : [];
   }
@@ -361,10 +329,8 @@ export class App implements Component {
 
   /** The rows of the open sandbox: the room's changes at its top, then the folder's entries. */
   private fileRows() {
-    const room = this.shownRoom();
-    const sandbox = room && this.board?.sandboxes.find((sandbox) => sandbox.room === room.id);
     const folder = this.live()?.value as SandboxPath | undefined;
-    return this.files ? sandboxRows(sandbox?.diff, this.files.dir, folder) : [];
+    return this.files ? sandboxRows(this.shownRoom()?.diff, this.files.dir, folder) : [];
   }
 
   /** `→` on a sandbox row: a change opens its diff, a folder goes in, a file opens its text. */
@@ -399,13 +365,13 @@ export class App implements Component {
   }
 
   /** The sessions of the agents a room's manager runs. */
-  private people(room: Room): Session[] {
-    return this.board?.sessions.filter((session) => session.room === room.id) ?? [];
+  private people(room: RoomView): SessionView[] {
+    return room.sessions.filter((session) => session.key !== "manager");
   }
 
   /** Whether the right has something to focus: a room, session, task, page or sandbox is selected. */
   private hasDetail(): boolean {
-    return Boolean(this.selectedTask() || this.target());
+    return Boolean(this.selectedTask() || this.detail());
   }
 
   /**
@@ -428,7 +394,7 @@ export class App implements Component {
     if (!this.board || !section) return [];
     switch (section.kind) {
       case "status":
-        return tasksOf(this.board, section.status.name);
+        return this.board.tasks.filter((task) => task.status === section.status.name);
       case "rooms":
         return this.allRooms();
       case "room":
@@ -440,7 +406,9 @@ export class App implements Component {
 
   private selectedTask() {
     const section = this.current();
-    return this.board && section?.kind === "status" ? tasksOf(this.board, section.status.name)[this.item] : undefined;
+    return this.board && section?.kind === "status"
+      ? this.board.tasks.filter((task) => task.status === section.status.name)[this.item]
+      : undefined;
   }
 
   /** In a page section, the path the list is inside: the top-level one at first, then the ones `→` went into. */
@@ -470,13 +438,13 @@ export class App implements Component {
 
   // ── live data ──────────────────────────────────────────────────────────────
 
-  /** Follows the board; when the server goes away, as on `board restart`, tries again every second until it's back. */
+  /** Follows the Board; when it goes away, as on `board restart`, tries again every second until it's back. */
   private async followBoard(): Promise<void> {
     const { signal } = this.connection;
     let first = true;
     while (!signal.aborted) {
       try {
-        for await (const board of await this.client.board({ workspace: this.workspace }, { signal })) {
+        for await (const board of follow<Overview>(this.target, "/board/overview", signal)) {
           this.board = board;
           this.disconnected = false;
           colorNames(board);
@@ -509,18 +477,20 @@ export class App implements Component {
 
   /** Follows the selected room, session, page or sandbox folder, and stops following the one before. */
   private followSelected(): void {
-    const target = this.target();
-    if (same(target, this.followed?.target)) return;
+    const detail = this.detail();
+    if (same(detail, this.followed?.detail)) return;
     this.followed?.stop.abort();
-    this.followed = target && { target, stop: new AbortController() };
+    this.followed = detail && { detail, stop: new AbortController() };
     if (this.followed) void this.follow(this.followed);
   }
 
   private async follow(followed: Followed): Promise<void> {
-    const { target, stop } = followed;
-    const options = { signal: stop.signal };
+    const { detail, stop } = followed;
+    const query = new URLSearchParams(
+      Object.entries(detail).map(([key, value]): [string, string] => [key, String(value)]),
+    );
     try {
-      for await (const value of await this.watch(target, options)) {
+      for await (const value of follow<Followed["value"]>(this.target, `/board/detail?${query}`, stop.signal)) {
         if (stop.signal.aborted) return;
         followed.value = value;
         this.tui.requestRender();
@@ -533,22 +503,8 @@ export class App implements Component {
     this.tui.requestRender();
   }
 
-  private watch(target: Target, options: { signal: AbortSignal }): Promise<AsyncIterable<Followed["value"]>> {
-    const workspace = this.workspace;
-    switch (target.kind) {
-      case "session":
-        return this.client.session({ workspace, id: target.id }, options);
-      case "page":
-        return this.client.page({ workspace, path: target.id }, options);
-      case "sandbox":
-        return this.client.sandbox({ workspace, room: target.room, path: target.id }, options);
-      case "patch":
-        return this.client.patch({ workspace, room: target.room, path: target.id }, options);
-    }
-  }
-
-  /** The selected room's manager or page. */
-  private target(): Target | undefined {
+  /** What the right follows: the shown room's manager, session or sandbox, or the selected page. */
+  private detail(): Detail | undefined {
     const section = this.current();
     if (!this.board || !section) return undefined;
     switch (section.kind) {
@@ -557,13 +513,13 @@ export class App implements Component {
         const room = this.shownRoom();
         if (!room) return undefined;
         const { files } = this;
-        if (files?.open) return { kind: files.open.change ? "patch" : "sandbox", room: room.id, id: files.open.path };
-        if (files) return { kind: "sandbox", room: room.id, id: files.dir };
-        return { kind: "session", id: this.opened ?? managerOf(room) };
+        if (files?.open) return { kind: files.open.change ? "patch" : "files", room: room.id, path: files.open.path };
+        if (files) return { kind: "files", room: room.id, path: files.dir };
+        return { kind: "conversation", room: room.id, session: this.opened ?? "manager" };
       }
       case "page": {
         const page = this.selectedPage()?.page;
-        return page && { kind: "page", id: page.path };
+        return page && { kind: "page", path: page.path };
       }
       case "status":
         return undefined;
@@ -572,10 +528,10 @@ export class App implements Component {
 
   /** The followed stream, while it's still the selected one. */
   private live(): Followed | undefined {
-    return same(this.target(), this.followed?.target) ? this.followed : undefined;
+    return same(this.detail(), this.followed?.detail) ? this.followed : undefined;
   }
 }
 
-function same(a: Target | undefined, b: Target | undefined): boolean {
+function same(a: Detail | undefined, b: Detail | undefined): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }

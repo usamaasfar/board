@@ -72,52 +72,121 @@ needs their attention?
 
 Board runs locally, built on Pi Durable.
 
-### Workspaces
+    developer ── CLI ── local process management
+              └─ TUI ── private read-only streams ─┐
+    coding agent ────── /mcp ─────────────────────┤
+                                                  Board process
+                                                    ├─ Pi Durable Harness
+                                                    ├─ room managers and sessions
+                                                    └─ room clones and microVMs
 
-A workspace is a `board.yaml` and its repository. One server
-runs multiple workspaces, each with its own Harness and storage
-under `~/.board/boards/<name>/`.
+MCP is the only interface for operating on work. The CLI manages
+local Boards. The TUI observes. There is no other API.
+
+### Boards
+
+One Board is one workspace: a `board.yaml`, its repository, one
+background process, one Harness, one credential scope, and one
+stable MCP URL, `http://127.0.0.1:<port>/mcp`. A developer runs as
+many Boards as they like. There is no central daemon.
+
+`board start <path>` registers a Board by its `name` and starts its
+process. Its machine-local data lives under
+`~/.board/workspaces/<name>/` (`BOARD_HOME` changes `~/.board`):
+
+    board.json       registration: config file and port
+    token            private access token for the CLI and TUI
+    pid              the running process
+    board.log        its log
+    auth.json        its model and MCP sign-ins
+    durable.sqlite   Pi Durable storage
+    clones/          room clones
+
+The process alone opens its storage. It binds loopback only, and its
+port is its lock: a second process for the same Board can't bind it.
+Management and observation endpoints need the token; MCP checks
+host and origin.
+
+`board reload` applies a changed `board.yaml` without stopping work,
+or keeps the old configuration and says why. Agent roles,
+instructions, skills, page scopes and statuses apply at the next
+request. Models and thinking levels apply to new sessions and rooms.
+Sandbox settings apply to the next VM. A new MCP server or model
+provider must be signed in first. A changed `name` or `cwd` needs
+`board restart`.
 
 ### Rooms
 
 A room is a manager's durable conversation. Its identity and
-history survive the coding agent that opened it.
+history survive the coding agent that opened it. Rooms are numbered
+`#1`, `#2`, ... and numbers are never reused.
 
-The coding agent gives the manager direction through MCP.
-The manager's final answers are what the coding agent reads.
+The coding agent gives the manager direction through MCP. The
+manager's final answers are what the coding agent reads. A room is
+open or closed (its lifecycle), and working or idle (its activity).
+Idle isn't done. A manager asks for a decision explicitly.
 
-Closing a room stops its sessions, preserves its work on the
-room branch, and removes its sandbox. The room leaves the open
-lists but remains readable. Sending a message reopens it.
+The coding agent's messages steer the manager's run, or follow it
+up. `room_read` shows a room now and its manager's latest final
+answer; `page` or `limit` page through the exchange, newest page
+first, by Pi Durable's own cursors.
+
+`room_stop` aborts the manager's ownership tree with its background
+work: its run, its reporters, and its sessions, each owned by an
+anchor task in that tree, as Pi's background subagents are. The
+room stays open. `room_continue` is Pi's native continue.
+
+Closing a room stops its work the same way, saves its work on the
+room branch and removes its sandbox, in a durable task that reports
+in the room's history. Git transfers and close cleanup belong to
+the Board's own conversation, outside every room's abort. The room
+leaves the open lists but remains readable. `room_reopen` returns
+it without sending anything, and sending a message reopens it too.
+
+Stopping the Board closes its Harness without aborting anything;
+starting it resumes what was pending.
 
 ### Tasks
 
-Tasks track commitments across the workspace. The coding agent
-creates, edits, assigns, and deletes them. Managers move their
-assigned tasks through the configured statuses.
-
-A room can have several tasks or none.
+Tasks track commitments across the workspace: `t-1`, `t-2`, ... in
+the configured statuses. Only the coding agent creates, edits, moves
+and deletes them. Managers and agents read them. Rooms contribute
+by mentioning a task's id; tasks aren't assigned to rooms.
 
 ### Agents
 
 Agent definitions live in `board.yaml`. A session is a running
-instance of an agent, belonging to one room.
+instance of an agent in one room, numbered within the room. The
+manager is addressed as `manager`.
 
 The manager briefs sessions and receives their final answers as
-input. Agents communicate through their manager.
+input, once, even across a restart. A background reporter task per
+message delivers each answer. Agents communicate through their
+manager.
 
 ### Pages
 
-Pages are shared Markdown documents addressed by path. Each is
-a Pi Durable conversation whose entries are its versions.
+Pages are shared Markdown documents addressed by path; folders are
+implicit. Each is a Pi Durable conversation whose entries are its
+versions, and an entry's id is its version.
 
-Everyone can read them. Managers write where `manager.pages`
-allows. Instructions and skills can be pages.
+Everyone reads them. Managers write where `manager.pages` allows.
+The coding agent writes and deletes. A deleted page leaves listings
+and search; its history stays, and writing the path again continues
+it. Instructions and skills can be pages.
+
+### Images
+
+The coding agent, managers and agents send images with their
+messages as native image content. Images a participant received are
+labelled with references, so it forwards them without copying their
+data. `share_image` attaches a sandbox file or a received image to
+the participant's next answer.
 
 ### Sandboxes
 
-Each room gets an isolated clone on `board/room-<n>` and a
-microVM configured by `board.yaml`.
+Each room gets an isolated clone on `board/room-<n>` and a microVM
+configured by `board.yaml`.
 
 Coding tools run in the VM. Models, MCP, pages, and credentials
 stay in the server.
@@ -126,34 +195,48 @@ The VM stops after five idle minutes. Closing a room or leaving
 its sandbox unused for fourteen days preserves the branch in the
 repository and removes the clone.
 
-Moving work between the repository and a sandbox is explicit.
-Reading a room never changes Git state.
+Moving work between the repository and a sandbox is explicit:
+`sandbox_pull` merges a repository branch into the room,
+`sandbox_push` puts the room's work on a repository branch. Each is
+a durable task that reports in the room's history. Reading a room
+never starts its VM or changes Git state.
+
+The VM doesn't see files the host replaces under it, and Git
+replaces its index and refs that way. The host only reads a clone,
+with commands that never write (`diff-index`, not `diff`); Git
+that changes a clone while its VM may run runs in the VM.
+
+### The terminal
+
+The TUI follows one Board over two private streams: an overview of
+rooms, sessions, tasks and pages, and the one thing selected (a
+transcript, a page, or a file in a sandbox). Closing it stops only
+the observation.
 
 ## Where things live
 
     src/
-      main.ts             CLI entry point
-      cli/                Installation-facing and workspace commands
-      tui/                Read-only terminal workspace
-      server/
-        index.ts          Server, workspaces, MCP and RPC endpoints
-        workspace.ts      Workspace operations and Pi Durable
-        mcp.ts            Tools exposed to coding agents
-        sandboxes.ts      Room environments and lifecycle
-        extensions/       Manager and agent prompts, tools and skills
-      contract.ts         RPC contract for the CLI and TUI
-      config.ts           board.yaml schema and loading
-      *.ts                Shared modules
+      main.ts           CLI entry point
+      config.ts         board.yaml schema and loading
+      paths.ts          Board home and per-Board paths
+      types.ts          Types shared by the runtime and the TUI
+      board/            The Board runtime: rooms, sessions, tasks, pages
+        agents/         Manager and agent extensions, skills, MCP tools
+        sandbox/        Clones, VMs, Git transfers and file observation
+      server/           The process: HTTP, lifecycle, private streams
+      mcp/              Tools exposed to coding agents
+      cli/              Registration, process control, setup
+        commands/       Developer commands
+      tui/              Read-only terminal
+        views/          Rooms, sessions, sandbox, tasks, pages
+      integrations/     Credentials, models and outgoing MCP
 
-    skills/board/         How coding agents use Board
-    docs/                 Project memory
+    skills/board/       How coding agents use Board
+    docs/               Project memory
 
-The server is the only process that opens workspace storage.
-
-The server, CLI, and TUI share top-level modules rather than
-importing each other's implementations. The exceptions are
-`board serve` loading the server lazily and the CLI opening
-the TUI.
+The runtime doesn't import the server, MCP, CLI or TUI. The server
+hosts one runtime. The CLI loads the server lazily for
+`board serve` and opens the TUI.
 
 ## How we write code
 
@@ -192,9 +275,11 @@ bun install
 bun dev
 ```
 
-`bun dev` opens the development workspace using `board-dev.yaml`,
-the repository's `.board/` directory, and a separate port.
-It runs beside the installed Board.
+`bun dev` starts the development Board from `board-dev.yaml` with
+the repository's `.board/` as its home, and opens its terminal. It
+runs beside your installed Boards, with its own sign-ins, which
+its first start asks for. `bun board <command>` runs any other
+command against that home.
 
 Test the behavior through the interface that uses it. For
 agent-facing changes, drive a running Board over MCP as a coding

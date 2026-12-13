@@ -6,8 +6,8 @@ import {
   styleText,
   truncateToWidth,
 } from "@earendil-works/pi-tui";
-import { colorMode, paint, palette, theme } from "../theme.ts";
-import type { Board, StatusKind } from "../types.ts";
+import type { Overview, StatusKind } from "../types.ts";
+import { colorMode, paint, palette, theme } from "./theme.ts";
 
 /** A glyph and a color per status kind. Only the glyph is colored; the status name stays neutral. */
 const STATUS_GLYPHS: Record<StatusKind, [string, (text: string) => string]> = {
@@ -102,7 +102,7 @@ type NameColors = Map<string, (typeof PASTELS)[number]>;
 let agentColors: NameColors = new Map();
 
 /** Every hire gets its pastel; the manager stays white, like the user. */
-export function colorNames({ agents }: Pick<Board, "agents">): void {
+export function colorNames({ agents }: Pick<Overview, "agents">): void {
   agentColors = pastelsByName(agents.filter((agent) => agent.name !== "manager"));
 }
 
@@ -120,9 +120,9 @@ function pastelsByName(names: { name: string }[]): NameColors {
   return colors;
 }
 
-/** `text` in the color of `name`: an agent or one of its sessions in the agent's pastel; the user and managers in white. */
+/** `text` in the color of `name`: an agent or one of its sessions (`#2 engineer`) in the agent's pastel; the rest white. */
 export function author(name: string, text = name, bold = false): string {
-  const color = agentColors.get(name.replace(/-\d+$/, ""));
+  const color = agentColors.get(name.replace(/^#\d+ /, ""));
   if (color) return styleText(text, { fg: color, bold }, colorMode);
   return bold ? theme.strong(text) : theme.text(text);
 }

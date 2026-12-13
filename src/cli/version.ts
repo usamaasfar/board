@@ -31,7 +31,7 @@ export async function latest(signal?: AbortSignal): Promise<string | undefined> 
  */
 export async function newer(): Promise<string | undefined> {
   if (VERSION === "0.0.0") return undefined;
-  const file = join(home.dir, "latest.json");
+  const file = join(home, "latest.json");
   const saved = await readFile(file, "utf8")
     .then((text) => JSON.parse(text) as { version?: string; at: number })
     .catch(() => undefined);

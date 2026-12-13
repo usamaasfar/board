@@ -1,5 +1,5 @@
-/** Pages' rules, shared by the server, the CLI and the TUI: paths, write access, titles, links, levels and skills. */
-import type { Page } from "./types.ts";
+/** Pages' rules, shared by the runtime, MCP and the TUI: paths, write access, titles, links, levels and skills. */
+import type { PageView } from "./types.ts";
 
 const SEGMENT = "[a-z0-9][a-z0-9-]*";
 
@@ -27,18 +27,18 @@ export function linksOf(text: string): string[] {
 export interface PageNode {
   path: string;
   title: string;
-  page?: Page;
+  page?: PageView;
   below: number;
 }
 
-export function pageNode(pages: Page[], path: string): PageNode {
+export function pageNode(pages: PageView[], path: string): PageNode {
   const page = pages.find((p) => p.path === path);
   const below = pages.filter((p) => p.path.startsWith(`${path}/`)).length;
   return { path, title: page?.title ?? path.split("/").at(-1) ?? path, page, below };
 }
 
 /** The paths one level under `parent`, the top level when undefined; `skills` first at the top. */
-export function pagesUnder(pages: Page[], parent?: string): PageNode[] {
+export function pagesUnder(pages: PageView[], parent?: string): PageNode[] {
   const depth = parent ? parent.split("/").length + 1 : 1;
   const under = parent ? pages.filter((page) => page.path.startsWith(`${parent}/`)) : pages;
   const paths = [...new Set(under.map((page) => page.path.split("/").slice(0, depth).join("/")))].toSorted();
@@ -47,7 +47,7 @@ export function pagesUnder(pages: Page[], parent?: string): PageNode[] {
 }
 
 /** What a page's text says about it: its title, and the `name` and `description` in its frontmatter, as skills have. */
-export function pageMeta(path: string, text: string): Pick<Page, "title" | "name" | "description"> {
+export function pageMeta(path: string, text: string): Pick<PageView, "title" | "name" | "description"> {
   const front = text.match(/^---\n([\s\S]*?)\n---(\n|$)/);
   const body = front ? text.slice(front[0].length) : text;
   const title = body.match(/^#[ \t]+(.+)$/m)?.[1]?.trim() || (path.split("/").at(-1) ?? path);
@@ -74,7 +74,7 @@ export const skillPath = (name: string) => `${SKILLS}/${name}`;
  * `SKILL.md`): it must exist, and its frontmatter must have a `description`, the text that says when to load it. A
  * `name` there must match. Undefined when it's a skill.
  */
-export function skillProblem(name: string, pages: Page[]): string | undefined {
+export function skillProblem(name: string, pages: PageView[]): string | undefined {
   const page = pages.find((p) => p.path === skillPath(name));
   if (!page) return `${skillPath(name)} doesn't exist`;
   const why = invalidSkill(page);
@@ -82,7 +82,7 @@ export function skillProblem(name: string, pages: Page[]): string | undefined {
 }
 
 /** Why a skill's page isn't a valid skill: `has no description in its frontmatter`; undefined when it is. */
-export function invalidSkill(page: Page): string | undefined {
+export function invalidSkill(page: PageView): string | undefined {
   if (!page.description) return "has no description in its frontmatter";
   const name = page.path.slice(SKILLS.length + 1);
   if (page.name && page.name !== name) return `is named "${page.name}" in its frontmatter`;

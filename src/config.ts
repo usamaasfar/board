@@ -23,7 +23,7 @@ const Hire = z.strictObject({
 });
 
 const File = z.strictObject({
-  // Also the folder of its data: `~/.board/boards/<name>`.
+  // Names the Board: its registration, its data under `~/.board/workspaces/<name>`, and its MCP server.
   name: Name,
   cwd: z.string().default("."),
   manager: Hire.extend({
@@ -75,7 +75,7 @@ export interface Config {
   cwd: string;
   /** Every room's manager. */
   manager: Agent;
-  /** The hires managers start sessions of. */
+  /** The agents managers start sessions of. */
   agents: Agent[];
   /** In order; new tasks start in the first. */
   statuses: Status[];
@@ -100,7 +100,7 @@ export function loadEnv({ root }: Config): void {
 }
 
 /** The `board.yaml` of `path`: the file, or the one in the directory. */
-export function configFile(path: string): string {
+function configFile(path: string): string {
   return path.endsWith(".yaml") || path.endsWith(".yml") ? resolve(path) : resolve(path, "board.yaml");
 }
 

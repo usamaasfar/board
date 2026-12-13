@@ -3,30 +3,19 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import type { AuthInteraction, AuthType, Models } from "@earendil-works/pi-ai";
 import { type Config, ConfigError, loadConfig, loadEnv, type McpServer } from "../config.ts";
-import { isPulled, pull } from "../images.ts";
-import { connectMcp, McpSignInRequired, signInMcp } from "../mcp.ts";
-import { loadModels, providersOf, splitModel } from "../models.ts";
-import { home } from "../paths.ts";
-import { cancelled, Screen } from "./screen.ts";
+import type { Auth } from "../integrations/auth.ts";
+import { connectMcp, McpSignInRequired, signInMcp } from "../integrations/mcp.ts";
+import { loadModels, providersOf, splitModel } from "../integrations/models.ts";
+import { deviceIdFile, home } from "../paths.ts";
+import { cancelled, type Screen } from "../tui/screen.ts";
+import { isPulled, pull } from "./images.ts";
 
 /**
- * Gets the workspace of `path` (a `board.yaml`, or a directory with one) ready to open: checks `board.yaml`, signs in
- * to every model provider and MCP server its agents use, asking where something is missing, and pulls the sandbox
- * image. Shows every step; undefined when something isn't ready.
+ * Gets the Board of `config` ready to start: signs it in to every model provider and MCP server its agents use,
+ * asking where something is missing, and pulls the sandbox image. Shows every step; false when something isn't ready.
  */
-export async function prepare(path: string): Promise<Config | undefined> {
-  const screen = new Screen();
-  try {
-    const config = await check(screen, path);
-    if (!config || !(await signIn(screen, config)) || !(await pullImage(screen, config))) return undefined;
-    return config;
-  } catch (error) {
-    if (error === cancelled || screen.signal.aborted) screen.note("Cancelled.");
-    else screen.fail(error instanceof Error ? error.message : String(error));
-    return undefined;
-  } finally {
-    await screen.close();
-  }
+export async function prepare(screen: Screen, config: Config, auth: Auth): Promise<boolean> {
+  return (await signIn(screen, config, auth)) && (await pullImage(screen, config));
 }
 
 /** `board.yaml` of `path`, checked, with its counts on the screen; undefined, with its problems shown, when it's wrong. */
@@ -48,9 +37,9 @@ export async function check(screen: Screen, path: string): Promise<Config | unde
 }
 
 /** Every provider and MCP server the agents use, signed in. False when one couldn't be. */
-async function signIn(screen: Screen, config: Config): Promise<boolean> {
+async function signIn(screen: Screen, config: Config, auth: Auth): Promise<boolean> {
   let ok = true;
-  const models = loadModels();
+  const models = loadModels(auth);
   screen.section("Models");
   const hires = [config.manager, ...config.agents];
   for (const agent of hires) {
@@ -72,7 +61,7 @@ async function signIn(screen: Screen, config: Config): Promise<boolean> {
   for (const server of config.mcp) {
     const users = hires.filter((agent) => agent.mcp.includes(server.name)).map((agent) => agent.name);
     try {
-      await connect(screen, server).then((client) => client.close());
+      await connect(screen, server, auth).then((client) => client.close());
       screen.ok(server.name, users.join(", ") || "no agent uses it");
     } catch (error) {
       if (error === cancelled) throw error;
@@ -142,22 +131,23 @@ function interaction(screen: Screen, links: (() => void)[]): AuthInteraction {
 }
 
 /** A client of `server`, signing in through the browser when it asks. */
-async function connect(screen: Screen, server: McpServer) {
+async function connect(screen: Screen, server: McpServer, auth: Auth) {
   try {
-    return await connectMcp(server);
+    return await connectMcp(server, auth);
   } catch (error) {
     if (!(error instanceof McpSignInRequired) || !screen.interactive) throw error;
-    await browserSignIn(screen, error);
-    return connectMcp(server);
+    await browserSignIn(screen, error, auth);
+    return connectMcp(server, auth);
   }
 }
 
 /** The browser sign-in `required` asks for, its link on the screen until it's done. */
-export async function browserSignIn(screen: Screen, required: McpSignInRequired): Promise<void> {
+export async function browserSignIn(screen: Screen, required: McpSignInRequired, auth: Auth): Promise<void> {
   let hide = () => {};
   try {
     await signInMcp(
       required,
+      auth,
       (url) => {
         hide = screen.link(`Sign in to ${required.server.name}`, url);
       },
@@ -172,11 +162,11 @@ export async function browserSignIn(screen: Screen, required: McpSignInRequired)
 /** This installation's ID: made once, then the same every time. pi-ai asks for it synchronously. */
 function deviceId(): string {
   try {
-    return readFileSync(home.device, "utf8").trim();
+    return readFileSync(deviceIdFile, "utf8").trim();
   } catch {
     const id = randomUUID();
-    mkdirSync(home.dir, { recursive: true, mode: 0o700 });
-    writeFileSync(home.device, id, { mode: 0o600 });
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    writeFileSync(deviceIdFile, id, { mode: 0o600 });
     return id;
   }
 }

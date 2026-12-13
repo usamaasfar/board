@@ -1,8 +1,8 @@
-/** A workspace's data, shared by the server, the CLI and the TUI. */
+/** Types the Board runtime and the terminal share: configuration, tasks, sandboxes, and the overview the TUI shows. */
 
 type Thinking = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
-/** The manager, or a hire from `board.yaml`. */
+/** The manager, or an agent from `board.yaml`. */
 export type Agent = {
   name: string;
   role: string;
@@ -15,116 +15,43 @@ export type Agent = {
   skills: string[];
   /** MCP servers it gets the tools of, by name. */
   mcp: string[];
-  /** Where it may write pages (`design`, `*`): only the manager writes. Every agent reads every page. */
+  /** Where it may write pages (`design`, `*`): only the manager writes. Everyone reads every page. */
   pages: string[];
 };
 
-/** The sandbox every room gets one of, from `board.yaml`. Sizes in MiB. */
+/** The sandbox every room gets, from `board.yaml`. Sizes in MiB. */
 export type Template = {
   /** An OCI image: `node:24`. */
   image: string;
-  /** Runs once in the repo clone, before anyone works in it. */
+  /** Runs once in a new clone, before anyone works in it. */
   setup?: string;
   cpus: number;
   memory: number;
   disk: number;
 };
 
-/** What a status means: whether its tasks are open or closed. */
+/** What a status means: whether its tasks are outstanding or closed. */
 export type StatusKind = "backlog" | "todo" | "working" | "completed" | "canceled";
 
-export type Status = {
-  name: string;
-  description: string;
-  kind: StatusKind;
-};
+export type Status = { name: string; description: string; kind: StatusKind };
 
-/**
- * One line of work with its own manager, its sessions and its sandbox: a clone of the repo on `board/room-<id>`,
- * from `base`. The manager's conversation is the room's conversation.
- */
-export type Room = {
-  /** `#3` is 3. Numbers are never reused. */
-  id: number;
-  title: string;
-  conversation: number;
-  /** The commit checked out in the repo when the room opened: where its branch starts. */
-  base: string;
-  /** The branch checked out in the repo when the room opened, if one was: what its changes compare to. */
-  from?: string;
-  /** Epoch ms. */
-  createdAt: number;
-  /** The last message in or out of the room, or its last use of the sandbox. */
-  activeAt: number;
-  /** Epoch ms, when the coding agent closed it; the user's next message opens it again. */
-  closedAt?: number;
-  needsInput?: boolean;
-};
-
+/** A commitment the coding agent tracks across rooms. Rooms refer to it by id; nothing assigns it. */
 export type Task = {
   /** `t-3`. Numbers are never reused. */
   id: string;
   title: string;
   description: string;
   status: string;
-  /** The room working on it. */
-  room?: number;
   /** Epoch ms. */
   createdAt: number;
   updatedAt: number;
 };
 
-/** A running instance of an agent in one room: one Pi Durable conversation, reached only by the room's manager. */
-export type Session = {
-  /** Agent name and instance number: `engineer-1`. Numbers are never reused. */
-  id: string;
-  agent: string;
-  room: number;
-  conversation: number;
-  /** Epoch ms. */
-  startedAt: number;
-  /** The first line of the manager's latest message to it, and when it was sent. */
-  brief?: { text: string; at: number };
-};
-
-/** A markdown page: a Pi Durable conversation without a model, whose entries are its versions. */
-export type Page = {
-  /** Lowercase segments joined by `/`: `design/product`. */
-  path: string;
-  /** Its first `# ` heading, else the last segment of its path. */
-  title: string;
-  /** The `name` in its frontmatter: a skill's, which must match its path. */
-  name?: string;
-  /** The `description` in its frontmatter: when to load a skill. */
-  description?: string;
-  conversation: number;
-  /** `user`, or the manager of a room: `#3`. */
-  createdBy: string;
-  editedBy: string;
-  /** Epoch ms. */
-  createdAt: number;
-  editedAt: number;
-};
-
-/** What reaches a manager or a session: from `user` (the coding agent), `manager`, or a session id. */
-export type Message = {
-  from: string;
-  text: string;
-  /** Epoch ms. */
-  at: number;
-};
-
 /** A file a room's work changed: its `git diff` status (`A`, `M`, `D`, …) and the lines added and removed. */
 export type FileChange = { path: string; status: string; added: number; removed: number };
 
-/** A room's work: each file it changed, and the lines added and removed in all. */
+/** A room's work against the commit it opened on: each file it changed, and the lines added and removed in all. */
 export type Diff = { files: FileChange[]; added: number; removed: number };
-
-/**
- * A room's sandbox: `active` while its VM runs, `idle` with only its clone on disk, `removed` once the clone is gone
- * and its work is on its branch in the repo. `diff` is the room's work against the branch it opened from.
- */
-export type Sandbox = { room: number; status: "active" | "idle" | "removed"; diff?: Diff };
 
 /** An entry of a folder in a sandbox's clone; `files` counts what a folder holds at any depth. */
 export type FileEntry =
@@ -137,26 +64,75 @@ export type FileEntry =
  */
 export type SandboxPath =
   | { kind: "folder"; entries: FileEntry[] }
-  | { kind: "file"; size: number; text?: string; skipped?: "binary" | "link" | "large" };
+  | { kind: "file"; size: number; text?: string; skipped?: "binary" | "link" | "large" }
+  | { kind: "missing"; reason: string };
 
-/** A workspace now, as the TUI shows it. */
-export type Board = {
+/** A room's manager (`manager`) or one of its sessions, by its number in the room. */
+export type SessionKey = "manager" | number;
+
+/** A manager or session as the overview shows it. */
+export type SessionView = {
+  key: SessionKey;
+  agent: string;
+  working: boolean;
+  /** What it's doing now: the tool call it runs (`bash  bun test`), or `thinking…`. */
+  doing?: string;
+  /** The first line of the manager's latest message to a session, and when it was sent. */
+  brief?: { text: string; at: number };
+  /** `provider/model` it runs, and its thinking level. */
+  model?: string;
+  thinking?: string;
+  /** Share of its model's context window its latest request used, 0–1; unknown after a compaction or before a run. */
+  context?: number;
+  /** Dollars spent; unknown when it hasn't run or its model has no prices. */
+  cost?: number;
+};
+
+/** A room as the overview shows it. */
+export type RoomView = {
+  id: number;
+  title: string;
+  createdAt: number;
+  activeAt: number;
+  closedAt?: number;
+  /** Its manager asked the coding agent for a decision. */
+  waiting: boolean;
+  working: boolean;
+  /** `board/room-<n>`. */
+  branch: string;
+  /** `running` while its VM runs, `idle` with only its clone, `none` without a clone. */
+  sandbox: "running" | "idle" | "none";
+  /** Its work against the commit it opened on, uncommitted work included; absent when it has none anywhere. */
+  diff?: Diff;
+  /** Git transfers and cleanup under way: `pull main`, `close`. */
+  operations: string[];
+  /** The manager first, then the sessions by number. */
+  sessions: SessionView[];
+  cost?: number;
+};
+
+/** A page as listed: its latest version's title and skill fields, never its text. */
+export type PageView = {
+  path: string;
+  title: string;
+  /** The `name` and `description` in its frontmatter: a skill's. */
+  name?: string;
+  description?: string;
+  /** Its latest version: the id of the entry that holds it. */
+  version: number;
+};
+
+/** The whole Board now, as the TUI's overview stream sends it. */
+export type Overview = {
   name: string;
   cwd: string;
   statuses: Status[];
-  /** The manager first, then the hires. */
+  /** The manager first, then the agents. */
   agents: Agent[];
-  sandbox: Template;
-  rooms: Room[];
+  rooms: RoomView[];
   tasks: Task[];
-  sessions: Session[];
-  /** Rooms that have or had a sandbox. */
-  sandboxes: Sandbox[];
-  pages: Page[];
-  /** Dollars spent by each room's manager (`manager-3`) and each session. */
-  costs: Record<string, number>;
-  /** Sessions with a run under way, and rooms whose manager has one: `manager-3`. */
-  busy: string[];
-  /** What each busy session is doing now: the tool call it runs (`bash  bun test`), or `thinking…`. */
-  doing: Record<string, string>;
+  pages: PageView[];
 };
+
+/** A page's latest version, as the page detail stream sends it. */
+export type PageVersion = { version: number; text: string; by: string; at: number };
