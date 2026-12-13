@@ -1,5 +1,6 @@
 <div align="center">
 <img src="docs/assets/board.svg" alt="Board logo" width="80" height="80">
+</div>
 
 # Board
 
@@ -8,8 +9,6 @@
 The workspace is permanent. Conversations are temporary.
 
 [Get started](#get-started) · [How it works](#how-it-works) · [Agent skill](skills/board/SKILL.md) · [Development](#development)
-
-</div>
 
 Give your coding agent a job that will take a while. Keep working together on something else. Close the terminal. Come back tomorrow with a different agent and ask **“Where did we leave off?”**
 
