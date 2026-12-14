@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { type ExecOutput, SandboxNotFoundError, Sandbox as Vm } from "microsandbox";
 import type { Template } from "../../config/config.ts";
 import type { RoomView } from "../../shared/overview.ts";
-import type { SandboxPath } from "../../shared/sandbox.ts";
+import type { FileDiff, SandboxPath } from "../../shared/sandbox.ts";
 import { observe } from "../observation.ts";
 import { BoardError, type Room } from "../state.ts";
 import { SandboxEnv } from "./environment.ts";
@@ -89,9 +89,15 @@ export class Sandboxes {
     });
   }
 
-  /** One file's changes in the room's work, as `git diff` shows them, then after each report. */
-  changes(room: Room, path: string, signal: AbortSignal): AsyncGenerator<string> {
-    return this.follow(room, signal, async () => (await this.observation(room))?.patches[path] ?? "");
+  /** One file's changes in the room's work, as `git diff` shows them, with its text, then after each report. */
+  changes(room: Room, path: string, signal: AbortSignal): AsyncGenerator<FileDiff> {
+    return this.follow(room, signal, async () => {
+      const observed = await this.observation(room);
+      if (!observed) return { patch: "" };
+      const file = await readPath(this.path(room), observed.files, path);
+      const text = file.kind === "file" ? file.text : undefined;
+      return { patch: observed.patches[path] ?? "", ...(text !== undefined && { text }) };
+    });
   }
 
   /** Whether the room has a clone, ready for work. */

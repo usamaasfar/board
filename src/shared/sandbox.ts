@@ -4,6 +4,9 @@ export type FileChange = { path: string; status: string; added: number; removed:
 /** A room's work against the commit it opened on: each file it changed, and the lines added and removed in all. */
 export type Diff = { files: FileChange[]; added: number; removed: number };
 
+/** One file's changes as `git diff` shows them, and its text now when it's readable, to show them in place. */
+export type FileDiff = { patch: string; text?: string };
+
 /** An entry of a folder in a sandbox's clone; `files` counts what a folder holds at any depth. */
 export type FileEntry =
   | { kind: "folder"; name: string; files: number }

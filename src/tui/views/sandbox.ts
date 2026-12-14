@@ -1,5 +1,5 @@
 import type { RoomView } from "../../shared/overview.ts";
-import type { Diff, FileChange, FileEntry, SandboxPath } from "../../shared/sandbox.ts";
+import type { Diff, FileEntry, SandboxPath } from "../../shared/sandbox.ts";
 import { type Column, detailColumn, inView, type Scroll } from "../frame.ts";
 import { invert } from "../style.ts";
 import { spread, until } from "../text.ts";
@@ -52,10 +52,6 @@ export function changesList(diff: Diff | undefined, selected: number, focused: b
   );
 }
 
-/** `+17 −4`: a changed file's lines added and removed. */
-const counts = ({ added, removed }: FileChange) =>
-  [added && theme.green(`+${added}`), removed && theme.red(`−${removed}`)].filter(Boolean).join(" ");
-
 /** A folder of the room's sandbox, one row an entry: folders with how many files they hold, then files. */
 export function sandboxList(
   room: RoomView,
@@ -97,46 +93,24 @@ function entryText(row: FileEntry, width: number): string {
   return `  ${theme.text(row.name)}`;
 }
 
-/** A file in the sandbox: its changes as `git diff` shows them, colored, with their counts, or its text. */
+/** A file in the sandbox: its text. */
 export function sandboxFile(
   room: RoomView,
   path: string,
-  value: SandboxPath | string | undefined,
+  value: SandboxPath | undefined,
   unavailable: boolean,
   scroll: Scroll,
   focused: boolean,
-  change?: FileChange,
 ): Column {
-  return detailColumn(scroll, focused, (width) => ({
-    head: [
-      spread(
-        `${theme.strong(`#${room.id}`)} ${theme.dim(change ? "› changes ›" : "› sandbox ›")} ${theme.text(path)}`,
-        change ? counts(change) : "",
-        width,
-      ),
-      "",
-    ],
+  return detailColumn(scroll, focused, () => ({
+    head: [`${theme.strong(`#${room.id}`)} ${theme.dim("› sandbox ›")} ${theme.text(path)}`, ""],
     body: () => {
       if (unavailable) return [theme.dim("Not available. Press ← and open it again.")];
       if (value === undefined) return [theme.dim("Loading…")];
-      if (typeof value === "string") return patchLines(value);
       if (value.kind === "missing") return [theme.dim(value.reason)];
       if (value.kind !== "file") return [];
       if (value.text === undefined) return [theme.dim(`Not shown: a ${value.skipped} file.`)];
       return value.text.replace(/\t/g, "  ").split("\n").map(theme.muted);
     },
   }));
-}
-
-/** A patch from its first hunk: additions green, removals red, hunk headers dim. */
-function patchLines(patch: string): string[] {
-  const lines = patch.replace(/\t/g, "  ").split("\n");
-  const start = lines.findIndex((line) => line.startsWith("@@"));
-  if (start < 0) return [theme.dim(patch.trim() ? "A binary file." : "No changes.")];
-  return lines.slice(start).map((line) => {
-    if (line.startsWith("@@")) return theme.dim(line);
-    if (line.startsWith("+")) return theme.green(line);
-    if (line.startsWith("-")) return theme.red(line);
-    return theme.muted(line);
-  });
 }

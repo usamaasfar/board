@@ -1,7 +1,7 @@
 import { boardPaths, urlOf } from "../config/paths.ts";
 import type { BoardView } from "../shared/overview.ts";
 import type { PageVersion } from "../shared/pages.ts";
-import type { SandboxPath } from "../shared/sandbox.ts";
+import type { FileDiff, SandboxPath } from "../shared/sandbox.ts";
 import type { Transcript } from "../shared/transcript.ts";
 
 /** The Board the TUI follows: its name and port. */
@@ -19,7 +19,7 @@ export type Detail =
 /** A followed detail: its latest value, and whether its stream ended. */
 export interface Followed {
   detail: Detail;
-  value?: Transcript | PageVersion | SandboxPath | string;
+  value?: Transcript | PageVersion | SandboxPath | FileDiff;
   unavailable?: boolean;
   stop: AbortController;
 }

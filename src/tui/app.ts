@@ -2,13 +2,14 @@ import { type Component, type KeyId, matchesKey, type TUI, truncateToWidth } fro
 import { tilde } from "../config/paths.ts";
 import type { BoardView, RoomView, SessionView } from "../shared/overview.ts";
 import { type PageNode, type PageVersion, pageNode, pagesUnder } from "../shared/pages.ts";
-import type { SandboxPath } from "../shared/sandbox.ts";
+import type { FileDiff, SandboxPath } from "../shared/sandbox.ts";
 import type { Transcript } from "../shared/transcript.ts";
 import { type Board, Connection, type Detail, type Followed } from "./connection.ts";
 import { type Column, renderFrame, type Scroll, scrollBy, scrollEnd, scrollTop } from "./frame.ts";
 import { SPINNER_INTERVAL_MS } from "./style.ts";
 import { clamp } from "./text.ts";
 import { theme } from "./theme.ts";
+import { changeDetail } from "./views/diff.ts";
 import { pageDetail, pageList } from "./views/pages.ts";
 import { roomDetail, roomList, sessionDetail, sessionList } from "./views/rooms.ts";
 import { changesList, folderEntries, sandboxesList, sandboxFile, sandboxList } from "./views/sandbox.ts";
@@ -37,6 +38,8 @@ interface Files {
   up: { dir: string; item: number }[];
   open?: string;
   changes?: number;
+  /** Whether diffs show the unchanged lines between their changes (`e`). */
+  full?: boolean;
 }
 
 /**
@@ -130,6 +133,7 @@ export class App implements Component {
     else if (is("s") && this.shownRoom() && ["detail", "workers", "files"].includes(this.focus)) this.toggleFiles();
     else if (is("t") && this.showsConversation()) this.expanded = !this.expanded;
     else if (is("d") && this.files && this.hasChanges()) this.toggleChanges();
+    else if (is("e") && this.files?.changes !== undefined) this.files.full = !this.files.full;
     else if (is("tab")) {
       this.focus = this.nextFocus();
       // The Workers list belongs to the manager's conversation: reaching it leaves an open session.
@@ -216,15 +220,17 @@ export class App implements Component {
   private roomColumns(room: RoomView, followed: Followed | undefined, unavailable: boolean, focused: boolean) {
     if (this.files) {
       const { open, dir, item, changes } = this.files;
-      const value = followed?.value as SandboxPath | string | undefined;
+      const { value } = followed ?? {};
       if (changes !== undefined) {
         const change = room.diff?.files[changes];
         const list = changesList(room.diff, changes, this.focus === "files");
         if (!change) return [list];
-        return [list, sandboxFile(room, change.path, value, unavailable, this.scroll, focused, change)];
+        const diff = value as FileDiff | undefined;
+        return [list, changeDetail(room, change, diff, unavailable, this.scroll, focused, this.files.full === true)];
       }
-      if (open) return [sandboxFile(room, open, value, unavailable, this.scroll, focused)];
-      return [sandboxList(room, dir, folderEntries(value), item, this.focus === "files")];
+      const folder = value as SandboxPath | undefined;
+      if (open) return [sandboxFile(room, open, folder, unavailable, this.scroll, focused)];
+      return [sandboxList(room, dir, folderEntries(folder), item, this.focus === "files")];
     }
     const transcript = followed?.value as Transcript | undefined;
     const opened = this.people(room).find((session) => session.key === this.opened);
@@ -267,6 +273,7 @@ export class App implements Component {
       if (this.roomWorkers().length && !this.opened && !this.files) keys.push(key("tab", "Workers"));
       if (this.shownRoom() && !this.files) keys.push(key("s", "Sandbox"));
       if (this.showsConversation()) keys.push(key("t", this.expanded ? "Hide activity" : "Show activity"));
+      if (this.files?.changes !== undefined) keys.push(key("e", this.files.full ? "Collapse" : "Expand"));
       if (this.files && this.hasChanges()) keys.push(key("d", this.files.changes !== undefined ? "Files" : "Changes"));
       keys.push(
         key(
