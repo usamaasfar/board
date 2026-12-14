@@ -6,7 +6,7 @@ Use a page when knowing something today should change how another room works tom
 
 After a startup investigation, ask the manager to write `benchmarks/cold-start`. A useful page names the environment, the exact measurement command, what counts as a cold run, and why the team chose that method. Include the baseline revision so a future reader can reproduce it.
 
-Use lowercase letters, digits, and hyphens in each path segment. Start each segment with a letter or digit and separate segments with `/`. Folders are implicit. A page is stored in Board, not as a Markdown file in Git.
+Use lowercase letters, digits, and hyphens in each path segment. Start each segment with a letter or digit and separate segments with `/`. Folders are implicit. A page is stored in Board, not as a Markdown file in Git. Normal Markdown links remain Markdown. The old `[[path]]` syntax is no longer a Board reference; stored text is unchanged.
 
 ## Update without overwriting another room
 
@@ -40,4 +40,4 @@ The frontmatter needs a description. If present, the name must match the skill. 
 
 Managers can write any page, including instructions and skills. Workers read pages but don’t write them. Review instruction and skill changes through page history.
 
-[Configure access](../configuration.md#manager-and-workers) · [Page tools](../mcp.md#pages)
+[Manager and worker configuration](../configuration.md#manager-and-workers) · [Page tools](../mcp.md#pages)
