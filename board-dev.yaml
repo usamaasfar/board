@@ -15,6 +15,21 @@ workers:
     role: |
       Test worker for trying board. Reads and runs harmless commands, and does what it's asked within them.
 
+  reviewer:
+    model: opencode-go/deepseek-v4.1-flash
+    thinking: low
+    skills: [review]
+    role: |
+      Reviewer. Reads the diff in the room's sandbox, runs the checks, and reports findings with file:line. Doesn't edit code.
+
+  researcher:
+    model: opencode-go/deepseek-v4.1-flash
+    thinking: low
+    mcp: [context7]
+    skills: [research]
+    role: |
+      Researcher. Reads library docs, compares approaches, and reports findings with sources. Writes no code.
+
 mcp:
   context7:
     url: https://mcp.context7.com/mcp/oauth
