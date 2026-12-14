@@ -8,7 +8,7 @@ export type SessionKey = "manager" | number;
 /** A manager or session now. */
 export type SessionView = {
   key: SessionKey;
-  agent: string;
+  worker: string;
   working: boolean;
   /** What it's doing now: the tool call it runs (`bash  bun test`), or `thinking…`. */
   doing?: string;
@@ -56,8 +56,8 @@ export type BoardView = {
   name: string;
   cwd: string;
   statuses: Status[];
-  /** The agents managers start sessions of, in `board.yaml` order. */
-  agents: string[];
+  /** The workers managers start sessions of, in `board.yaml` order. */
+  workers: string[];
   rooms: RoomView[];
   tasks: Task[];
   pages: PageView[];

@@ -4,8 +4,9 @@
 #   curl -fsSL https://raw.githubusercontent.com/usamaasfar/board/main/install.sh | sh
 #   curl -fsSL …/install.sh | sh -s -- 0.1.0-alpha.2     # a version; the newest release by default
 #
-# Each version goes in ~/.board/versions/<version>/ (board, and microsandbox's runtime beside it); ~/.board/bin/board
-# links to the one in use. Your boards and sign-ins in ~/.board stay as they are. `board update` runs this again.
+# The version goes in ~/.board/versions/<version>/ (board, and microsandbox's runtime beside it) and replaces the
+# others; ~/.board/bin/board links to it. Your boards and sign-ins in ~/.board stay as they are. `board update` runs
+# this again; `board update <version>` goes back to an earlier release.
 set -eu
 
 repo=usamaasfar/board
@@ -59,8 +60,8 @@ rm -rf "$dir/versions/$version"
 mv "$dir/versions/.$version" "$dir/versions/$version"
 ln -sfn "$dir/versions/$version/board" "$dir/bin/board"
 
-# Keeps the newest three versions besides this one, to go back to.
-ls -t "$dir/versions" | grep -v "^$version\$" | tail -n +4 | while read -r old; do rm -rf "$dir/versions/$old"; done
+# Only the version in use stays.
+ls "$dir/versions" | grep -v "^$version\$" | while read -r old; do rm -rf "$dir/versions/$old"; done
 
 printf 'Installed board %s in %s.\n' "$version" "$dir/bin/board"
 # Puts board on PATH in the shell's profile, once. BOARD_NO_MODIFY_PATH leaves profiles alone (tests set it).

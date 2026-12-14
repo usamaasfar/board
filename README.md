@@ -10,9 +10,9 @@ The workspace is permanent. Conversations are temporary.
 
 [Get started](#get-started) · [How it works](#how-it-works) · [Agent skill](skills/board/SKILL.md) · [Development](#development)
 
-Give your coding agent a job that will take a while. Keep working together on something else. Close the terminal. Come back tomorrow with a different agent and ask **“Where did we leave off?”**
+Give your coding agent a job that will take a while. Keep working together on something else. Close the terminal. Come back tomorrow with a different coding agent and ask **“Where did we leave off?”**
 
-Board runs on your machine, independently of the chat. Your agents can keep working, and the next session can pick up the code, the decisions, and the questions that still need you.
+Board runs on your machine, independently of the chat. Your workers can keep working, and the next session can pick up the code, the decisions, and the questions that still need you.
 
 ## One conversation, several rooms
 
@@ -51,7 +51,7 @@ export PATH="$PWD/dist/$(bun -p 'process.platform + "-" + process.arch'):$PATH"
 
 That puts `board` on your PATH for this shell. Keep the binary and its adjacent `runtime/` directory together.
 
-Give your coding agent the [Board skill](skills/board/SKILL.md) so it knows how to delegate, review, and resume work. If your agent uses the Skills CLI, run this **in your project**:
+Give your coding agent the [Board skill](skills/board/SKILL.md) so it knows how to delegate, review, and resume work. If your coding agent uses the Skills CLI, run this **in your project**:
 
 ```bash
 npx skills add usamaasfar/board
@@ -68,7 +68,7 @@ manager:
   model: openai/gpt-5.5
   thinking: high
 
-agents:
+workers:
   engineer:
     model: openai/gpt-5.5
     thinking: medium
@@ -89,7 +89,7 @@ Board checks the config, asks for missing sign-ins, pulls the image, and starts 
 
 ### 3. Try it across two chats
 
-Add **the URL Board printed** to your coding agent as an HTTP MCP server named `board`. The skill explains how to use Board; the MCP connection gives your agent access.
+Add **the URL Board printed** to your coding agent as an HTTP MCP server named `board`. The skill explains how to use Board; the MCP connection gives your coding agent access.
 
 In the first chat, try:
 
@@ -140,7 +140,7 @@ board update                Install the latest published release and restart run
 <details>
 <summary><strong>Configure models, tools, and shared knowledge</strong></summary>
 
-Give each Board a unique name. Managers and agents can use different models, thinking levels, instructions, skills, and HTTP MCP servers. Use `board login` for sign-ins. Provider keys can also come from the environment or a local `.env` beside `board.yaml`. Keep secrets out of version control.
+Give each Board a unique name. Managers and workers can use different models, thinking levels, instructions, skills, and HTTP MCP servers. Use `board login` for sign-ins. Provider keys can also come from the environment or a local `.env` beside `board.yaml`. Keep secrets out of version control.
 
 Merge these optional fields into the matching sections of the example above. Create referenced pages before using them.
 

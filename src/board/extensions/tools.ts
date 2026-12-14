@@ -16,7 +16,7 @@ import { pageHistory, pageLevel, pageMatches, pageText, taskCard, taskLines } fr
 import type { Pages } from "../pages.ts";
 import { findImage, SHARE_IMAGE } from "../rooms/images.ts";
 import type { Sandboxes } from "../sandbox/sandboxes.ts";
-import { agentOf, BoardError, readState, roomConversations, type Who, whoIs } from "../state.ts";
+import { BoardError, readState, roomConversations, type Who, whoIs, workerOf } from "../state.ts";
 import type { Tasks } from "../tasks.ts";
 
 /** The extension every manager and session runs with. */
@@ -75,7 +75,7 @@ export function workspaceExtension(deps: {
           "Images you receive are labelled [image <ref>]. Pass a ref to forward that image, or to share_image to attach it to your answer; share_image also attaches an image file from the sandbox.";
         if (!session) return [where, sandbox, images].join("\n");
         return [
-          `You are session #${session.number} of the room, an instance of the agent "${session.agent}". ${where}`,
+          `You are session #${session.number} of the room, an instance of the worker "${session.worker}". ${where}`,
           sandbox,
           "Work reaches you from the room's manager. Your final answer goes back to it: say what you did, what you ran",
           "and its results, what you didn't check, and what you decided alone. Ask it there when you're blocked.",
@@ -86,7 +86,7 @@ export function workspaceExtension(deps: {
         "agent-instructions",
         async ({ conversationId, read }) => {
           const who = await whoAmI(read, conversationId);
-          const instructions = who && agentOf(config(), who)?.instructions;
+          const instructions = who && workerOf(config(), who)?.instructions;
           if (!instructions) return undefined;
           if (!Array.isArray(instructions)) return instructions;
           const texts = await Promise.all(instructions.map((path) => pages.read(path).catch(() => undefined)));

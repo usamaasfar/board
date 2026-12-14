@@ -1,7 +1,7 @@
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { defineTask, SubmissionSettled } from "@earendil-works/pi-durable";
 import type { Config } from "../../config/config.ts";
-import { agentOf, findSession, readState, roomConversations, StateDoc, sessionLabel } from "../state.ts";
+import { findSession, readState, roomConversations, StateDoc, sessionLabel, workerOf } from "../state.ts";
 import type { History } from "./history.ts";
 import { type Fit, findImages, labelled } from "./images.ts";
 import { input, inputContent } from "./inputs.ts";
@@ -55,7 +55,7 @@ export function reporter(history: History, fit: Fit, config: () => Config) {
               images = await findImages(tx, roomConversations(state, room), refs);
             }, context)
             .catch(() => undefined);
-        const fitted = await fit(images, agentOf(config(), { room, session })?.model);
+        const fitted = await fit(images, workerOf(config(), { room, session })?.model);
         const content = inputContent("manager", text, labelled(requestId, fitted.images));
         const conversation = await runtime.conversation(session.conversation, context);
         if (!conversation) throw new Error(`#${roomId}'s session #${number} has no conversation.`);

@@ -13,13 +13,13 @@ They can close their terminal, come back tomorrow with a different
 coding agent, and continue where they left off.
 
 They shouldn't have to repeat themselves, reconstruct previous
-sessions, coordinate agents, or maintain the workspace.
+sessions, coordinate workers, or maintain the workspace.
 
 The workspace is permanent. Conversations are temporary.
 
 ## Who owns what
 
-    developer ↔ coding agent ↔ room manager ↔ agents
+    developer ↔ coding agent ↔ room manager ↔ workers
 
 The developer works with their coding agent.
 
@@ -31,7 +31,7 @@ Each room has its own manager. The manager decides how to accomplish
 the outcome, who to involve, how to organize the work, and whether
 the result is good enough to hand back.
 
-Agents carry out assignments in the room's sandbox and report to
+Workers carry out assignments in the room's sandbox and report to
 their manager.
 
 Board provides the runtime, persistence, isolation, and communication
@@ -57,7 +57,7 @@ Don't turn decisions an agent can make into orchestration code.
 understand ongoing work from the workspace itself. Keep operational
 state in the system and lasting knowledge in pages.
 
-**Keep the workspace simple.** Rooms, tasks, agents, pages, and
+**Keep the workspace simple.** Rooms, tasks, workers, pages, and
 sandboxes are the core concepts. Start with what they already
 express before introducing another concept.
 
@@ -112,7 +112,7 @@ host and origin.
 
 `board reload` applies a changed `board.yaml` without stopping work,
 or keeps the old configuration and says why; reloads apply one at a
-time. Agent roles, instructions, skills, MCP servers, page scopes
+time. Worker roles, instructions, skills, MCP servers, page scopes
 and statuses apply at the next request, to existing managers and
 sessions too: a grant removed is gone. Models and thinking levels apply to new sessions and rooms.
 Sandbox settings apply to the next VM. A new MCP server or model
@@ -158,18 +158,18 @@ starting it resumes what was pending.
 
 Tasks track commitments across the workspace: `t-1`, `t-2`, ... in
 the configured statuses. Only the coding agent creates, edits, moves
-and deletes them. Managers and agents read them. Rooms contribute
+and deletes them. Managers and workers read them. Rooms contribute
 by mentioning a task's id; tasks aren't assigned to rooms.
 
-### Agents
+### Workers
 
-Agent definitions live in `board.yaml`. A session is a running
-instance of an agent in one room, numbered within the room. The
+Worker definitions live in `board.yaml`. A session is a running
+instance of a worker in one room, numbered within the room. The
 manager is addressed as `manager`.
 
 The manager briefs sessions and receives their final answers as
 input, once, even across a restart. A background reporter task per
-message delivers each answer. Agents communicate through their
+message delivers each answer. Workers communicate through their
 manager.
 
 ### Pages
@@ -185,7 +185,7 @@ it. Instructions and skills can be pages.
 
 ### Images
 
-The coding agent, managers and agents send images with their
+The coding agent, managers and workers send images with their
 messages as native image content. Images a participant received are
 labelled with references, so it forwards them without copying their
 data. `share_image` attaches a sandbox file or a received image to
@@ -244,7 +244,7 @@ the observation.
         format.ts       Text agents read, from Board's tools and MCP alike
         rooms/          Room lifecycle and recovery, sessions, reporters,
                         visible history and answers, images
-        agents/         Extensions: workspace tools, the manager, skills,
+        extensions/     Extensions: workspace tools, the manager, skills,
                         outgoing MCP servers
         sandbox/        Clones and VMs, the VM's execution environment,
                         durable Git transfers, read-only clone inspection

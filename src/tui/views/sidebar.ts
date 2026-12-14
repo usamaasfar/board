@@ -88,7 +88,7 @@ export function sidebarColumn(
 /** A section's name with its icon, and its dim count on the right: blank when 0. */
 function describe(board: BoardView, section: Exclude<Section, { kind: "rooms" }>): { name: string; count: string } {
   const count = (n: number) => (n ? theme.dim(String(n)) : "");
-  // Design: anything but agents is white, or dim when empty. Every row is the same plain weight, never bold, so the
+  // Design: anything but workers is white, or dim when empty. Every row is the same plain weight, never bold, so the
   // bold labels are the only headings.
   const label = (text: string, empty: boolean) => (empty ? theme.dim(text) : theme.text(text));
   switch (section.kind) {

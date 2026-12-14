@@ -14,7 +14,7 @@ const GROUP_MS = 5 * 60_000;
 
 /** `#2 engineer`, or `manager`. */
 const sessionName = (session: SessionView) =>
-  session.key === "manager" ? "manager" : `#${session.key} ${session.agent}`;
+  session.key === "manager" ? "manager" : `#${session.key} ${session.worker}`;
 
 /** Dollars, or a dash when unknown: nothing ran yet, or its model has no prices. */
 const dollars = (cost: number | undefined) => (cost === undefined ? "$–" : `$${cost.toFixed(2)}`);
@@ -37,7 +37,7 @@ export function roomList(rooms: RoomView[], selected: number, focused: boolean):
 export interface RoomDetail {
   room: RoomView;
   view?: ConversationView;
-  /** The selected session, while the Agents list has focus. */
+  /** The selected session, while the Workers list has focus. */
   selected?: number;
   unavailable: boolean;
   scroll: Scroll;
@@ -46,7 +46,7 @@ export interface RoomDetail {
 
 /**
  * A room as a conversation, live, under its header: what the coding agent and the sessions sent its manager, and the
- * manager's answers. Its Agents list sits at the bottom.
+ * manager's answers. Its Workers list sits at the bottom.
  */
 export function roomDetail({ room, view, selected, unavailable, scroll, focused }: RoomDetail): Column {
   const working = room.sessions[0]?.working;
@@ -60,7 +60,7 @@ export function roomDetail({ room, view, selected, unavailable, scroll, focused 
         ...(room.waiting && !working ? ["", `  ${theme.text("?")} ${theme.dim("waiting for your decision")}`] : []),
         ...(unavailable ? ["", theme.dim("Room disconnected. Reselect it to retry.")] : []),
       ],
-      foot: agentList(room.sessions.slice(1), selected, width),
+      foot: workerList(room.sessions.slice(1), selected, width),
     };
   });
 }
@@ -69,7 +69,7 @@ export function roomDetail({ room, view, selected, unavailable, scroll, focused 
  * Each session as a row: its name, its brief, how long it has worked and what it cost; under one at work, what it's
  * doing now. Finished ones fold into one line, unless the list has focus.
  */
-function agentList(sessions: SessionView[], selected: number | undefined, width: number): string[] {
+function workerList(sessions: SessionView[], selected: number | undefined, width: number): string[] {
   if (!sessions.length) return [];
   const shown = selected === undefined ? sessions.filter((session) => session.working) : sessions;
   const done = sessions.length - shown.length;
@@ -91,7 +91,7 @@ function agentList(sessions: SessionView[], selected: number | undefined, width:
   });
   return [
     "",
-    theme.muted("Agents"),
+    theme.muted("Workers"),
     ...rows,
     ...(done ? [`${theme.line("╰─ ")}${theme.green("✓")} ${theme.dim(`${done} done`)}`] : []),
   ];

@@ -13,14 +13,14 @@ const args = { name: { type: "positional", required: false, description: "A Boar
 export default defineCommand({
   meta: {
     name: "login",
-    description: "Sign a Board in to a model provider or MCP server its agents use: a new key, another method",
+    description: "Sign a Board in to a model provider or MCP server its workers use: a new key, another method",
   },
   args,
   run: async ({ args }) =>
     withScreen(async (screen) => {
       const { reg, config, auth } = await choose(screen, args.name);
       const choices = await signIns(config, auth);
-      if (!choices.length) throw new Error(`${reg.name}'s agents use nothing to sign in to.`);
+      if (!choices.length) throw new Error(`${reg.name}'s workers use nothing to sign in to.`);
       const name = await screen.select(`Sign ${reg.name} in to`, choices);
       const server = config.mcp.find((server) => server.name === name);
       if (server) {
@@ -83,20 +83,20 @@ async function choose(screen: Screen, name: string | undefined) {
   return { reg, config, auth: new Auth(boardPaths(reg.name).auth) };
 }
 
-/** The providers and MCP servers `config`'s agents use, with how each is signed in now and who uses it. */
+/** The providers and MCP servers `config`'s workers use, with how each is signed in now and who uses it. */
 async function signIns(config: Config, auth: Auth) {
   const models = loadModels(auth);
-  const agents = [config.manager, ...config.agents];
+  const workers = [config.manager, ...config.workers];
   const providers = await Promise.all(
-    [...providersOf(agents)].map(async ([provider, users]) => {
+    [...providersOf(workers)].map(async ([provider, users]) => {
       const found = await models.checkAuth(provider);
       const how = found ? (found.source ?? found.type) : "not signed in";
       return { value: provider, label: provider, description: `${how} · ${users.join(", ")}` };
     }),
   );
   const servers = config.mcp.map((server) => {
-    const users = agents.filter((agent) => agent.mcp.includes(server.name)).map((agent) => agent.name);
-    return { value: server.name, label: server.name, description: `MCP · ${users.join(", ") || "no agent uses it"}` };
+    const users = workers.filter((worker) => worker.mcp.includes(server.name)).map((worker) => worker.name);
+    return { value: server.name, label: server.name, description: `MCP · ${users.join(", ") || "no worker uses it"}` };
   });
   return [...providers, ...servers];
 }

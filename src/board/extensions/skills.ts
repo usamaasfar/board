@@ -9,22 +9,22 @@ import { obj, str } from "@earendil-works/pi-schema";
 import type { Config } from "../../config/config.ts";
 import { skillPath, skillProblem } from "../../shared/pages.ts";
 import type { Pages } from "../pages.ts";
-import { agentOf, BoardError } from "../state.ts";
+import { BoardError, workerOf } from "../state.ts";
 import { text, whoAmI } from "./tools.ts";
 
-/** The extension of agents with skills: their list in the prompt, and the skill tool. */
+/** The extension of workers with skills: their list in the prompt, and the skill tool. */
 export const SKILLS = "board-skills";
 
 /**
  * Skills as Pi has them (agentskills.io): each skill's name and description in the prompt, its instructions loaded
  * when the work matches. A skill is the page `skills/<name>`, with frontmatter; the pages under it are its files.
- * An agent gets the skills `board.yaml` gives it, and only those that are valid (`skillProblem`).
+ * A worker gets the skills `board.yaml` gives it, and only those that are valid (`skillProblem`).
  */
 export function skillsExtension(config: () => Config, pages: Pages) {
-  /** The agent's skills that are valid now, with their pages. */
+  /** The worker's skills that are valid now, with their pages. */
   const skillsOf = async (read: DocumentReader, conversation: ConversationId) => {
     const who = await whoAmI(read, conversation);
-    const names = (who && agentOf(config(), who)?.skills) ?? [];
+    const names = (who && workerOf(config(), who)?.skills) ?? [];
     const listed = await pages.list();
     return names.flatMap((name) => {
       const page = skillProblem(name, listed) ? undefined : listed.find((p) => p.path === skillPath(name));

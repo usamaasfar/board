@@ -3,7 +3,7 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import { ConversationBusy, type Harness, ROOT_CONVERSATION_ID, type Tx } from "@earendil-works/pi-durable";
 import type { Config } from "../../config/config.ts";
 import type { SessionKey } from "../../shared/overview.ts";
-import { MANAGER } from "../agents/manager.ts";
+import { MANAGER } from "../extensions/manager.ts";
 import { taskGraph } from "../observation.ts";
 import { working } from "../overview.ts";
 import { git } from "../sandbox/git.ts";
@@ -23,7 +23,7 @@ import {
 } from "../state.ts";
 import { type Fit, labelled, newRequestId } from "./images.ts";
 import { input, inputContent, notice, reopenNote } from "./inputs.ts";
-import { agentConversation } from "./sessions.ts";
+import { workerConversation } from "./sessions.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -75,7 +75,7 @@ export class Rooms {
     const now = Date.now();
     const id = await this.harness.commit(async (tx) => {
       const state = await tx.doc(StateDoc);
-      const conversation = await agentConversation(tx, manager, [MANAGER], { kind: "ownerless" });
+      const conversation = await workerConversation(tx, manager, [MANAGER], { kind: "ownerless" });
       const id = ++state.last.room;
       state.rooms.push({
         id,

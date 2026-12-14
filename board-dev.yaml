@@ -1,5 +1,5 @@
 name: board-dev
-cwd: . # the repo agents work on, relative to this file
+cwd: . # the repo workers work on, relative to this file
 
 # The workspace `bun board` runs: for trying changes to board itself, beside the real one in board.yaml. Cheap models,
 # a small sandbox; its data stays in the repo's .board/.
@@ -7,13 +7,13 @@ manager:
   model: opencode-go/deepseek-v4.1-flash
   thinking: low
 
-agents:
+workers:
   tester:
     model: opencode-go/deepseek-v4.1-flash
     thinking: low
     mcp: [context7]
     role: |
-      Test agent for trying board. Reads and runs harmless commands, and does what it's asked within them.
+      Test worker for trying board. Reads and runs harmless commands, and does what it's asked within them.
 
 mcp:
   context7:

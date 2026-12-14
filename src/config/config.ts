@@ -6,8 +6,8 @@ import type { Status } from "../shared/tasks.ts";
 
 const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
-/** The manager, or an agent from `board.yaml`. */
-export type Agent = {
+/** The manager, or a worker from `board.yaml`. */
+export type Worker = {
   name: string;
   role: string;
   /** `provider/model`: `anthropic/claude-opus-5-5`. */
@@ -60,7 +60,7 @@ const File = z.strictObject({
     role: z.string().default(""),
     pages: z.array(z.string().regex(PAGE_SCOPE, `${PAGE_PATH_HINT}, or *`)).default(["*"]),
   }),
-  agents: z.record(Name, Hire),
+  workers: z.record(Name, Hire),
   statuses: z
     .record(
       Name,
@@ -89,7 +89,7 @@ const DEFAULT_STATUSES: Status[] = [
   { name: "canceled", description: "Won't be done.", kind: "canceled" },
 ];
 
-/** An MCP server agents can use, by name. */
+/** An MCP server workers can use, by name. */
 export type McpServer = { name: string; url: string };
 
 export type Config = {
@@ -98,12 +98,12 @@ export type Config = {
   file: string;
   /** Absolute: the directory of `board.yaml`. */
   root: string;
-  /** Absolute: the repository agents work on. */
+  /** Absolute: the repository workers work on. */
   cwd: string;
   /** Every room's manager. */
-  manager: Agent;
-  /** The agents managers start sessions of. */
-  agents: Agent[];
+  manager: Worker;
+  /** The workers managers start sessions of. */
+  workers: Worker[];
   /** In order; new tasks start in the first. */
   statuses: Status[];
   sandbox: Template;
@@ -120,7 +120,7 @@ export class ConfigError extends Error {
   }
 }
 
-/** Loads the `.env` next to `board.yaml` into the environment, where agents' API keys can live. Set variables win. */
+/** Loads the `.env` next to `board.yaml` into the environment, where workers' API keys can live. Set variables win. */
 export function loadEnv({ root }: Config): void {
   const file = join(root, ".env");
   if (existsSync(file)) process.loadEnvFile(file);
@@ -155,12 +155,12 @@ export async function loadConfig(path: string): Promise<Config> {
     );
   }
 
-  const { name, cwd, manager, agents, statuses, sandbox, mcp } = parsed.data;
-  const hires = [{ name: "manager", ...manager }, ...named(agents)];
+  const { name, cwd, manager, workers, statuses, sandbox, mcp } = parsed.data;
+  const hires = [{ name: "manager", ...manager }, ...named(workers)];
   const problems = hires.flatMap((hire) =>
     hire.mcp.filter((server) => !(server in mcp)).map((server) => `${hire.name}.mcp: no server "${server}" in mcp`),
   );
-  if ("manager" in agents) problems.push("agents.manager: the manager has its own entry, manager:");
+  if ("manager" in workers) problems.push("workers.manager: the manager has its own entry, manager:");
   if (problems.length) throw new ConfigError(file, problems);
 
   const root = dirname(file);
@@ -170,7 +170,7 @@ export async function loadConfig(path: string): Promise<Config> {
     root,
     cwd: resolve(root, cwd),
     manager: { name: "manager", ...manager },
-    agents: named(agents).map((agent) => ({ ...agent, pages: [] })),
+    workers: named(workers).map((worker) => ({ ...worker, pages: [] })),
     statuses: statuses ? named(statuses) : DEFAULT_STATUSES,
     sandbox,
     mcp: named(mcp),

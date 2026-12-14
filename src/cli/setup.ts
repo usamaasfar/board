@@ -10,7 +10,7 @@ import { cancelled, type Screen } from "../tui/screen.ts";
 import { isPulled, pull } from "./images.ts";
 
 /**
- * Gets the Board of `config` ready to start: signs it in to every model provider and MCP server its agents use,
+ * Gets the Board of `config` ready to start: signs it in to every model provider and MCP server its workers use,
  * asking where something is missing, and pulls the sandbox image. Shows every step; false when something isn't ready.
  */
 export async function prepare(screen: Screen, config: Config, auth: Auth): Promise<boolean> {
@@ -24,7 +24,7 @@ export async function check(screen: Screen, path: string): Promise<Config | unde
     loadEnv(config);
     screen.title(`board · ${config.name}`, tilde(config.file));
     screen.section("board.yaml");
-    screen.ok([count(config.agents.length, "agent"), count(config.mcp.length, "MCP server")].join(" · "));
+    screen.ok([count(config.workers.length, "worker"), count(config.mcp.length, "MCP server")].join(" · "));
     return config;
   } catch (error) {
     if (!(error instanceof ConfigError)) throw error;
@@ -35,33 +35,33 @@ export async function check(screen: Screen, path: string): Promise<Config | unde
   }
 }
 
-/** Every provider and MCP server the agents use, signed in. False when one couldn't be. */
+/** Every provider and MCP server the workers use, signed in. False when one couldn't be. */
 async function signIn(screen: Screen, config: Config, auth: Auth): Promise<boolean> {
   let ok = true;
   const models = loadModels(auth);
   screen.section("Models");
-  const hires = [config.manager, ...config.agents];
-  for (const agent of hires) {
-    if (!models.getModel(...splitModel(agent.model))) {
-      screen.fail(agent.model, `${agent.name} · unknown model`);
+  const hires = [config.manager, ...config.workers];
+  for (const worker of hires) {
+    if (!models.getModel(...splitModel(worker.model))) {
+      screen.fail(worker.model, `${worker.name} · unknown model`);
       ok = false;
     }
   }
-  for (const [provider, agents] of providersOf(hires)) {
+  for (const [provider, workers] of providersOf(hires)) {
     const auth = (await models.checkAuth(provider)) ?? (await login(screen, models, provider));
-    if (auth) screen.ok(provider, `${agents.join(", ")} · ${auth.source ?? auth.type}`);
+    if (auth) screen.ok(provider, `${workers.join(", ")} · ${auth.source ?? auth.type}`);
     else {
-      screen.fail(provider, `${agents.join(", ")} · not signed in`);
+      screen.fail(provider, `${workers.join(", ")} · not signed in`);
       ok = false;
     }
   }
 
   if (config.mcp.length) screen.section("MCP");
   for (const server of config.mcp) {
-    const users = hires.filter((agent) => agent.mcp.includes(server.name)).map((agent) => agent.name);
+    const users = hires.filter((worker) => worker.mcp.includes(server.name)).map((worker) => worker.name);
     try {
       await connect(screen, server, auth).then((client) => client.close());
-      screen.ok(server.name, users.join(", ") || "no agent uses it");
+      screen.ok(server.name, users.join(", ") || "no worker uses it");
     } catch (error) {
       if (error === cancelled) throw error;
       screen.fail(server.name, error instanceof Error ? error.message : String(error));
