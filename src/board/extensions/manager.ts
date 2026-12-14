@@ -124,17 +124,17 @@ export function managerExtension(deps: {
       defineTool({
         name: "page_write",
         description:
-          "Create a page, or replace its whole text. Pass the version you read to write only if nobody changed it since.",
+          "Create a page, or replace its whole text. Pass the edit token you read to write only if nobody changed it since.",
         parameters: obj({
           path: str(),
           content: str({ description: "Markdown; start with a # title" }),
-          version: opt(int()),
+          token: opt(str()),
         }),
-        execute: async ({ path, content, version }, api) => {
+        execute: async ({ path, content, token }, api) => {
           const room = await managedRoom(api);
           if (!canWrite(config().manager.pages, path)) throw new BoardError(`You can't write ${path}.`);
-          const page = await pages.write(`#${room.id} manager`, path, content, version);
-          return text(`Saved ${page.path}, version ${page.version}.`);
+          const page = await pages.write(`#${room.id} manager`, path, content, token);
+          return text(`Saved ${page.path}, edit token ${page.token}.`);
         },
       }),
     ],

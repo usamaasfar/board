@@ -59,7 +59,7 @@ export type Session = {
 };
 
 /** A page: a Pi Durable conversation whose entries are its versions. Its title and skill fields are its latest's. */
-export type PageRecord = {
+type PageRecord = {
   /** Lowercase segments joined by `/`: `design/product`. */
   path: string;
   conversation: ConversationId;
@@ -72,12 +72,13 @@ export type PageRecord = {
   deleted?: boolean;
 };
 
-/** Everything a Board keeps besides transcripts and page versions, in one Pi Durable document. */
+/** Workspace identities and commitments, in one Pi Durable document. */
 export type State = {
   rooms: Room[];
   sessions: Session[];
   tasks: Task[];
-  pages: PageRecord[];
+  /** Legacy index, removed atomically after import. */
+  pages?: PageRecord[];
   /** The last numbers used, so ids are never reused. */
   last: { room: number; task: number };
 };
@@ -97,7 +98,7 @@ export const StateDoc = defineDoc<State>({
     return { ...state, rooms, sessions };
   },
   scope: "session",
-  initial: () => ({ rooms: [], sessions: [], tasks: [], pages: [], last: { room: 0, task: 0 } }),
+  initial: () => ({ rooms: [], sessions: [], tasks: [], last: { room: 0, task: 0 } }),
   checkpointWhen: (_value, _ops, { deltasSinceBase }) => deltasSinceBase >= 100,
 });
 

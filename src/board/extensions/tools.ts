@@ -10,9 +10,9 @@ import {
   section,
   ToolTask,
 } from "@earendil-works/pi-durable";
-import { int, obj, opt, str } from "@earendil-works/pi-schema";
+import { obj, opt, str } from "@earendil-works/pi-schema";
 import type { Config } from "../../config/config.ts";
-import { pageHistory, pageLevel, pageMatches, pageText, taskCard, taskLines } from "../format.ts";
+import { pageLevel, pageMatches, pageText, taskCard, taskLines } from "../format.ts";
 import type { Pages } from "../pages.ts";
 import { findImage, SHARE_IMAGE } from "../rooms/images.ts";
 import type { Sandboxes } from "../sandbox/sandboxes.ts";
@@ -117,21 +117,15 @@ export function workspaceExtension(deps: {
       }),
       defineTool({
         name: "page_read",
-        description: "Read a page in full: its latest version, or an earlier one from page_history.",
-        parameters: obj({ path: str(), version: opt(int()) }),
-        execute: async ({ path, version }) => text(pageText(path, await pages.read(path, version))),
+        description: "Read the current page in full.",
+        parameters: obj({ path: str() }),
+        execute: async ({ path }) => text(pageText(path, await pages.read(path))),
       }),
       defineTool({
         name: "page_search",
         description: "Pages where every word of the query is in the path, title or text.",
         parameters: obj({ query: str() }),
         execute: async ({ query }) => text(pageMatches(await pages.search(query))),
-      }),
-      defineTool({
-        name: "page_history",
-        description: "A page's versions, newest first: who wrote each and when.",
-        parameters: obj({ path: str() }),
-        execute: async ({ path }) => text(pageHistory(path, await pages.history(path))),
       }),
       defineTool({
         name: "task_list",
