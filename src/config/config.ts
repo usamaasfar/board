@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import * as z from "zod";
-import { PAGE_PATH, PAGE_SCOPE } from "../shared/pages.ts";
+import { PAGE_PATH } from "../shared/pages.ts";
 import type { Status } from "../shared/tasks.ts";
 
 const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -19,8 +19,6 @@ export type Worker = {
   skills: string[];
   /** MCP servers it gets the tools of, by name. */
   mcp: string[];
-  /** Where it may write pages (`design`, `*`): only the manager writes. Everyone reads every page. */
-  pages: string[];
 };
 
 /** The sandbox every room gets, from `board.yaml`. Sizes in MiB. */
@@ -58,7 +56,8 @@ const File = z.strictObject({
   cwd: z.string().default("."),
   manager: Hire.extend({
     role: z.string().default(""),
-    pages: z.array(z.string().regex(PAGE_SCOPE, `${PAGE_PATH_HINT}, or *`)).default(["*"]),
+    // Accepted for older configurations, but no longer controls access.
+    pages: z.array(z.string()).optional(),
   }),
   workers: z.record(Name, Hire),
   statuses: z
@@ -155,7 +154,8 @@ export async function loadConfig(path: string): Promise<Config> {
     );
   }
 
-  const { name, cwd, manager, workers, statuses, sandbox, mcp } = parsed.data;
+  const { name, cwd, manager: legacyManager, workers, statuses, sandbox, mcp } = parsed.data;
+  const { pages: _legacyPages, ...manager } = legacyManager;
   const hires = [{ name: "manager", ...manager }, ...named(workers)];
   const problems = hires.flatMap((hire) =>
     hire.mcp.filter((server) => !(server in mcp)).map((server) => `${hire.name}.mcp: no server "${server}" in mcp`),
@@ -170,7 +170,7 @@ export async function loadConfig(path: string): Promise<Config> {
     root,
     cwd: resolve(root, cwd),
     manager: { name: "manager", ...manager },
-    workers: named(workers).map((worker) => ({ ...worker, pages: [] })),
+    workers: named(workers),
     statuses: statuses ? named(statuses) : DEFAULT_STATUSES,
     sandbox,
     mcp: named(mcp),

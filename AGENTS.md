@@ -112,7 +112,7 @@ host and origin.
 
 `board reload` applies a changed `board.yaml` without stopping work,
 or keeps the old configuration and says why; reloads apply one at a
-time. Worker roles, instructions, skills, MCP servers, page scopes
+time. Worker roles, instructions, skills, MCP servers
 and statuses apply at the next request, to existing managers and
 sessions too: a grant removed is gone. Models and thinking levels apply to new sessions and rooms.
 Sandbox settings apply to the next VM. A new MCP server or model
@@ -179,7 +179,7 @@ Pages are shared Markdown documents addressed by path; folders are
 implicit. Each is a Pi Durable conversation whose entries are its
 versions, and an entry's id is its version.
 
-Everyone reads them. Managers write where `manager.pages` allows.
+Everyone reads them. Managers write any valid page path.
 The coding agent writes and deletes. A deleted page leaves listings
 and search; its history stays, and writing the path again continues
 it. Instructions and skills can be pages.

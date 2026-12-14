@@ -38,6 +38,6 @@ and the individual timings alongside the median.
 
 The frontmatter needs a description. If present, the name must match the skill. Pages below the skill path can hold supporting material. These workspace skills are separate from the [Board skill for your coding agent](../../skills/board/SKILL.md).
 
-Managers can write within `manager.pages`. Workers read pages but don’t write them. Keep instruction and skill paths outside manager write scopes when you want changes reviewed first.
+Managers can write any page, including instructions and skills. Workers read pages but don’t write them. Review instruction and skill changes through page history.
 
 [Configure access](../configuration.md#manager-and-workers) · [Page tools](../mcp.md#pages)

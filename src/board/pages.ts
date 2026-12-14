@@ -12,11 +12,6 @@ const PageEntry = defineEntry<{ text: string | null; by: string; at: number }>("
 /** A version as history lists it: who wrote it and when, and its size, or that it deleted the page. */
 export type PageChange = { version: number; by: string; at: number; size?: number; deleted: boolean };
 
-/** Whether `scopes` (the manager's `pages`) cover `path`: a path covers the pages under it, `*` every page. */
-export function canWrite(scopes: string[], path: string): boolean {
-  return scopes.some((scope) => scope === "*" || path === scope || path.startsWith(`${scope}/`));
-}
-
 /** The pages listings show: every one but the deleted, by path. */
 export function listed(state: Pick<State, "pages">): PageView[] {
   return state.pages

@@ -7,7 +7,6 @@ manager:
   thinking: high
   mcp: [context7]
   skills: [principle-imp, principle-bug, blunt-code]
-  pages: ["*"]
   instructions: [instructions/team, instructions/manager]
 
 workers:

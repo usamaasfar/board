@@ -53,7 +53,7 @@ Use string IDs like `"t-3"`. Titles, descriptions and status names are strings. 
 
 ## Pages
 
-Paths are slash-separated strings, not filesystem paths. Versions are positive numbers returned by Board; don’t compute the next one.
+Paths are slash-separated strings, not filesystem paths. Versions are positive numbers returned by Board; don’t compute the next one. All agents can read all pages; managers can write any valid path, including instructions and skills. Workers cannot write pages, and only the coding agent can delete them.
 
 | Tool                                  | Result                                                                                                              |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |

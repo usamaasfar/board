@@ -102,7 +102,7 @@ export function workspaceExtension(deps: {
       section("pages", () =>
         [
           "Pages are the Board's shared knowledge: Markdown by path (design/product), kept across rooms and sessions.",
-          "Read the ones your work touches before you start; [[path]] in a page links to another. Tasks (t-3) are the",
+          "Read the ones your work touches before you start. Tasks (t-3) are the",
           "commitments the coding agent tracks; read one when a message mentions it.",
         ].join("\n"),
       ),
