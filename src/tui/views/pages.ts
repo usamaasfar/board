@@ -2,9 +2,8 @@ import { Markdown, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@eare
 import {
   invalidSkill,
   isSkillPage,
-  linksOf,
+  type PageContent,
   type PageNode,
-  type PageVersion,
   type PageView,
   pageNode,
   SKILLS,
@@ -43,13 +42,12 @@ export function pageList(nodes: PageNode[], selected: number, focused: boolean):
 }
 
 /**
- * A page: its title and where it sits, pinned; the text as markdown, scrolling; then the pages it links to, and who
- * edited and created it, on the bottom edge.
+ * A page: its title and where it sits, pinned; the text as markdown, scrolling; then its edit metadata.
  */
 export function pageDetail(
   node: PageNode | undefined,
   pages: PageView[],
-  latest: PageVersion | undefined,
+  latest: PageContent | undefined,
   scroll: Scroll,
   focused: boolean,
 ): Column {
@@ -60,8 +58,8 @@ export function pageDetail(
     if (!page) return { head, body: () => ["", theme.dim(`No page here yet; ${node.below} under ${node.path}.`)] };
     return {
       head: [...head, ...skillLine(page, width)],
-      body: (w) => ["", ...markdown(latest?.text, pages, w)],
-      foot: ["", links(latest?.text ?? "", pages, width), ...(latest ? ["", meta(latest, width)] : [])],
+      body: (w) => ["", ...markdown(latest?.text, w)],
+      foot: latest ? ["", meta(latest, width)] : [],
     };
   });
 }
@@ -71,7 +69,7 @@ export function pageDetail(
  * start on narrow columns, then goes; the title stays.
  */
 // Design: the breadcrumb lives only here, never as a row in the list; the list stays one row per page.
-function header(node: PageNode, pages: PageView[], latest: PageVersion | undefined, width: number): string {
+function header(node: PageNode, pages: PageView[], latest: PageContent | undefined, width: number): string {
   const skill = isSkill(node.path);
   const edited = latest ? ago(latest.at) : "";
   const right = theme.dim([skill ? "skill" : "", edited].filter(Boolean).join(" · "));
@@ -97,15 +95,9 @@ function skillLine(page: PageView, width: number): string[] {
   return ["", ...wrapTextWithAnsi(theme.dim(line), width)];
 }
 
-/** `Links  Roadmap · Decisions`: the pages its text links to, by title, cut to one line. */
-function links(text: string, pages: PageView[], width: number): string {
-  const titles = linksOf(text).map((path) => theme.muted(pageNode(pages, path).title));
-  return truncateToWidth(`${theme.dim("Links  ")}${titles.join(theme.dim(" · ")) || theme.dim("none")}`, width, "…");
-}
-
-/** `version 12  ·  edited 5m by #2 engineer`. */
-function meta({ version, at, by }: PageVersion, width: number): string {
-  const line = `${theme.dim("version")} ${theme.muted(String(version))}${theme.dim("  ·  edited")} ${theme.muted(ago(at))} ${theme.dim("by")} ${theme.text(by)}`;
+/** `edited 5m by #2 engineer`. */
+function meta({ at, by }: PageContent, width: number): string {
+  const line = `${theme.dim("edited")} ${theme.muted(ago(at))} ${theme.dim("by")} ${theme.text(by)}`;
   return truncateToWidth(line, width, "…");
 }
 
@@ -113,16 +105,15 @@ function meta({ version, at, by }: PageVersion, width: number): string {
 let parsed: { text: string; markdown: Markdown } | undefined;
 
 /**
- * The page as markdown: no frontmatter, no title (the header has it). `[[links]]`, by title, and task ids are bold.
+ * The page as markdown: no frontmatter, no title (the header has it). Task ids are bold.
  * Design: bold, not underlined or colored, to stay neutral.
  */
-function markdown(text: string | undefined, pages: PageView[], width: number): string[] {
+function markdown(text: string | undefined, width: number): string[] {
   if (text === undefined) return [theme.dim("Loading…")];
   if (parsed?.text !== text) {
     const source = text
       .replace(/^---\n[\s\S]*?\n---\n?/, "")
       .replace(/^\s*#[ \t]+.*\n?/, "")
-      .replace(/\[\[([^\]\s]+)\]\]/g, (_, path: string) => `**${pageNode(pages, path).title}**`)
       .replace(/(^|[^\w`*])(t-\d+)\b/gi, "$1**$2**");
     parsed = { text, markdown: new Markdown(source.trim(), 0, 0, markdownTheme, textStyles.message) };
   }

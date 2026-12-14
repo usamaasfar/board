@@ -14,7 +14,7 @@ import type { Config } from "../config/config.ts";
 import type { BoardView, RoomView, SessionKey, SessionView } from "../shared/overview.ts";
 import { toolCalls } from "../shared/transcript.ts";
 import { observe, taskGraph } from "./observation.ts";
-import { listed } from "./pages.ts";
+import { type Pages, PagesDoc } from "./pages.ts";
 import { OPERATION, type Operation, operationLabel } from "./sandbox/operations.ts";
 import type { Sandboxes } from "./sandbox/sandboxes.ts";
 import { openConversation, type Room, readState, type Session, type State, StateDoc } from "./state.ts";
@@ -39,6 +39,7 @@ export class Overview {
     private readonly models: Models,
     private readonly sandboxes: Sandboxes,
     private readonly config: () => Config,
+    private readonly pages: Pages,
   ) {}
 
   async board(graph?: TaskGraph): Promise<BoardView> {
@@ -54,7 +55,7 @@ export class Overview {
       workers: workers.map((worker) => worker.name),
       rooms,
       tasks: state.tasks,
-      pages: listed(state),
+      pages: await this.pages.list(),
     };
   }
 
@@ -75,7 +76,16 @@ export class Overview {
   async *watch(signal: AbortSignal): AsyncGenerator<BoardView> {
     const state = await this.harness.watchDoc(StateDoc, context);
     if (!state) throw new Error("The Board has no state.");
+    const pages = await this.harness.watchDoc(PagesDoc, context).catch(async (error) => {
+      await state.stop();
+      throw error;
+    });
+    if (!pages) {
+      await state.stop();
+      throw new Error("The Board has no pages document.");
+    }
     const graph = await this.harness.watchTaskGraph(context).catch(async (error) => {
+      await pages.stop();
       await state.stop();
       throw error;
     });
@@ -84,7 +94,7 @@ export class Overview {
       return () => this.reconfigurations.delete(changed);
     };
     yield* observe(
-      [state, graph, (changed) => this.sandboxes.onChange(changed), reconfigured],
+      [state, pages, graph, (changed) => this.sandboxes.onChange(changed), reconfigured],
       () => this.board(graph.value),
       signal,
     );

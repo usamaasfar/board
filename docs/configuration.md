@@ -12,7 +12,6 @@ manager:
   model: openai/gpt-5.5
   thinking: high
   instructions: Ask before changing public APIs.
-  pages: [architecture, benchmarks]
 
 workers:
   engineer:
@@ -49,15 +48,16 @@ Board, worker, status, skill, and MCP server names start with a lowercase letter
 
 Supply a `manager` and a `workers` mapping. Worker keys are role names the manager can select. A role describes what a worker is good at; it does not restrict tool permissions.
 
-| Field          | Meaning                                                                                                                      |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `model`        | Required `provider/model` identifier available to your account.                                                              |
-| `thinking`     | Required. Use a level your model supports: `"off"`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`.                   |
-| `role`         | Required for workers. Optional for the manager, empty by default.                                                            |
-| `instructions` | Inline string, or an ordered list of page paths read on each request. Defaults to an empty string.                           |
-| `skills`       | Names of pages under `skills/` that the participant can load. Defaults to `[]`.                                              |
-| `mcp`          | Names of outgoing MCP servers available to this participant. Defaults to `[]`.                                               |
-| `pages`        | Manager only. Write scopes, default `["*"]`. Use `[]` to allow no writes. A scope covers the named path and its descendants. |
+| Field          | Meaning                                                                                                    |
+| -------------- | ---------------------------------------------------------------------------------------------------------- |
+| `model`        | Required `provider/model` identifier available to your account.                                            |
+| `thinking`     | Required. Use a level your model supports: `"off"`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`. |
+| `role`         | Required for workers. Optional for the manager, empty by default.                                          |
+| `instructions` | Inline string, or an ordered list of page paths read on each request. Defaults to an empty string.         |
+| `skills`       | Names of pages under `skills/` that the participant can load. Defaults to `[]`.                            |
+| `mcp`          | Names of outgoing MCP servers available to this participant. Defaults to `[]`.                             |
+
+All participants can read every shared page; managers can write any valid path, including instructions and skills. Workers cannot write pages. Legacy `manager.pages` is accepted and ignored, including `[]`; it no longer restricts editing. Other unknown fields remain errors.
 
 A string like `instructions: instructions/review` is literal text. Use `instructions: [instructions/review]` to read a page instead. Create the [pages](guides/building-project-knowledge.md) before referring to them.
 
@@ -96,13 +96,13 @@ Each status can have a `description` (default empty) and a `kind`: `backlog`, `t
 
 Run `board reload acme`. Sign in to new providers or services first. A failed reload leaves the running configuration in place.
 
-| Change                                                        | Takes effect                                     |
-| ------------------------------------------------------------- | ------------------------------------------------ |
-| Task statuses and outgoing service connections                | On successful reload                             |
-| Roles, instructions, skills, page permissions, service access | Next request, including existing sessions        |
-| Model and thinking level                                      | New rooms for managers, new sessions for workers |
-| Removed worker definition                                     | No new sessions; existing ones keep running      |
-| Sandbox settings                                              | Next VM; an existing clone does not rerun setup  |
+| Change                                         | Takes effect                                     |
+| ---------------------------------------------- | ------------------------------------------------ |
+| Task statuses and outgoing service connections | On successful reload                             |
+| Roles, instructions, skills, service access    | Next request, including existing sessions        |
+| Model and thinking level                       | New rooms for managers, new sessions for workers |
+| Removed worker definition                      | No new sessions; existing ones keep running      |
+| Sandbox settings                               | Next VM; an existing clone does not rerun setup  |
 
 `name` and `cwd` cannot change through reload. Treat a new name as a different Board, not a way to migrate history. Avoid pointing an existing Board at an unrelated repository.
 

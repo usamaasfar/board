@@ -15,7 +15,7 @@ import { McpServers } from "./extensions/mcp.ts";
 import { skillsExtension } from "./extensions/skills.ts";
 import { WORKSPACE, workspaceExtension } from "./extensions/tools.ts";
 import { Overview } from "./overview.ts";
-import { Pages } from "./pages.ts";
+import { migratePages, Pages } from "./pages.ts";
 import { History } from "./rooms/history.ts";
 import { imageFitter } from "./rooms/images.ts";
 import { Anchor, reporter } from "./rooms/reporter.ts";
@@ -24,14 +24,14 @@ import { regrant, Sessions } from "./rooms/sessions.ts";
 import { requireHostGit } from "./sandbox/git.ts";
 import { sandboxOperation } from "./sandbox/operations.ts";
 import { Sandboxes } from "./sandbox/sandboxes.ts";
-import { BoardError, readState, StateDoc, whoIs } from "./state.ts";
+import { BoardError, readState, whoIs } from "./state.ts";
 import { Tasks } from "./tasks.ts";
 
 const context = BACKGROUND_CONTEXT;
 const DAY = 24 * 60 * 60 * 1000;
 
 /**
- * One Board: its Harness, where every room's manager, every session and every page is a conversation, and the
+ * One Board: its Harness, where every room's manager and every session is a conversation, and the
  * capabilities that own them. MCP and the private streams use the capabilities; this only opens, reconfigures and
  * closes them together.
  */
@@ -98,13 +98,13 @@ export class Board {
     );
     // The Board's own conversation owns its sandbox operations, outside every room's abort.
     await harness.root(context);
-    await harness.commit((tx) => tx.doc(StateDoc), context);
+    await migratePages(harness);
 
     const fitImages = imageFitter(models, images);
     const history = new History(harness);
     const pages = new Pages(harness);
     const tasks = new Tasks(harness, () => config().statuses);
-    const overview = new Overview(harness, models, sandboxes, config);
+    const overview = new Overview(harness, models, sandboxes, config, pages);
     const operation = sandboxOperation(sandboxes);
     const report = reporter(history, fitImages, config);
     const rooms = new Rooms(harness, config, fitImages, operation);
@@ -188,8 +188,7 @@ function describeChanges(old: Config, next: Config): string[] {
         );
       const { model: _m, thinking: _t, ...rest } = worker;
       const { model: _wm, thinking: _wt, ...wasRest } = was;
-      if (!same(rest, wasRest))
-        changes.push(`${name}: role, instructions, skills, MCP or pages, from its next request.`);
+      if (!same(rest, wasRest)) changes.push(`${name}: role, instructions, skills or MCP, from its next request.`);
     }
   }
   for (const name of before.keys()) if (!after.has(name)) changes.push(`${name}: removed; its sessions keep running.`);

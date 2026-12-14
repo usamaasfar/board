@@ -53,16 +53,15 @@ Use string IDs like `"t-3"`. Titles, descriptions and status names are strings. 
 
 ## Pages
 
-Paths are slash-separated strings, not filesystem paths. Versions are positive numbers returned by Board; don’t compute the next one.
+Paths are slash-separated strings, not filesystem paths. A read returns an opaque edit token for optional stale-write detection. All agents can read all pages; managers can write any valid path, including instructions and skills. Workers cannot write pages, and only the coding agent can delete them.
 
-| Tool                                  | Result                                                                                                              |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `page_list(path?)`                    | Lists one level under a path, or the root, with descendant counts.                                                  |
-| `page_read(path, version?)`           | Reads the latest or a particular version.                                                                           |
-| `page_write(path, content, version?)` | Creates or replaces a page with the full Markdown string. Supply the version you read to reject concurrent changes. |
-| `page_delete(path)`                   | Hides the page from listings and search. History remains.                                                           |
-| `page_history(path)`                  | Lists versions newest first, with author and time.                                                                  |
-| `page_search(query)`                  | Finds pages matching every query word across path, title, or text.                                                  |
+| Tool                                | Result                                                                                                                 |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `page_list(path?)`                  | Lists one level under a path, or the root, with descendant counts.                                                     |
+| `page_read(path)`                   | Reads the current text, last editor, edit age, and edit token.                                                         |
+| `page_write(path, content, token?)` | Creates or replaces a page with the full Markdown string. Supply the edit token you read to reject concurrent changes. |
+| `page_delete(path)`                 | Deletes the current page.                                                                                              |
+| `page_search(query)`                | Finds pages matching every query word across path, title, or text.                                                     |
 
 ## Git transfers
 

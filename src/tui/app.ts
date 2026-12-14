@@ -1,7 +1,7 @@
 import { type Component, type KeyId, matchesKey, type TUI, truncateToWidth } from "@earendil-works/pi-tui";
 import { tilde } from "../config/paths.ts";
 import type { BoardView, RoomView, SessionView } from "../shared/overview.ts";
-import { type PageNode, type PageVersion, pageNode, pagesUnder } from "../shared/pages.ts";
+import { type PageContent, type PageNode, pageNode, pagesUnder } from "../shared/pages.ts";
 import type { FileDiff, SandboxPath } from "../shared/sandbox.ts";
 import type { Transcript } from "../shared/transcript.ts";
 import { type Board, Connection, type Detail, type Followed } from "./connection.ts";
@@ -200,7 +200,7 @@ export class App implements Component {
           pageDetail(
             this.selectedPage(),
             board.pages,
-            followed?.value as PageVersion | undefined,
+            followed?.value as PageContent | undefined,
             this.scroll,
             focused,
           ),
