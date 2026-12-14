@@ -3,7 +3,7 @@ import { input, inputContent, notice, reopenNote } from "../rooms/inputs.ts";
 import { copy, findRoom, readState, StateDoc } from "../state.ts";
 import type { Sandboxes } from "./sandboxes.ts";
 
-/** What a sandbox operation does: a Git transfer between the repo and a room, or a closed room's cleanup. */
+/** What a sandbox operation does: a Git transfer between the repo and a room, or closing a room. */
 export type Operation = { room: number } & ({ op: "pull" | "push"; branch: string } | { op: "close" });
 
 /** The kind of the operations' tasks in the task graph. */
@@ -35,7 +35,7 @@ export function sandboxOperation(sandboxes: Sandboxes) {
         let failed = false;
         try {
           if (operation.op === "close") {
-            // The room's work stops first, so nothing writes to the clone while it's saved.
+            // The room's work stops first, so nothing starts its VM again.
             await manager.abort(context, { background: true });
             text = `Closed #${room.id}. ${await sandboxes.close(room)}`;
           } else if (operation.op === "pull") {
@@ -46,8 +46,7 @@ export function sandboxOperation(sandboxes: Sandboxes) {
           } else text = await sandboxes.push(room, operation.branch);
         } catch (error) {
           const what = operation.op === "close" ? `Closing #${room.id}` : `sandbox_${operation.op} ${operation.branch}`;
-          const kept = operation.op === "close" ? " The sandbox stays as it was, its work in it." : "";
-          text = `${what} failed: ${error instanceof Error ? error.message : String(error)}${kept}`;
+          text = `${what} failed: ${error instanceof Error ? error.message : String(error)}`;
           failed = true;
         }
         const requestId = `sandbox-${task.id}`;

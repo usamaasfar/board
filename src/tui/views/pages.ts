@@ -10,7 +10,7 @@ import {
   SKILLS,
 } from "../../shared/pages.ts";
 import { type Column, detailColumn, type Scroll } from "../frame.ts";
-import { author, icons, markdownTheme, textStyles } from "../style.ts";
+import { icons, markdownTheme, textStyles } from "../style.ts";
 import { ago, spread } from "../text.ts";
 import { theme } from "../theme.ts";
 import { listColumn, rowText } from "./list.ts";
@@ -105,7 +105,7 @@ function links(text: string, pages: PageView[], width: number): string {
 
 /** `version 12  ·  edited 5m by #2 engineer`. */
 function meta({ version, at, by }: PageVersion, width: number): string {
-  const line = `${theme.dim("version")} ${theme.muted(String(version))}${theme.dim("  ·  edited")} ${theme.muted(ago(at))} ${theme.dim("by")} ${author(by)}`;
+  const line = `${theme.dim("version")} ${theme.muted(String(version))}${theme.dim("  ·  edited")} ${theme.muted(ago(at))} ${theme.dim("by")} ${theme.text(by)}`;
   return truncateToWidth(line, width, "…");
 }
 

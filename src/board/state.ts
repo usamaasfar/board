@@ -25,20 +25,20 @@ export type Room = {
   conversation: ConversationId;
   /** The commit checked out in the repo when the room opened: where its branch starts. */
   base: string;
-  /** `board/<board>/room-<id>`: its work's branch, in its clone and, once saved, in the repo. Its Board's alone. */
+  /** `board/<board>/room-<id>`: its work's branch, in its clone. Its Board's alone. */
   branch: string;
   /** Epoch ms. */
   createdAt: number;
   /** The last message in or out of the room, or its last use of the sandbox. */
   activeAt: number;
-  /** When the coding agent closed it. */
+  /** When the coding agent last closed it. 32 days later its sandbox is removed, and it can't open again. */
   closedAt?: number;
   /** Its manager asked for a decision; the coding agent's next message answers it. */
   waiting?: boolean;
   /** The initial message, kept only until it's admitted to the manager's conversation, a commit later. */
   first?: { requestId: string; content: Part[] };
   /**
-   * Its close is under way: its work stopping, its work saved and its sandbox going. What the coding agent sends
+   * Its close is under way: its work and its VM stopping. What the coding agent sends
    * meanwhile waits here, and the commit that ends the close reopens the room with it: nothing sent after a close is
    * stopped or cleaned up by it. `task` is the close's: a close that faulted leaves this behind, and it's ignored.
    */

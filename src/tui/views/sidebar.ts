@@ -1,4 +1,4 @@
-import type { BoardView, RoomView } from "../../shared/overview.ts";
+import type { BoardView, RoomView, SessionView } from "../../shared/overview.ts";
 import { pageNode, pagesUnder } from "../../shared/pages.ts";
 import type { Status } from "../../shared/tasks.ts";
 import type { Column } from "../frame.ts";
@@ -12,13 +12,18 @@ import { isSkill } from "./pages.ts";
 export type Section =
   /** The Rooms header: every room, closed ones too. */
   | { kind: "rooms" }
+  /** A worker from `board.yaml`, at the bottom: its sessions in open rooms. */
+  | { kind: "worker"; name: string }
+  /** Every sandbox, at the bottom. */
+  | { kind: "sandboxes" }
   | { kind: "room"; room: RoomView }
   | { kind: "status"; status: Status }
   | { kind: "page"; path: string };
 
-const GROUPS: Record<Exclude<Section["kind"], "rooms" | "room">, string> = {
+const GROUPS: Record<Exclude<Section["kind"], "rooms" | "room" | "sandboxes">, string> = {
   status: "Tasks",
   page: "Pages",
+  worker: "Workers",
 };
 
 export function sections(board: BoardView): Section[] {
@@ -32,8 +37,34 @@ export function sections(board: BoardView): Section[] {
       .filter((room) => !room.closedAt)
       .toReversed()
       .map((room) => ({ kind: "room" as const, room })),
+    ...board.workers.map((name) => ({ kind: "worker" as const, name })),
+    { kind: "sandboxes" as const },
   ];
 }
+
+/** A session of a worker, in its room. */
+export type WorkerSession = { room: RoomView; session: SessionView };
+
+/**
+ * The sessions of worker `name` in open rooms, newest first. Working ones aren't moved up: an open session keeps its
+ * row while others start and stop.
+ */
+export const workerSessions = (board: BoardView, name: string): WorkerSession[] =>
+  board.rooms
+    .filter((room) => !room.closedAt)
+    .toSorted((a, b) => b.id - a.id)
+    .flatMap((room) =>
+      room.sessions
+        .filter((session) => session.key !== "manager" && session.worker === name)
+        .toReversed()
+        .map((session) => ({ room, session })),
+    );
+
+/** The rooms that have a sandbox: running ones first, then newest first. */
+export const sandboxRooms = (board: BoardView) =>
+  board.rooms
+    .filter((room) => room.sandbox !== "none")
+    .toSorted((a, b) => Number(b.sandbox === "running") - Number(a.sandbox === "running") || b.id - a.id);
 
 /**
  * Rooms, task statuses and top-level pages, each under a bold label.
@@ -46,9 +77,19 @@ export function sidebarColumn(
   width: number,
 ): Column {
   const top: string[] = [];
+  // Design: Workers and Sandboxes sit at the bottom, a glance at what runs.
+  const bottom: string[] = [];
   let selectedLine = 0;
   all.forEach((section, i) => {
-    const lines = top;
+    const lines = section.kind === "worker" || section.kind === "sandboxes" ? bottom : top;
+    // Sandboxes: how many run out of how many there are.
+    if (section.kind === "sandboxes") {
+      const rooms = sandboxRooms(board);
+      const running = rooms.filter((room) => room.sandbox === "running").length;
+      const line = spread(theme.strong("Sandboxes"), theme.dim(`${running}/${rooms.length}`), width);
+      lines.push(i === selected && focused ? invert(line, width) : line);
+      return;
+    }
     // Design: the Rooms header is itself a row, selectable like the rooms under it: it lists every room.
     if (section.kind === "rooms") {
       if (lines.length) lines.push("");
@@ -76,17 +117,23 @@ export function sidebarColumn(
             ? "›"
             : " ";
     const line = spread(`${marker} ${name}`, count, width);
-    if (i === selected) selectedLine = lines.length;
+    if (i === selected && lines === top) selectedLine = lines.length;
     lines.push(i === selected && focused ? invert(line, width) : line);
   });
   return {
     width,
-    fill: (_, rows) => inView(top, selectedLine, rows),
+    fill: (_, rows) => {
+      const shown = inView(top, selectedLine, rows - bottom.length - 1);
+      return [...shown, ...Array<string>(Math.max(0, rows - bottom.length - shown.length)).fill(""), ...bottom];
+    },
   };
 }
 
 /** A section's name with its icon, and its dim count on the right: blank when 0. */
-function describe(board: BoardView, section: Exclude<Section, { kind: "rooms" }>): { name: string; count: string } {
+function describe(
+  board: BoardView,
+  section: Exclude<Section, { kind: "rooms" | "sandboxes" }>,
+): { name: string; count: string } {
   const count = (n: number) => (n ? theme.dim(String(n)) : "");
   // Design: anything but workers is white, or dim when empty. Every row is the same plain weight, never bold, so the
   // bold labels are the only headings.
@@ -100,6 +147,12 @@ function describe(board: BoardView, section: Exclude<Section, { kind: "rooms" }>
     case "status": {
       const n = board.tasks.filter((task) => task.status === section.status.name).length;
       return { name: `${statusGlyph(section.status.kind)} ${label(section.status.name, !n)}`, count: count(n) };
+    }
+    case "worker": {
+      // Design: `◆` while any of its sessions works, `◇` dim otherwise; the count is those working.
+      const n = workerSessions(board, section.name).filter(({ session }) => session.working).length;
+      const name = n ? theme.text(`${icons.working} ${section.name}`) : theme.dim(`${icons.resting} ${section.name}`);
+      return { name, count: count(n) };
     }
     case "page": {
       // Design: page names are lowercase in the sidebar, like statuses, so the column reads as one list;

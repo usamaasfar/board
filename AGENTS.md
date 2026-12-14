@@ -140,16 +140,17 @@ work: its run, its reporters, and its sessions, each owned by an
 anchor task in that tree, as Pi's background subagents are. The
 room stays open. `room_continue` is Pi's native continue.
 
-Closing a room stops its work the same way, saves its work on the
-room branch and removes its sandbox, in a durable task that reports
-in the room's history. Git transfers and close cleanup belong to
+Closing a room stops its work the same way and its VM, in a durable
+task that reports in the room's history; nothing is written to the
+repository. Git transfers and closes belong to
 the Board's own conversation, outside every room's abort. The room
 leaves the open lists but remains readable. `room_reopen` returns
 it without sending anything, and sending a message reopens it too.
 A message or reopen that arrives while the close is still under way
 waits with the room, and the close task reopens the room and
-delivers it once the work is saved, so nothing sent after a close
-is stopped or cleaned up by it.
+delivers it once it's done, so nothing sent after a close is
+stopped by it. Thirty-two days after its last close, a room is
+over: its sandbox is removed, and it can't open again.
 
 Stopping the Board closes its Harness without aborting anything;
 starting it resumes what was pending.
@@ -200,11 +201,12 @@ configured by `board.yaml`.
 Coding tools run in the VM. Models, MCP, pages, and credentials
 stay in the server.
 
-The VM stops after five idle minutes. Closing a room or leaving
-its sandbox unused for fourteen days preserves the branch in the
-repository and removes the clone.
+The VM stops after five idle minutes, and when its room closes. A
+sandbox lasts as long as its room is open, and is removed thirty-two
+days after the room closes.
 
-Moving work between the repository and a sandbox is explicit:
+Moving work between the repository and a sandbox is explicit, and
+nothing else writes to the repository:
 `sandbox_pull` merges a repository branch into the room,
 `sandbox_push` puts the room's work on a repository branch. Each is
 a durable task that reports in the room's history. Reading a room
@@ -216,8 +218,7 @@ VM, and work moves between the clone and the repository as bundles.
 The VM reports the room's changes and files whenever its work may
 have changed; the host keeps the report beside the clone, out of
 the VM's reach, and reads only the files it lists, inside the
-clone, through no link. A report from before a restart shows as of
-when it was made. Host Git gets a minimal environment, never the
+clone, through no link. Host Git gets a minimal environment, never the
 Board's credentials.
 
 ### The terminal

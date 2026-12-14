@@ -1,12 +1,5 @@
-/** The TUI's styling over the shared theme: status glyphs, worker and label colors, selection, markdown and the spinner. */
-import {
-  type MarkdownTheme,
-  parseColor,
-  stripTerminalSequences,
-  styleText,
-  truncateToWidth,
-} from "@earendil-works/pi-tui";
-import type { BoardView } from "../shared/overview.ts";
+/** The TUI's styling over the shared theme: status glyphs, selection, markdown and the spinner. */
+import { type MarkdownTheme, stripTerminalSequences, styleText, truncateToWidth } from "@earendil-works/pi-tui";
 import type { StatusKind } from "../shared/tasks.ts";
 import { colorMode, paint, palette, theme } from "./theme.ts";
 
@@ -77,7 +70,7 @@ export function spinner(): string {
  * diamonds workers and sessions, `§` skill pages and `¶` the others. Amber stays with task statuses.
  */
 export const icons = {
-  /** A worker or session at work: filled, in the worker's pastel. */
+  /** A worker or session at work: filled. */
   working: "◆",
   /** A worker or session at rest: outlined. */
   resting: "◇",
@@ -86,51 +79,3 @@ export const icons = {
   /** Every other page. Design: `¶` pairs with `§`, both typesetting marks, so skills read as special pages. */
   page: "¶",
 };
-
-/** Soft pastels, none near red or green, so a name never reads as a failure or a success. */
-const PASTELS = [
-  "okhsl(60 75% 80%)", // peach
-  "okhsl(85 70% 82%)", // butter
-  "okhsl(190 60% 80%)", // mint
-  "okhsl(215 65% 80%)", // aqua
-  "okhsl(245 65% 80%)", // sky
-  "okhsl(275 55% 80%)", // periwinkle
-  "okhsl(305 50% 80%)", // lavender
-  "okhsl(340 55% 82%)", // pink
-].map((color) => parseColor(color));
-
-type NameColors = Map<string, (typeof PASTELS)[number]>;
-let workerColors: NameColors = new Map();
-
-/** Every hire gets its pastel; the manager stays white, like the user. */
-export function colorNames({ workers }: Pick<BoardView, "workers">): void {
-  workerColors = pastelsByName(workers.filter((worker) => worker !== "manager"));
-}
-
-/** A name's hash picks a pastel; if taken, use the next free one in `board.yaml` order. */
-function pastelsByName(names: string[]): NameColors {
-  const colors: NameColors = new Map();
-  const taken = new Set<number>();
-  for (const name of names) {
-    let slot = hash(name) % PASTELS.length;
-    while (taken.has(slot) && taken.size < PASTELS.length) slot = (slot + 1) % PASTELS.length;
-    taken.add(slot);
-    const color = PASTELS[slot];
-    if (color) colors.set(name, color);
-  }
-  return colors;
-}
-
-/** `text` in the color of `name`: a worker or one of its sessions (`#2 engineer`) in the worker's pastel; the rest white. */
-export function author(name: string, text = name, bold = false): string {
-  const color = workerColors.get(name.replace(/^#\d+ /, ""));
-  if (color) return styleText(text, { fg: color, bold }, colorMode);
-  return bold ? theme.strong(text) : theme.text(text);
-}
-
-/** FNV-1a: small and stable across runs and machines. */
-function hash(text: string): number {
-  let h = 2166136261;
-  for (const char of text) h = Math.imul(h ^ char.charCodeAt(0), 16777619);
-  return h >>> 0;
-}

@@ -1,29 +1,45 @@
-import type { ConversationView } from "@earendil-works/pi-durable";
 import { type Component, type KeyId, matchesKey, type TUI, truncateToWidth } from "@earendil-works/pi-tui";
 import { tilde } from "../config/paths.ts";
 import type { BoardView, RoomView, SessionView } from "../shared/overview.ts";
 import { type PageNode, type PageVersion, pageNode, pagesUnder } from "../shared/pages.ts";
-import type { SandboxPath } from "../shared/sandbox.ts";
+import type { FileDiff, SandboxPath } from "../shared/sandbox.ts";
+import type { Transcript } from "../shared/transcript.ts";
 import { type Board, Connection, type Detail, type Followed } from "./connection.ts";
 import { type Column, renderFrame, type Scroll, scrollBy, scrollEnd, scrollTop } from "./frame.ts";
-import { colorNames, SPINNER_INTERVAL_MS } from "./style.ts";
+import { SPINNER_INTERVAL_MS } from "./style.ts";
 import { clamp } from "./text.ts";
 import { theme } from "./theme.ts";
+import { changeDetail } from "./views/diff.ts";
 import { pageDetail, pageList } from "./views/pages.ts";
-import { roomDetail, roomList, sessionDetail } from "./views/rooms.ts";
-import { sandboxFile, sandboxList, sandboxRows } from "./views/sandbox.ts";
-import { type Section, sections, sidebarColumn } from "./views/sidebar.ts";
+import { roomDetail, roomList, sessionDetail, sessionList } from "./views/rooms.ts";
+import { changesList, folderEntries, sandboxesList, sandboxFile, sandboxList } from "./views/sandbox.ts";
+import {
+  type Section,
+  sandboxRooms,
+  sections,
+  sidebarColumn,
+  type WorkerSession,
+  workerSessions,
+} from "./views/sidebar.ts";
 import { taskDetail, taskList } from "./views/tasks.ts";
 
 /** The sidebar, the middle list, the detail on the right, a room's Workers list under it, or its sandbox's rows. */
 type Focus = "sidebar" | "list" | "detail" | "workers" | "files";
 
-/** A room's sandbox, open in place of its conversation: the folder shown, the folders above it, and an open file. */
+/**
+ * A room's sandbox, open in place of its conversation: the folder shown, the folders above it, and an open file; or,
+ * with `changes`, the selected one of the room's changed files.
+ */
 interface Files {
+  /** The room whose sandbox it is. */
+  room: number;
   dir: string;
   item: number;
   up: { dir: string; item: number }[];
-  open?: { path: string; change: boolean };
+  open?: string;
+  changes?: number;
+  /** Whether diffs show the unchanged lines between their changes (`e`). */
+  full?: boolean;
 }
 
 /**
@@ -44,6 +60,8 @@ export class App implements Component {
   private opened: number | undefined;
   /** The shown room's sandbox, while it's open (`s`). */
   private files: Files | undefined;
+  /** Whether finished runs show their activity in full (`t`), in every conversation. */
+  private expanded = false;
   /** The detail's scrolling part. */
   private scroll: Scroll = scrollEnd();
   private readonly connection: Connection;
@@ -113,6 +131,9 @@ export class App implements Component {
     else if (is("right", "l", "enter")) this.forward();
     else if (is("left", "h", "escape")) this.back();
     else if (is("s") && this.shownRoom() && ["detail", "workers", "files"].includes(this.focus)) this.toggleFiles();
+    else if (is("t") && this.showsConversation()) this.expanded = !this.expanded;
+    else if (is("d") && this.files && this.hasChanges()) this.toggleChanges();
+    else if (is("e") && this.files?.changes !== undefined) this.files.full = !this.files.full;
     else if (is("tab")) {
       this.focus = this.nextFocus();
       // The Workers list belongs to the manager's conversation: reaching it leaves an open session.
@@ -144,12 +165,35 @@ export class App implements Component {
         const rooms = this.allRooms();
         const room = rooms[this.item];
         if ((focused || this.focus === "workers" || this.files) && room)
-          return [this.roomColumn(room, followed, unavailable, focused)];
+          return this.roomColumns(room, followed, unavailable, focused);
         return [roomList(rooms, this.item, listFocused)];
       }
       case "room":
         // Design: no list for a room; the right is its manager's conversation, or a session opened from its Workers list.
-        return [this.roomColumn(section.room, followed, unavailable, focused)];
+        return this.roomColumns(section.room, followed, unavailable, focused);
+      case "worker": {
+        // Like Rooms: the worker's sessions, or the selected one's conversation in their place.
+        const found = this.workerSession();
+        if (focused && found)
+          return [
+            sessionDetail(
+              found.room,
+              found.session,
+              followed?.value as Transcript | undefined,
+              unavailable,
+              this.scroll,
+              focused,
+              this.expanded,
+            ),
+          ];
+        return [sessionList(workerSessions(board, section.name), this.item, listFocused)];
+      }
+      case "sandboxes": {
+        // Like Rooms: the list, or the selected sandbox in its place.
+        const room = this.sandboxRoom();
+        if (this.files && room) return this.roomColumns(room, followed, unavailable, focused);
+        return [sandboxesList(sandboxRooms(board), this.item, listFocused)];
+      }
       case "page":
         return [
           pageList(this.pageNodes(), this.item, listFocused),
@@ -169,26 +213,39 @@ export class App implements Component {
     return (this.board?.rooms ?? []).toSorted((a, b) => Number(!!a.closedAt) - Number(!!b.closedAt) || b.id - a.id);
   }
 
-  /** A room as its manager's conversation with its Workers list, or as the session opened from that list. */
-  private roomColumn(room: RoomView, followed: Followed | undefined, unavailable: boolean, focused: boolean) {
+  /**
+   * A room as its manager's conversation with its Workers list, or as the session opened from that list; or its
+   * sandbox: a folder or file, or its changes beside the selected one's diff.
+   */
+  private roomColumns(room: RoomView, followed: Followed | undefined, unavailable: boolean, focused: boolean) {
     if (this.files) {
-      const { open, dir, item } = this.files;
-      const value = followed?.value as SandboxPath | string | undefined;
-      if (open) return sandboxFile(room, open.path, value, unavailable, this.scroll, focused);
-      const rows = sandboxRows(room.diff, dir, value as SandboxPath | undefined);
-      return sandboxList(room, dir, rows, item, this.focus === "files");
+      const { open, dir, item, changes } = this.files;
+      const { value } = followed ?? {};
+      if (changes !== undefined) {
+        const change = room.diff?.files[changes];
+        const list = changesList(room.diff, changes, this.focus === "files");
+        if (!change) return [list];
+        const diff = value as FileDiff | undefined;
+        return [list, changeDetail(room, change, diff, unavailable, this.scroll, focused, this.files.full === true)];
+      }
+      const folder = value as SandboxPath | undefined;
+      if (open) return [sandboxFile(room, open, folder, unavailable, this.scroll, focused)];
+      return [sandboxList(room, dir, folderEntries(folder), item, this.focus === "files")];
     }
-    const view = followed?.value as ConversationView | undefined;
+    const transcript = followed?.value as Transcript | undefined;
     const opened = this.people(room).find((session) => session.key === this.opened);
-    if (opened) return sessionDetail(room, opened, view, unavailable, this.scroll, focused);
-    return roomDetail({
-      room,
-      view,
-      ...(this.focus === "workers" && { selected: this.worker }),
-      unavailable,
-      scroll: this.scroll,
-      focused,
-    });
+    if (opened) return [sessionDetail(room, opened, transcript, unavailable, this.scroll, focused, this.expanded)];
+    return [
+      roomDetail({
+        room,
+        transcript,
+        ...(this.focus === "workers" && { selected: this.worker }),
+        unavailable,
+        scroll: this.scroll,
+        focused,
+        expanded: this.expanded,
+      }),
+    ];
   }
 
   /** Only the keys that work where the focus is. */
@@ -198,20 +255,33 @@ export class App implements Component {
     if (this.focus === "sidebar") keys.push(key("↑↓", "Select"), key("→", "Open"));
     else if (this.focus === "list") {
       const page = section.kind === "page" ? this.pageNodes()[this.item] : undefined;
-      const open = page?.below ? "Open" : "Read";
+      const sandbox = section.kind === "sandboxes" && this.sandboxRoom();
+      const open = page?.below || sandbox ? "Open" : "Read";
       keys.push(key("↑↓", "Select"));
-      if (this.hasDetail()) keys.push(key("→", open));
+      if (this.hasDetail() || sandbox) keys.push(key("→", open));
       keys.push(key("←", this.inside.length ? "Up" : "Back"));
     } else if (this.focus === "workers") {
       keys.push(key("↑↓", "Select"), key("→", "Open"), key("s", "Sandbox"), key("←", "Back"));
     } else if (this.focus === "files") {
-      keys.push(key("↑↓", "Select"), key("→", "Open"), key("←", this.files?.up.length ? "Up" : "Back"));
-      keys.push(key("s", "Conversation"));
+      const changes = this.files?.changes !== undefined;
+      keys.push(key("↑↓", "Select"), key("→", changes ? "Read" : "Open"));
+      if (changes) keys.push(key("e", this.files?.full ? "Collapse" : "Expand"));
+      if (this.hasChanges()) keys.push(key("d", changes ? "Files" : "Changes"));
+      keys.push(key("←", changes ? "Files" : this.files?.up.length ? "Up" : "Back"));
+      if (this.shownRoom()) keys.push(key("s", "Conversation"));
     } else {
       keys.push(key("↑↓", "Scroll"));
       if (this.roomWorkers().length && !this.opened && !this.files) keys.push(key("tab", "Workers"));
       if (this.shownRoom() && !this.files) keys.push(key("s", "Sandbox"));
-      keys.push(key("←", this.files ? "Files" : this.opened ? "Manager" : "Back"));
+      if (this.showsConversation()) keys.push(key("t", this.expanded ? "Hide activity" : "Show activity"));
+      if (this.files?.changes !== undefined) keys.push(key("e", this.files.full ? "Collapse" : "Expand"));
+      if (this.files && this.hasChanges()) keys.push(key("d", this.files.changes !== undefined ? "Files" : "Changes"));
+      keys.push(
+        key(
+          "←",
+          this.files?.changes !== undefined ? "Changes" : this.files ? "Files" : this.opened ? "Manager" : "Back",
+        ),
+      );
     }
     return [...keys, key("q", "Quit")].join(theme.dim(" · "));
   }
@@ -220,9 +290,12 @@ export class App implements Component {
 
   private move(step: number): void {
     const kind = this.current()?.kind;
-    if (this.focus === "detail") scrollBy(this.scroll, step, kind === "room" || kind === "rooms");
+    if (this.focus === "detail") scrollBy(this.scroll, step, kind === "room" || kind === "rooms" || kind === "worker");
     else if (this.focus === "workers") this.worker = clamp(this.worker + step, this.roomWorkers().length);
-    else if (this.focus === "files" && this.files)
+    else if (this.focus === "files" && this.files?.changes !== undefined) {
+      this.files.changes = clamp(this.files.changes + step, this.sandboxRoom()?.diff?.files.length ?? 0);
+      this.scroll = scrollTop();
+    } else if (this.focus === "files" && this.files)
       this.files.item = clamp(this.files.item + step, this.fileRows().length);
     else if (this.focus === "sidebar" && this.board) {
       this.section = clamp(this.section + step, sections(this.board).length);
@@ -250,13 +323,16 @@ export class App implements Component {
     // A room has no list: → goes straight to its conversation.
     if (this.focus === "sidebar" && this.files) this.focus = this.files.open ? "detail" : "files";
     else if (this.focus === "sidebar") this.focus = this.current()?.kind === "room" ? "detail" : "list";
+    else if (this.focus === "files" && this.files?.changes !== undefined) this.focus = "detail";
     else if (this.focus === "files") this.openFile();
     else if (this.focus === "workers") {
       this.opened = this.roomWorkers()[this.worker]?.key as number | undefined;
       this.focus = "detail";
       this.resetDetail();
     } else if (this.focus !== "list") return;
-    else if (this.pageNodes()[this.item]?.below) {
+    else if (this.current()?.kind === "sandboxes") {
+      if (this.sandboxRoom()) this.toggleFiles();
+    } else if (this.pageNodes()[this.item]?.below) {
       this.inside.push({ path: this.pageNodes()[this.item]?.path ?? "", item: this.item });
       this.item = 0;
       this.resetDetail();
@@ -287,11 +363,30 @@ export class App implements Component {
     return order[(order.indexOf(this.focus) + 1) % order.length] ?? "sidebar";
   }
 
+  /** Whether the right shows a manager's or session's conversation, open for scrolling. */
+  private showsConversation(): boolean {
+    return this.focus === "detail" && Boolean(this.shownRoom() || this.workerSession()) && !this.files;
+  }
+
+  /** The session selected under a worker. */
+  private workerSession(): WorkerSession | undefined {
+    const section = this.current();
+    return section?.kind === "worker" && this.board ? workerSessions(this.board, section.name)[this.item] : undefined;
+  }
+
   /** The room on the right: the room section's, or the one selected under Rooms. */
   private shownRoom(): RoomView | undefined {
     const section = this.current();
     if (section?.kind === "room") return section.room;
     return section?.kind === "rooms" ? this.allRooms()[this.item] : undefined;
+  }
+
+  /** The room whose sandbox is shown: the shown room's, or the one selected under Sandboxes. */
+  private sandboxRoom(): RoomView | undefined {
+    if (this.current()?.kind !== "sandboxes" || !this.board) return this.shownRoom();
+    // An open sandbox stays on its room while the list reorders.
+    const { files } = this;
+    return files ? this.board.rooms.find((room) => room.id === files.room) : sandboxRooms(this.board)[this.item];
   }
 
   /** The sessions in the shown room's Workers list. */
@@ -306,28 +401,42 @@ export class App implements Component {
     this.resetDetail();
   }
 
-  /** `s`: the shown room's sandbox in place of its conversation, and back. */
+  /** `s`: the shown room's sandbox in place of its conversation, and back; under Sandboxes, back to the list. */
   private toggleFiles(): void {
     this.opened = undefined;
-    this.files = this.files ? undefined : { dir: "", item: 0, up: [] };
-    this.focus = this.files ? "files" : "detail";
+    const room = this.sandboxRoom();
+    this.files = this.files || !room ? undefined : { room: room.id, dir: "", item: 0, up: [] };
+    this.focus = this.files ? "files" : this.current()?.kind === "sandboxes" ? "list" : "detail";
     this.resetDetail();
   }
 
-  /** The rows of the open sandbox: the room's changes at its top, then the folder's entries. */
+  /** The entries of the open sandbox folder. */
   private fileRows() {
-    const folder = this.live()?.value as SandboxPath | undefined;
-    return this.files ? sandboxRows(this.shownRoom()?.diff, this.files.dir, folder) : [];
+    return this.files ? folderEntries(this.live()?.value as SandboxPath | undefined) : [];
   }
 
-  /** `→` on a sandbox row: a change opens its diff, a folder goes in, a file opens its text. */
+  /** Whether the shown sandbox's room changed any file: `d` shows them. */
+  private hasChanges(): boolean {
+    return Boolean(this.sandboxRoom()?.diff?.files.length);
+  }
+
+  /** `d`: the sandbox's changes, each beside its diff, in place of its files, and back. */
+  private toggleChanges(): void {
+    const files = this.files;
+    if (!files) return;
+    files.open = undefined;
+    files.changes = files.changes === undefined ? 0 : undefined;
+    this.focus = "files";
+    this.scroll = scrollTop();
+  }
+
+  /** `→` on a sandbox row: a folder goes in, a file opens its text. */
   private openFile(): void {
     const files = this.files;
     const row = this.fileRows()[files?.item ?? 0];
     if (!files || !row) return;
     const path = (name: string) => (files.dir ? `${files.dir}/${name}` : name);
-    if (row.kind === "change") files.open = { path: row.change.path, change: true };
-    else if (row.kind === "file") files.open = { path: path(row.name), change: false };
+    if (row.kind === "file") files.open = path(row.name);
     else {
       files.up.push({ dir: files.dir, item: files.item });
       files.dir = path(row.name);
@@ -338,11 +447,16 @@ export class App implements Component {
     this.scroll = scrollTop();
   }
 
-  /** `←` in the sandbox: closes a file, goes up a folder, else back to the conversation. */
+  /**
+   * `←` in the sandbox: from a diff to the changes, from the changes to the files, closes a file, goes up a folder,
+   * else back to the conversation.
+   */
   private closeFile(): void {
     const files = this.files;
     if (!files) return;
-    if (files.open) files.open = undefined;
+    if (files.changes !== undefined) {
+      if (this.focus === "files") this.toggleChanges();
+    } else if (files.open) files.open = undefined;
     else if (files.up.length) Object.assign(files, files.up.pop());
     else {
       this.toggleFiles();
@@ -367,7 +481,7 @@ export class App implements Component {
    */
   private resetDetail(): void {
     const kind = this.current()?.kind;
-    this.scroll = kind === "room" || kind === "rooms" ? scrollEnd() : scrollTop();
+    this.scroll = kind === "room" || kind === "rooms" || kind === "worker" ? scrollEnd() : scrollTop();
   }
 
   // ── selection ──────────────────────────────────────────────────────────────
@@ -386,6 +500,10 @@ export class App implements Component {
         return this.allRooms();
       case "room":
         return [];
+      case "sandboxes":
+        return sandboxRooms(this.board);
+      case "worker":
+        return workerSessions(this.board, section.name);
       case "page":
         return this.pageNodes();
     }
@@ -429,7 +547,6 @@ export class App implements Component {
   private show(board: BoardView): void {
     const first = !this.board;
     this.board = board;
-    colorNames(board);
     if (first) this.resetDetail();
     // Sections and items come and go (`board.yaml` changes on restart); keep the selection on ones that exist.
     this.section = clamp(this.section, sections(board).length);
@@ -437,6 +554,12 @@ export class App implements Component {
     while (this.inside.length && !this.pageNodes().length) this.item = this.inside.pop()?.item ?? 0;
     this.item = clamp(this.item, this.items().length);
     this.worker = clamp(this.worker, this.roomWorkers().length);
+    // Changes come and go as the room works: keep the selection on one that exists, or go back to the files.
+    if (this.files?.changes !== undefined) {
+      const changed = this.sandboxRoom()?.diff?.files.length ?? 0;
+      this.files.changes = changed ? clamp(this.files.changes, changed) : undefined;
+      if (!changed) this.focus = "files";
+    }
     if (!this.hasDetail() && this.focus !== "sidebar") this.focus = "list";
     this.followSelected();
     this.tui.requestRender();
@@ -453,13 +576,23 @@ export class App implements Component {
     if (!this.board || !section) return undefined;
     switch (section.kind) {
       case "rooms":
-      case "room": {
-        const room = this.shownRoom();
+      case "room":
+      case "sandboxes": {
+        const room = this.sandboxRoom();
         if (!room) return undefined;
         const { files } = this;
-        if (files?.open) return { kind: files.open.change ? "patch" : "files", room: room.id, path: files.open.path };
+        if (files?.changes !== undefined) {
+          const change = room.diff?.files[files.changes];
+          return change && { kind: "patch", room: room.id, path: change.path };
+        }
+        if (files?.open) return { kind: "files", room: room.id, path: files.open };
         if (files) return { kind: "files", room: room.id, path: files.dir };
+        if (section.kind === "sandboxes") return undefined;
         return { kind: "conversation", room: room.id, session: this.opened ?? "manager" };
+      }
+      case "worker": {
+        const found = this.workerSession();
+        return found && { kind: "conversation", room: found.room.id, session: found.session.key };
       }
       case "page": {
         const page = this.selectedPage()?.page;

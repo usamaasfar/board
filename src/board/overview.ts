@@ -103,6 +103,7 @@ export class Overview {
   ): Promise<RoomView> {
     const sessions = await this.sessionViews(state, room, graph);
     const costs = sessions.map((session) => session.cost);
+    const removeAt = this.sandboxes.removeAt(room);
     return {
       id: room.id,
       title: room.title,
@@ -113,6 +114,7 @@ export class Overview {
       working: sessions.some((session) => session.working),
       branch: room.branch,
       ...this.sandboxes.state(room.id),
+      ...(removeAt !== undefined && { removeAt }),
       operations: operations.get(room.id) ?? [],
       sessions,
       ...(costs.every((cost) => cost !== undefined) && { cost: costs.reduce((total, cost) => total + (cost ?? 0), 0) }),
@@ -176,7 +178,7 @@ export class Overview {
 
   /**
    * Share of the context window the conversation's latest request used, from that answer's reported usage; unknown
-   * when a compaction came after it, or before any request.
+   * before any request, and after a compaction until the next answer reports it.
    */
   private async contextUse(conversation: ConversationId, window: number | undefined): Promise<number | undefined> {
     if (!window) return undefined;

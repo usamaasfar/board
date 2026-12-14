@@ -5,13 +5,12 @@ import {
   CompactionEntry,
   type Conversation,
   type ConversationId,
-  type ConversationView,
   type Cursor,
   type EntryId,
   type EntryRecord,
   type Harness,
 } from "@earendil-works/pi-durable";
-import { type Message, MessageEntry, messageOf } from "../../shared/transcript.ts";
+import { type Message, MessageEntry, messageOf, type Transcript } from "../../shared/transcript.ts";
 import { observe } from "../observation.ts";
 import { fromSession, openConversation, type Room, sessionLabel, type Who } from "../state.ts";
 import { imagesOf, sharedImages } from "./images.ts";
@@ -90,10 +89,25 @@ export class History {
     return { text: found && messageOf(found)?.text, images: await shares(handle, entry, context) };
   }
 
-  /** A manager's or session's conversation view now, then after every change: Pi Durable's own, windowed. */
-  async *watch(who: Who, signal: AbortSignal): AsyncGenerator<ConversationView> {
-    const watch = await (await openConversation(this.harness, conversationOf(who))).watch(BACKGROUND_CONTEXT);
-    yield* observe([watch], () => watch.value, signal);
+  /**
+   * A manager's or session's conversation now, then after every change: Pi Durable's own window, and the messages
+   * before it, read again only when the window moves on.
+   */
+  async *watch(who: Who, signal: AbortSignal): AsyncGenerator<Transcript> {
+    const answerer = who.session ? sessionLabel(who.session) : "manager";
+    const handle = await openConversation(this.harness, conversationOf(who));
+    const watch = await handle.watch(BACKGROUND_CONTEXT);
+    let before: EntryId | undefined;
+    let earlier: Message[] = [];
+    const read = async (): Promise<Transcript> => {
+      const view = watch.value;
+      if (view.before !== before) {
+        before = view.before;
+        earlier = before === undefined ? [] : await messagesTo(handle, before, answerer);
+      }
+      return { view, earlier };
+    };
+    yield* observe([watch], read, signal);
   }
 
   /** A final answer with the images its run shared before it, then its own; anything else as it is. */
@@ -139,6 +153,16 @@ async function* entries(
     yield* found.items;
     cursor = found.next;
   } while (cursor);
+}
+
+/** A conversation's messages up to entry `last`, oldest first. */
+async function messagesTo(handle: Conversation, last: EntryId, answerer: string): Promise<Message[]> {
+  const found: Message[] = [];
+  for await (const entry of entries(handle, { maxEntryId: last })) {
+    const message = messageOf(entry, answerer);
+    if (message) found.push(message);
+  }
+  return found.reverse();
 }
 
 /**

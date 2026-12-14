@@ -1,30 +1,62 @@
 import type { RoomView } from "../../shared/overview.ts";
-import type { Diff, FileChange, FileEntry, SandboxPath } from "../../shared/sandbox.ts";
+import type { Diff, FileEntry, SandboxPath } from "../../shared/sandbox.ts";
 import { type Column, detailColumn, inView, type Scroll } from "../frame.ts";
 import { invert } from "../style.ts";
-import { spread } from "../text.ts";
+import { spread, until } from "../text.ts";
 import { theme } from "../theme.ts";
+import { listColumn } from "./list.ts";
 import { diffSummary } from "./rooms.ts";
 
-/** A row of the sandbox view: a file the room's work changed, or a folder or file in the clone. */
-export type SandboxRow = { kind: "change"; change: FileChange } | FileEntry;
+/** A sandbox's dot: green while its VM runs, gray otherwise. */
+const dot = (room: RoomView) => (room.sandbox === "running" ? theme.green("●") : theme.dim("●"));
 
-/** The rows at `dir`: the room's changes at the top level, then what the folder holds. */
-export function sandboxRows(diff: Diff | undefined, dir: string, folder: SandboxPath | undefined): SandboxRow[] {
-  const changes = dir ? [] : (diff?.files ?? []).map((change) => ({ kind: "change" as const, change }));
-  return [...changes, ...(folder?.kind === "folder" ? folder.entries : [])];
+/** Whether a sandbox runs, or is idle, or when it goes now its room is closed. */
+const lifetime = (room: RoomView) =>
+  room.removeAt !== undefined
+    ? theme.dim(`removed ${until(room.removeAt)}`)
+    : room.sandbox === "running"
+      ? theme.muted("running")
+      : theme.dim("idle");
+
+/** Every sandbox: its dot and room, and whether it runs or when it goes. */
+export function sandboxesList(rooms: RoomView[], selected: number, focused: boolean): Column {
+  return listColumn(rooms, selected, focused, "No sandboxes", (room, width) =>
+    spread(`${dot(room)} ${theme.text(`#${room.id} ${room.title}`)}`, lifetime(room), width),
+  );
 }
+
+/** What a followed sandbox folder holds; nothing while it's loading or isn't a folder. */
+export const folderEntries = (value: SandboxPath | string | undefined): FileEntry[] =>
+  typeof value === "object" && value.kind === "folder" ? value.entries : [];
 
 const STATUS_COLORS: Record<string, (text: string) => string> = { A: theme.green, D: theme.red };
 
 /**
- * A room's sandbox like a pull request's files: its changes against the commit it opened on, then its files, one
- * row each. A room without a sandbox has only its changes, on its branch: its clone is gone.
+ * The room's changes against the commit it opened on, under their total: one file a row, its path cut from the left
+ * so its name shows.
+ * Design: the sandbox opens on its files; `d` shows its changes like Tasks, this list in the middle and the selected
+ * file's diff, with its counts, on the right.
  */
+export function changesList(diff: Diff | undefined, selected: number, focused: boolean): Column {
+  return listColumn(
+    diff?.files ?? [],
+    selected,
+    focused,
+    "No changes",
+    ({ status, path }, width) => {
+      const fits = width - 3;
+      const shown = path.length <= fits ? path : `…${path.slice(path.length - fits + 1)}`;
+      return `${(STATUS_COLORS[status] ?? theme.muted)(status.padEnd(2))} ${theme.text(shown)}`;
+    },
+    (width) => spread(theme.muted("Changes"), diff ? diffSummary(diff) : "", width),
+  );
+}
+
+/** A folder of the room's sandbox, one row an entry: folders with how many files they hold, then files. */
 export function sandboxList(
   room: RoomView,
   dir: string,
-  rows: SandboxRow[],
+  entries: FileEntry[],
   selected: number,
   focused: boolean,
 ): Column {
@@ -35,45 +67,37 @@ export function sandboxList(
       const head = [
         spread(
           `${theme.strong(`#${room.id} ${room.title}`)} ${theme.dim(`› ${where}`)}`,
-          room.diff ? diffSummary(room.diff) : "",
+          [
+            ...(room.sandbox === "none" ? [] : [`${dot(room)} ${lifetime(room)}`]),
+            ...(room.diff ? [diffSummary(room.diff)] : []),
+          ].join("   "),
           width,
         ),
         "",
       ];
       const lines: string[] = [];
       let at = 0;
-      rows.forEach((row, i) => {
-        if (i === 0 && row.kind === "change") lines.push(theme.muted("Changes"));
-        if (row.kind !== "change" && rows[i - 1]?.kind !== "folder" && rows[i - 1]?.kind !== "file")
-          lines.push(...(i ? [""] : []), theme.muted("Files"));
+      entries.forEach((entry, i) => {
         if (i === selected) at = lines.length;
-        const line = `${i === selected ? "›" : " "} ${rowText(row, width - 2)}`;
+        const line = `${i === selected ? "›" : " "} ${entryText(entry, width - 2)}`;
         lines.push(i === selected && focused ? invert(line, width) : line);
       });
-      const removed = room.sandbox === "none";
-      if (!rows.length) lines.push(theme.dim(removed ? "  No changes, and no sandbox." : "  Empty."));
-      else if (removed && !dir) lines.push("", theme.dim(`  No sandbox: its work is on ${room.branch}.`));
+      if (!entries.length) lines.push(theme.dim(room.sandbox === "none" ? "  No sandbox." : "  Empty."));
       return [...head, ...inView(lines, at, height - head.length)];
     },
   };
 }
 
-function rowText(row: SandboxRow, width: number): string {
-  if (row.kind === "change") {
-    const { status, path, added, removed } = row.change;
-    const color = STATUS_COLORS[status] ?? theme.muted;
-    const counts = [added && theme.green(`+${added}`), removed && theme.red(`−${removed}`)].filter(Boolean).join(" ");
-    return spread(`${color(status.padEnd(2))} ${theme.text(path)}`, counts, width);
-  }
+function entryText(row: FileEntry, width: number): string {
   if (row.kind === "folder") return spread(theme.text(`▸ ${row.name}/`), theme.dim(String(row.files)), width);
   return `  ${theme.text(row.name)}`;
 }
 
-/** A file in the sandbox: its changes as `git diff` shows them, colored, or its text. */
+/** A file in the sandbox: its text. */
 export function sandboxFile(
   room: RoomView,
   path: string,
-  value: SandboxPath | string | undefined,
+  value: SandboxPath | undefined,
   unavailable: boolean,
   scroll: Scroll,
   focused: boolean,
@@ -83,24 +107,10 @@ export function sandboxFile(
     body: () => {
       if (unavailable) return [theme.dim("Not available. Press ← and open it again.")];
       if (value === undefined) return [theme.dim("Loading…")];
-      if (typeof value === "string") return patchLines(value);
       if (value.kind === "missing") return [theme.dim(value.reason)];
       if (value.kind !== "file") return [];
       if (value.text === undefined) return [theme.dim(`Not shown: a ${value.skipped} file.`)];
       return value.text.replace(/\t/g, "  ").split("\n").map(theme.muted);
     },
   }));
-}
-
-/** A patch from its first hunk: additions green, removals red, hunk headers dim. */
-function patchLines(patch: string): string[] {
-  const lines = patch.replace(/\t/g, "  ").split("\n");
-  const start = lines.findIndex((line) => line.startsWith("@@"));
-  if (start < 0) return [theme.dim(patch.trim() ? "A binary file." : "No changes.")];
-  return lines.slice(start).map((line) => {
-    if (line.startsWith("@@")) return theme.dim(line);
-    if (line.startsWith("+")) return theme.green(line);
-    if (line.startsWith("-")) return theme.red(line);
-    return theme.muted(line);
-  });
 }

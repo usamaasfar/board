@@ -117,7 +117,7 @@ export class Board {
     await rooms.recover();
     harness.resume();
 
-    // Every room's sandbox is known before the Board is ready; giving back unused ones can take longer.
+    // Every room's sandbox is known before the Board is ready; removing expired ones can take longer.
     const { rooms: all } = await readState(harness);
     await Promise.all(all.map((room) => sandboxes.refresh(room)));
     const board = new Board(settings, harness, models, mcp, rooms, history, overview, tasks, pages, sandboxes);
@@ -133,10 +133,10 @@ export class Board {
     await this.mcp.close();
   }
 
-  /** Gives back the sandboxes of rooms unused for 14 days, a sweep at a time: closing waits for the one under way. */
+  /** Removes the sandboxes of rooms closed for 32 days, a sweep at a time: closing waits for the one under way. */
   private sweep(): void {
     this.sweeping = this.sweeping
-      .then(async () => this.sandboxes.sweep((await readState(this.harness)).rooms, (room) => this.rooms.unused(room)))
+      .then(async () => this.sandboxes.sweep((await readState(this.harness)).rooms))
       .catch((error) => console.error(`Sweeping sandboxes: ${error instanceof Error ? error.message : error}`));
   }
 

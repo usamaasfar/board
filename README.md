@@ -179,7 +179,7 @@ Your coding agent uses two MCP tools:
 
 Both record the outcome in room history. If a transfer is still underway, check there before relying on the result.
 
-The VM stops after five idle minutes. Closing a room or leaving its sandbox unused for 14 days saves its work on `board/<board>/room-<n>` before removing the sandbox. Reopen the room or send it a message to pick up the same conversation. Its next clone starts from the saved branch.
+Nothing else writes to your repository. The VM stops after five idle minutes, and when its room closes. A closed room keeps its sandbox for 32 days, so reopening it or sending it a message picks up the same conversation and work. After that, its sandbox is removed and the room can't open again: push what's worth keeping before then, and open a new room to continue.
 
 </details>
 
