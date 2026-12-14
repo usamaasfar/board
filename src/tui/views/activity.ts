@@ -1,9 +1,9 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type { LiveState } from "@earendil-works/pi-durable";
+import { CompactionEntry, type LiveState } from "@earendil-works/pi-durable";
 import { truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { callLine, type Message, messageOf, type Transcript } from "../../shared/transcript.ts";
 import { spinner } from "../style.ts";
-import { duration } from "../text.ts";
+import { clock, duration } from "../text.ts";
 import { paint, palette, theme } from "../theme.ts";
 
 /** What a run did before it answered: its thinking, what it said along the way, and the tools it called. */
@@ -12,6 +12,9 @@ export type Activity = { steps: Step[]; start: number; end?: number; live: boole
 type Step = { kind: "thinking" | "text"; text: string } | { kind: "call"; line: string; state: CallState };
 
 type CallState = "running" | "done" | "failed" | "stopped";
+
+/** Where the context was summarized, a compaction under way, or the newest one that failed. */
+export type Compaction = { compacted: number } | { compacting: true } | { compactionFailed: string };
 
 /** The steps a working run shows; the rest fold into a line above them. */
 const LIVE_STEPS = 5;
@@ -25,7 +28,7 @@ const messages = new WeakMap<object, Message | undefined>();
  * A conversation in order: the messages before the window, then the window's, each run's activity before its answer.
  * The run under way streams into the last activity, from Pi's live state.
  */
-export function timeline({ view, earlier }: Transcript, answerer: string): (Message | Activity)[] {
+export function timeline({ view, earlier }: Transcript, answerer: string): (Message | Activity | Compaction)[] {
   const live = view.docs["pi.live"] as LiveState | undefined;
   const running = new Set(live?.tools?.filter((slot) => slot.status !== "done").map((slot) => slot.callId));
   const results = new Map<string, boolean>();
@@ -39,7 +42,7 @@ export function timeline({ view, earlier }: Transcript, answerer: string): (Mess
     return running.has(id) ? "running" : "stopped";
   };
 
-  const items: (Message | Activity)[] = [...earlier];
+  const items: (Message | Activity | Compaction)[] = [...earlier];
   let activity: Activity | undefined;
   const add = (content: AssistantMessage["content"], answered: boolean, at: number, state = stateOf) => {
     const steps = stepsOf(content, answered, state);
@@ -54,6 +57,11 @@ export function timeline({ view, earlier }: Transcript, answerer: string): (Mess
   };
   for (const entry of view.entries) {
     const model = entry.model?.[0];
+    if (CompactionEntry.is(entry)) {
+      activity = undefined;
+      items.push({ compacted: model?.timestamp ?? Date.now() });
+      continue;
+    }
     if (model?.role === "assistant") add(model.content, model.stopReason === "stop", model.timestamp);
     if (!messages.has(entry)) messages.set(entry, messageOf(entry, answerer));
     const message = messages.get(entry);
@@ -66,6 +74,8 @@ export function timeline({ view, earlier }: Transcript, answerer: string): (Mess
   const partial = live?.generation?.message;
   if (partial) add(partial.content as AssistantMessage["content"], false, partial.timestamp, () => "running");
   if (activity && live?.run) activity.live = true;
+  if (live?.compactions?.length) items.push({ compacting: true });
+  else if (live?.compactionFailure) items.push({ compactionFailed: live.compactionFailure.error });
   return items;
 }
 
@@ -100,6 +110,22 @@ export function activityLines(activity: Activity, width: number, expanded: boole
     ...(hidden ? [`  ${theme.dim(`▸ ${plural(hidden, "earlier step")}`)}`] : []),
     ...shown.flatMap((step, i) => stepLines(step, width, live && i === shown.length - 1)),
   ];
+}
+
+/** A compaction: a divider where the summary begins, a spinner while one runs, or why the newest failed. */
+export function compactionLines(compaction: Compaction, width: number): string[] {
+  if ("compacting" in compaction) return [`  ${spinner()} ${theme.muted("compacting context…")}`];
+  if ("compactionFailed" in compaction)
+    return [
+      truncateToWidth(
+        `  ${theme.red("✗")} ${theme.dim(`compaction failed: ${compaction.compactionFailed}`)}`,
+        width,
+        "…",
+      ),
+    ];
+  const label = ` context compacted · ${clock(compaction.compacted)} `;
+  const side = theme.line("─".repeat(Math.max(2, Math.floor((width - label.length) / 2))));
+  return [side + theme.dim(label) + side];
 }
 
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;

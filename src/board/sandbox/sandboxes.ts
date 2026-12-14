@@ -67,6 +67,11 @@ export class Sandboxes {
     return this.states.get(room) ?? { sandbox: "none" };
   }
 
+  /** When the room's sandbox is removed if the room stays unused: the sweep after then gives it back. */
+  removeAt(room: Room): number | undefined {
+    return this.hasClone(room) ? room.activeAt + KEEP_MS : undefined;
+  }
+
   /** Calls `listener` whenever a sandbox's state changes; returns how to stop. */
   onChange(listener: () => void): () => void {
     this.listeners.add(listener);

@@ -37,6 +37,8 @@ export type RoomView = {
   branch: string;
   /** `running` while its VM runs, `idle` with only its clone, `none` without a clone. */
   sandbox: "running" | "idle" | "none";
+  /** When its sandbox is removed if the room stays unused; absent without one. */
+  removeAt?: number;
   /**
    * Its work against the commit it opened on, uncommitted work included: in its sandbox as its VM last reported it, or
    * on its branch. Absent when it has none anywhere, or its sandbox's hasn't been reported yet.

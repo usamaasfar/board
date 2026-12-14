@@ -16,6 +16,19 @@ export function ago(time: number): string {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
+/** How long until `time`, in its largest unit: `in 13 days`, `in 5 hours`, `in 12 minutes`; `soon` once it's passed. */
+export function until(time: number): string {
+  const minutes = Math.round((time - Date.now()) / 60_000);
+  if (minutes < 1) return "soon";
+  const [n, unit] =
+    minutes < 60
+      ? [minutes, "minute"]
+      : minutes < 1440
+        ? [Math.round(minutes / 60), "hour"]
+        : [Math.round(minutes / 1440), "day"];
+  return `in ${n} ${unit}${n === 1 ? "" : "s"}`;
+}
+
 /** `45s`, `3m 12s`, `2h 5m`. */
 export function duration(ms: number): string {
   const s = Math.floor(ms / 1000);

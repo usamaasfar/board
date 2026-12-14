@@ -2,9 +2,24 @@ import type { RoomView } from "../../shared/overview.ts";
 import type { Diff, FileChange, FileEntry, SandboxPath } from "../../shared/sandbox.ts";
 import { type Column, detailColumn, inView, type Scroll } from "../frame.ts";
 import { invert } from "../style.ts";
-import { spread } from "../text.ts";
+import { spread, until } from "../text.ts";
 import { theme } from "../theme.ts";
+import { listColumn } from "./list.ts";
 import { diffSummary } from "./rooms.ts";
+
+/** A sandbox's dot: green while its VM runs, gray otherwise. */
+const dot = (room: RoomView) => (room.sandbox === "running" ? theme.green("●") : theme.dim("●"));
+
+/** Whether a sandbox runs, or when it goes if its room stays unused. */
+const lifetime = (room: RoomView) =>
+  room.sandbox === "running" ? theme.muted("running") : theme.dim(`removed ${until(room.removeAt ?? 0)}`);
+
+/** Every sandbox: its dot and room, and whether it runs or when it goes. */
+export function sandboxesList(rooms: RoomView[], selected: number, focused: boolean): Column {
+  return listColumn(rooms, selected, focused, "No sandboxes", (room, width) =>
+    spread(`${dot(room)} ${theme.text(`#${room.id} ${room.title}`)}`, lifetime(room), width),
+  );
+}
 
 /** A row of the sandbox view: a file the room's work changed, or a folder or file in the clone. */
 export type SandboxRow = { kind: "change"; change: FileChange } | FileEntry;
@@ -35,7 +50,10 @@ export function sandboxList(
       const head = [
         spread(
           `${theme.strong(`#${room.id} ${room.title}`)} ${theme.dim(`› ${where}`)}`,
-          room.diff ? diffSummary(room.diff) : "",
+          [
+            ...(room.sandbox === "none" ? [] : [`${dot(room)} ${lifetime(room)}`]),
+            ...(room.diff ? [diffSummary(room.diff)] : []),
+          ].join("   "),
           width,
         ),
         "",
