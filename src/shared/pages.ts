@@ -1,18 +1,16 @@
 /** Pages as the runtime and the TUI both see them: paths, titles, links, levels and skills. */
 
-/** A page as listed: its latest version's title and skill fields, never its text. */
+/** A page as listed: its title and skill fields, never its text. */
 export type PageView = {
   path: string;
   title: string;
   /** The `name` and `description` in its frontmatter: a skill's. */
   name?: string;
   description?: string;
-  /** Its latest version: the id of the entry that holds it. */
-  version: number;
 };
 
-/** A version of a page: its text, who wrote it (`coding agent`, `#3 manager`) and when. */
-export type PageVersion = { version: number; text: string; by: string; at: number };
+/** A page: its text, who wrote it (`coding agent`, `#3 manager`) and when. */
+export type PageContent = { text: string; by: string; at: number };
 
 const SEGMENT = "[a-z0-9][a-z0-9-]*";
 

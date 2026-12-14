@@ -11,11 +11,10 @@ Use lowercase letters, digits, and hyphens in each path segment. Start each segm
 ## Update without overwriting another room
 
 1. Use `page_search` or `page_list` to find an existing page.
-2. Read it with `page_read`. Keep the returned version.
-3. Send the complete revised Markdown to `page_write` with that version. If another writer got there first, reread and reconcile the changes.
-4. To recover an earlier decision, inspect `page_history` and read the relevant version. Restore by writing the desired text as a new version.
+2. Read it with `page_read`. Keep the returned edit token.
+3. Send the complete revised Markdown to `page_write` with that token. If another writer got there first, reread and reconcile the changes.
 
-Deleting a page hides it from discovery, not from history. Writing the same path again continues its history. Never put secrets in pages.
+Pages retain only their current text; deleting a page removes it. Writing the same path again creates a new page. Never put secrets in pages.
 
 ## Decide when a page should be read
 

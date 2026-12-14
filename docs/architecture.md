@@ -17,7 +17,7 @@ CLI ─────────── process management ────┘   ├�
 3. The manager can brief a worker through [runtime extensions](../src/board/extensions/). A worker session has its own conversation. A background [reporter](../src/board/rooms/reporter.ts) uses settlement notifications and an answer-derived request ID to deliver the worker’s result to the manager. Workers don’t call the public MCP endpoint.
 4. [History](../src/board/rooms/history.ts) distinguishes final answers from partial output, tool activity, and passive notices. A new client can ask for the latest result without replaying the entire conversation.
 
-The [state document](../src/board/state.ts) holds workspace identities and commitments. A user-facing task is not a runtime execution task. Each [page](../src/board/pages.ts) has a conversation whose entries serve as versions.
+The [state document](../src/board/state.ts) holds workspace identities and commitments. A user-facing task is not a runtime execution task. Current [pages](../src/board/pages.ts) live in a separate document. Each change checkpoints that document, so Pi Durable replaces its previous revision rows rather than retaining them. On upgrade, Board imports only live pages and removes the old index in one commit. The legacy conversation entries remain in storage; Pi Durable has no supported way to purge them. Downgrading an upgraded workspace is unsupported.
 
 ## Process lifetime and recovery
 

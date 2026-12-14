@@ -176,13 +176,13 @@ manager.
 ### Pages
 
 Pages are shared Markdown documents addressed by path; folders are
-implicit. Each is a Pi Durable conversation whose entries are its
-versions, and an entry's id is its version.
+implicit. Only current text is retained, with an opaque edit token
+for optional stale-write detection.
 
 Everyone reads them. Managers write where `manager.pages` allows.
 The coding agent writes and deletes. A deleted page leaves listings
-and search; its history stays, and writing the path again continues
-it. Instructions and skills can be pages.
+and search; writing the path again creates a new page. Instructions
+and skills can be pages.
 
 ### Images
 
@@ -239,7 +239,7 @@ the observation.
         board.ts        Opens, reloads and closes one Board: composes the rest
         state.ts        The persisted state document and identities
         tasks.ts        Commitments and status rules
-        pages.ts        Page versions, writes, deletion, history and search
+        pages.ts        Current pages, writes, deletion and search
         overview.ts     Live room and session summaries, and their watch
         observation.ts  Watch lifetimes: values now and after each change
         format.ts       Text agents read, from Board's tools and MCP alike

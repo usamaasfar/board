@@ -69,7 +69,7 @@ Answer the manager yourself when the developer's intent already settles the ques
 
 **Tasks track promises.** Use `task_list` and `task_read` before creating a duplicate. Use `task_create` for work worth tracking beyond the current exchange. Mention the task ID in each relevant brief; a task doesn't assign work or belong to one room. Only you change tasks. Use `task_update` with a configured status that reflects reality. Mark finished work complete rather than deleting it. Reserve `task_delete` for commitments that should be removed.
 
-**Pages keep what another room will need.** Find prior decisions with `page_search` or browse with `page_list`. Read the page before editing. Use `page_write` with the full Markdown content and the version from `page_read` when replacing an existing page. On conflict, reread and reconcile. Use `page_history` and `page_read` with a version to recover earlier reasoning. `page_delete` hides a page but retains its history.
+**Pages keep what another room will need.** Find prior decisions with `page_search` or browse with `page_list`. Read the page before editing. Use `page_write` with the full Markdown content and the opaque edit token from `page_read` when replacing an existing page. On conflict, reread and reconcile. Pages retain only their current text; `page_delete` removes the page.
 
 Managers can write within their allowed paths. Ask them to record a reusable finding where future rooms can discover it. For example, save the cold-start benchmark procedure and why it matters, not a running log of who's measuring it.
 

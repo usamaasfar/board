@@ -40,7 +40,7 @@ export function ndjson(watch: (signal: AbortSignal) => AsyncGenerator<unknown>):
 
 /**
  * What the TUI follows besides the overview, one at a time: a manager's or session's conversation view, a page's
- * latest version, a folder or file in a room's clone, or one file's changes.
+ * current text, a folder or file in a room's clone, or one file's changes.
  */
 export async function* detail(board: Board, params: URLSearchParams, signal: AbortSignal): AsyncGenerator<unknown> {
   const kind = params.get("kind");

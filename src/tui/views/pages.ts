@@ -3,8 +3,8 @@ import {
   invalidSkill,
   isSkillPage,
   linksOf,
+  type PageContent,
   type PageNode,
-  type PageVersion,
   type PageView,
   pageNode,
   SKILLS,
@@ -49,7 +49,7 @@ export function pageList(nodes: PageNode[], selected: number, focused: boolean):
 export function pageDetail(
   node: PageNode | undefined,
   pages: PageView[],
-  latest: PageVersion | undefined,
+  latest: PageContent | undefined,
   scroll: Scroll,
   focused: boolean,
 ): Column {
@@ -71,7 +71,7 @@ export function pageDetail(
  * start on narrow columns, then goes; the title stays.
  */
 // Design: the breadcrumb lives only here, never as a row in the list; the list stays one row per page.
-function header(node: PageNode, pages: PageView[], latest: PageVersion | undefined, width: number): string {
+function header(node: PageNode, pages: PageView[], latest: PageContent | undefined, width: number): string {
   const skill = isSkill(node.path);
   const edited = latest ? ago(latest.at) : "";
   const right = theme.dim([skill ? "skill" : "", edited].filter(Boolean).join(" · "));
@@ -103,9 +103,9 @@ function links(text: string, pages: PageView[], width: number): string {
   return truncateToWidth(`${theme.dim("Links  ")}${titles.join(theme.dim(" · ")) || theme.dim("none")}`, width, "…");
 }
 
-/** `version 12  ·  edited 5m by #2 engineer`. */
-function meta({ version, at, by }: PageVersion, width: number): string {
-  const line = `${theme.dim("version")} ${theme.muted(String(version))}${theme.dim("  ·  edited")} ${theme.muted(ago(at))} ${theme.dim("by")} ${theme.text(by)}`;
+/** `edited 5m by #2 engineer`. */
+function meta({ at, by }: PageContent, width: number): string {
+  const line = `${theme.dim("edited")} ${theme.muted(ago(at))} ${theme.dim("by")} ${theme.text(by)}`;
   return truncateToWidth(line, width, "…");
 }
 
