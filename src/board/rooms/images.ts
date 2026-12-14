@@ -6,7 +6,7 @@ import { splitModel } from "../../integrations/models.ts";
 import { BoardError } from "../state.ts";
 
 /*
- * Images between the coding agent, managers and agents. Each image an input carries is labelled `<request>#<n>`: the
+ * Images between the coding agent, managers and workers. Each image an input carries is labelled `<request>#<n>`: the
  * input's request id, unique in its room, and its place in the input. A participant forwards an image by that
  * reference; Board finds it in the room's conversations, so its data never passes through a model's arguments.
  */
@@ -68,7 +68,7 @@ export type Fit = (
 ) => Promise<{ images: ImageContent[]; notes: string[] }>;
 
 /**
- * Fits images to an agent's model before they're stored, as Pi Durable fits tool results. A model without image input
+ * Fits images to a worker's model before they're stored, as Pi Durable fits tool results. A model without image input
  * still gets them: Pi shows it a placeholder per request, so a later model can see them, and the note says so.
  */
 export function imageFitter(models: Models, processor: ImageProcessor): Fit {

@@ -1,4 +1,4 @@
-/** The TUI's styling over the shared theme: status glyphs, agent and label colors, selection, markdown and the spinner. */
+/** The TUI's styling over the shared theme: status glyphs, worker and label colors, selection, markdown and the spinner. */
 import {
   type MarkdownTheme,
   parseColor,
@@ -74,12 +74,12 @@ export function spinner(): string {
 
 /**
  * Design: every kind of thing has its own icon shape, used by nothing else: `#` rooms, circles task statuses,
- * diamonds agents and sessions, `§` skill pages and `¶` the others. Amber stays with task statuses.
+ * diamonds workers and sessions, `§` skill pages and `¶` the others. Amber stays with task statuses.
  */
 export const icons = {
-  /** An agent or session at work: filled, in the agent's pastel. */
+  /** A worker or session at work: filled, in the worker's pastel. */
   working: "◆",
-  /** An agent or session at rest: outlined. */
+  /** A worker or session at rest: outlined. */
   resting: "◇",
   /** Skill pages. */
   skill: "§",
@@ -100,11 +100,11 @@ const PASTELS = [
 ].map((color) => parseColor(color));
 
 type NameColors = Map<string, (typeof PASTELS)[number]>;
-let agentColors: NameColors = new Map();
+let workerColors: NameColors = new Map();
 
 /** Every hire gets its pastel; the manager stays white, like the user. */
-export function colorNames({ agents }: Pick<BoardView, "agents">): void {
-  agentColors = pastelsByName(agents.filter((agent) => agent !== "manager"));
+export function colorNames({ workers }: Pick<BoardView, "workers">): void {
+  workerColors = pastelsByName(workers.filter((worker) => worker !== "manager"));
 }
 
 /** A name's hash picks a pastel; if taken, use the next free one in `board.yaml` order. */
@@ -121,9 +121,9 @@ function pastelsByName(names: string[]): NameColors {
   return colors;
 }
 
-/** `text` in the color of `name`: an agent or one of its sessions (`#2 engineer`) in the agent's pastel; the rest white. */
+/** `text` in the color of `name`: a worker or one of its sessions (`#2 engineer`) in the worker's pastel; the rest white. */
 export function author(name: string, text = name, bold = false): string {
-  const color = agentColors.get(name.replace(/^#\d+ /, ""));
+  const color = workerColors.get(name.replace(/^#\d+ /, ""));
   if (color) return styleText(text, { fg: color, bold }, colorMode);
   return bold ? theme.strong(text) : theme.text(text);
 }

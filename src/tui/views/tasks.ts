@@ -11,7 +11,7 @@ export function taskList(tasks: Task[], kind: StatusKind, selected: number, focu
   return listColumn(tasks, selected, focused, `No ${status} tasks`, (task, width) => {
     const title = kind === "canceled" ? theme.dim(task.title) : rowText(task.title);
     // Design: tasks don't belong to rooms, so the column shows the task's age and a task has no open-room action.
-    // Tasks never show what the agents are doing; that lives in the room.
+    // Tasks never show what the workers are doing; that lives in the room.
     const age = theme.dim(ago(task.updatedAt).padStart(3));
     return spread(`${statusGlyph(kind)} ${theme.dim(task.id.padEnd(6))}${title}`, age, width);
   });

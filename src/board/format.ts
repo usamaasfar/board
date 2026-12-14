@@ -1,4 +1,4 @@
-/** Text agents read, the same from the tools of managers and agents and from the coding agent's MCP tools. */
+/** Text agents read, the same from the tools of managers and workers and from the coding agent's MCP tools. */
 import { type PageVersion, type PageView, pagesUnder } from "../shared/pages.ts";
 import type { Task } from "../shared/tasks.ts";
 import type { PageChange } from "./pages.ts";

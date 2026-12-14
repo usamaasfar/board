@@ -18,8 +18,8 @@ export const mcpExtensionName = (server: string) => mcpNamespace(server);
 type Connection = { url: string; client: McpClient; extension: Extension };
 
 /**
- * The MCP servers `board.yaml` gives agents: a client of each, and its tools as the extension `mcp__<server>`, installed
- * in the registry. An agent's conversations add the extensions of its servers.
+ * The MCP servers `board.yaml` gives workers: a client of each, and its tools as the extension `mcp__<server>`, installed
+ * in the registry. A worker's conversations add the extensions of its servers.
  */
 export class McpServers {
   private constructor(

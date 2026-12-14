@@ -45,7 +45,7 @@ export function managerExtension(deps: {
       section("manager", async ({ conversationId, read }) => {
         const who = await whoAmI(read, conversationId);
         if (!who || who.session) return undefined;
-        const { agents, manager } = config();
+        const { workers, manager } = config();
         const scopes = manager.pages.map((path) => (path === "*" ? "every page" : path)).join(", ");
         return [
           "You are this room's manager. A coding agent working with a developer gives you an outcome; you own it until",
@@ -61,7 +61,7 @@ export function managerExtension(deps: {
           "another. Sessions never talk to each other: you carry what one needs from another.",
           "",
           `Everyone in the room works in its sandbox, on branch ${who.room.branch}. The coding agent lands it.`,
-          `Agents: ${agents.map((agent) => `${agent.name} (${agent.role.trim().split("\n")[0]})`).join("; ") || "none"}.`,
+          `Workers: ${workers.map((worker) => `${worker.name} (${worker.role.trim().split("\n")[0]})`).join("; ") || "none"}.`,
           "",
           "Tasks are the coding agent's: mention their ids, and tell it when the work moves one.",
           `Pages are the Board's memory across rooms. Keep them true as you learn; you may write: ${scopes || "nothing"}.`,
@@ -72,12 +72,12 @@ export function managerExtension(deps: {
       defineTool({
         name: "session_create",
         description:
-          "Start a session of one of the agents in this room, with its first message. Its answer comes back to you.",
-        parameters: obj({ agent: str(), message: str({ description: "Its brief" }), images: Images }),
-        execute: async ({ agent, message, images }, api) => {
+          "Start a session of one of the workers in this room, with its first message. Its answer comes back to you.",
+        parameters: obj({ worker: str(), message: str({ description: "Its brief" }), images: Images }),
+        execute: async ({ worker, message, images }, api) => {
           const room = await managedRoom(api);
-          const session = await sessions.create(room, agent, message, images ?? []);
-          return text(`Started #${session.number} (${agent}). Its answer will come to you.`);
+          const session = await sessions.create(room, worker, message, images ?? []);
+          return text(`Started #${session.number} (${worker}). Its answer will come to you.`);
         },
       }),
       defineTool({
@@ -98,7 +98,7 @@ export function managerExtension(deps: {
       }),
       defineTool({
         name: "session_list",
-        description: "This room's sessions: each one's agent, whether it's working, and its latest brief.",
+        description: "This room's sessions: each one's worker, whether it's working, and its latest brief.",
         parameters: obj({}),
         execute: async (_, api) => {
           const views = await overview.sessions(await managedRoom(api));
@@ -106,7 +106,7 @@ export function managerExtension(deps: {
             .filter((view) => view.key !== "manager")
             .map(
               (view) =>
-                `#${view.key} ${view.agent}  ${view.working ? `working: ${view.doing}` : "idle"}${view.brief ? `  · ${view.brief.text}` : ""}`,
+                `#${view.key} ${view.worker}  ${view.working ? `working: ${view.doing}` : "idle"}${view.brief ? `  · ${view.brief.text}` : ""}`,
             );
           return text(lines.join("\n") || "No sessions yet.");
         },

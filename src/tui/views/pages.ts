@@ -34,7 +34,7 @@ export function pageList(nodes: PageNode[], selected: number, focused: boolean):
     // The icon (`§` skills, `¶` the others, dim, as in the sidebar), the title, then how many pages are inside.
     // Design: no `›` after the count (`4 ›` was tried): next to the selection `›` it read as a second arrow. Having
     // a count at all is what says a page has pages inside. A path with no page of its own (only pages under it) is
-    // dim, and so is a skill agents don't get (no description, or a name that doesn't match).
+    // dim, and so is a skill workers don't get (no description, or a name that doesn't match).
     const icon = theme.dim(isSkill(node.path) ? icons.skill : icons.page);
     const usable = node.page && !(isSkillPage(node.path) && invalidSkill(node.page));
     const title = usable ? rowText(node.title) : theme.dim(node.title);
@@ -87,13 +87,13 @@ function header(node: PageNode, pages: PageView[], latest: PageVersion | undefin
 }
 
 /**
- * Under a skill's header, what agents see of it in their prompt: its description; or why they don't get it.
+ * Under a skill's header, what workers see of it in their prompt: its description; or why they don't get it.
  * Design: dim, one wrapped block, no label: it reads as the skill's subtitle.
  */
 function skillLine(page: PageView, width: number): string[] {
   if (!isSkillPage(page.path)) return [];
   const why = invalidSkill(page);
-  const line = why ? `Agents don't get this skill: it ${why}.` : (page.description ?? "");
+  const line = why ? `Workers don't get this skill: it ${why}.` : (page.description ?? "");
   return ["", ...wrapTextWithAnsi(theme.dim(line), width)];
 }
 

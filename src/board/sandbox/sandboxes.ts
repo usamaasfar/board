@@ -295,7 +295,7 @@ export class Sandboxes {
           `The sandbox setup failed (exit ${setup.code}):\n${(setup.stdout() + setup.stderr()).trim()}`,
         );
     }
-    // Agents commit in the VM.
+    // Workers commit in the VM.
     if ((await vm.execWith("sh", (exec) => exec.args(["-c", "command -v git"]))).code !== 0)
       throw new BoardError(
         `The sandbox image ${sandbox.image} has no git. Use an image with git, or install it in sandbox.setup.`,

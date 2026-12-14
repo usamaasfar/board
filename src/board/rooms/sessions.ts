@@ -6,11 +6,11 @@ import {
   type Harness,
   type Tx,
 } from "@earendil-works/pi-durable";
-import type { Agent, Config } from "../../config/config.ts";
+import type { Config, Worker } from "../../config/config.ts";
 import { splitModel } from "../../integrations/models.ts";
-import { MANAGER } from "../agents/manager.ts";
-import { mcpExtensionName } from "../agents/mcp.ts";
-import { SKILLS } from "../agents/skills.ts";
+import { MANAGER } from "../extensions/manager.ts";
+import { mcpExtensionName } from "../extensions/mcp.ts";
+import { SKILLS } from "../extensions/skills.ts";
 import {
   BoardError,
   copy,
@@ -27,50 +27,50 @@ import { Anchor, type Brief, type Reporter } from "./reporter.ts";
 
 const context = BACKGROUND_CONTEXT;
 
-/** A conversation for `agent`, with its model and thinking, and what it's granted (`grants`). */
-export async function agentConversation(
+/** A conversation for `worker`, with its model and thinking, and what it's granted (`grants`). */
+export async function workerConversation(
   tx: Tx,
-  agent: Agent,
+  worker: Worker,
   extensions: string[],
   ownership: ConversationOwnership,
 ): Promise<ConversationId> {
-  const [provider, modelId] = splitModel(agent.model);
+  const [provider, modelId] = splitModel(worker.model);
   const conversation = await tx.createConversation({ ownership });
   await configure(tx, conversation.id, {
     model: { provider, modelId },
-    thinkingLevel: agent.thinking,
-    ...grants(agent, extensions),
+    thinkingLevel: worker.thinking,
+    ...grants(worker, extensions),
   });
   return conversation.id;
 }
 
 /**
- * Gives every room's manager and every session what its agent's definition grants now, in one commit: what changed
+ * Gives every room's manager and every session what its worker's definition grants now, in one commit: what changed
  * in `board.yaml` reaches conversations that exist, a revoked grant included. Their model and thinking stay as they
- * started. A session whose agent is gone keeps what it had.
+ * started. A session whose worker is gone keeps what it had.
  */
 export async function regrant(harness: Harness, config: Config): Promise<void> {
   await harness.commit(async (tx) => {
     const state = await tx.doc(StateDoc);
     for (const room of state.rooms) await configure(tx, room.conversation, grants(config.manager, [MANAGER]));
     for (const session of state.sessions) {
-      const agent = config.agents.find((agent) => agent.name === session.agent);
-      if (agent) await configure(tx, session.conversation, grants(agent, []));
+      const worker = config.workers.find((worker) => worker.name === session.worker);
+      if (worker) await configure(tx, session.conversation, grants(worker, []));
     }
   }, context);
 }
 
 /**
- * The extensions `agent` gets, `extensions` besides: its skills and MCP servers, as names over the Board's base, so a
+ * The extensions `worker` gets, `extensions` besides: its skills and MCP servers, as names over the Board's base, so a
  * grant `board.yaml` drops is gone. Its instructions are a prompt section, read on every request, never stored.
  */
-function grants(agent: Agent, extensions: string[]) {
-  const names = [...extensions, ...(agent.skills.length ? [SKILLS] : []), ...agent.mcp.map(mcpExtensionName)];
+function grants(worker: Worker, extensions: string[]) {
+  const names = [...extensions, ...(worker.skills.length ? [SKILLS] : []), ...worker.mcp.map(mcpExtensionName)];
   return { extensions: { add: names.map((name) => ({ name })) }, instructions: null };
 }
 
 /**
- * The sessions a room's manager runs: each is an agent's conversation, owned by an anchor in the manager's tree, and
+ * The sessions a room's manager runs: each is a worker's conversation, owned by an anchor in the manager's tree, and
  * every message the manager sends one goes through a reporter, which brings the answer back.
  */
 export class Sessions {
@@ -81,14 +81,14 @@ export class Sessions {
   ) {}
 
   /**
-   * Starts a session of `agent` in the room and gives it the manager's first message; the session's answer comes back
+   * Starts a session of `worker` in the room and gives it the manager's first message; the session's answer comes back
    * to the manager. The session and its reporter are one commit.
    */
-  async create(room: Room, agent: string, text: string, images: string[]): Promise<Session> {
-    const { agents } = this.config();
-    const definition = agents.find((known) => known.name === agent);
+  async create(room: Room, worker: string, text: string, images: string[]): Promise<Session> {
+    const { workers } = this.config();
+    const definition = workers.find((known) => known.name === worker);
     if (!definition)
-      throw new BoardError(`No agent "${agent}". Agents: ${agents.map((a) => a.name).join(", ") || "none"}.`);
+      throw new BoardError(`No worker "${worker}". Workers: ${workers.map((a) => a.name).join(", ") || "none"}.`);
     await this.checkImages(room, images);
     return this.harness.commit(async (tx) => {
       const state = await tx.doc(StateDoc);
@@ -100,8 +100,8 @@ export class Sessions {
         conversationId: room.conversation,
         background: true,
       });
-      const conversation = await agentConversation(tx, definition, [], { kind: "task", taskId: anchor });
-      const session: Session = { room: room.id, number, agent, conversation, startedAt: Date.now() };
+      const conversation = await workerConversation(tx, definition, [], { kind: "task", taskId: anchor });
+      const session: Session = { room: room.id, number, worker, conversation, startedAt: Date.now() };
       state.sessions.push(session);
       await this.brief(tx, state, { room: room.id, session: number, text, images, followUp: false });
       return copy(session);

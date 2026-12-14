@@ -10,7 +10,7 @@ const SETTLED: StatusKind[] = ["completed", "canceled"];
 
 /**
  * The coding agent's commitments, in the Board's state: ids that are never reused, and the statuses `board.yaml` has
- * now. Only the coding agent changes them; managers and agents read them. Tasks know nothing of rooms.
+ * now. Only the coding agent changes them; managers and workers read them. Tasks know nothing of rooms.
  */
 export class Tasks {
   constructor(

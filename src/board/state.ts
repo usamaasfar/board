@@ -7,7 +7,7 @@ import {
   type Harness,
   type TaskId,
 } from "@earendil-works/pi-durable";
-import type { Agent, Config } from "../config/config.ts";
+import type { Config, Worker } from "../config/config.ts";
 import type { SessionKey } from "../shared/overview.ts";
 import type { Task } from "../shared/tasks.ts";
 
@@ -45,12 +45,12 @@ export type Room = {
   closing?: { task: TaskId; reopen: boolean; messages: { requestId: string; content: Part[] }[] };
 };
 
-/** A running instance of an agent in one room: one Pi Durable conversation, reached only by the room's manager. */
+/** A running instance of a worker in one room: one Pi Durable conversation, reached only by the room's manager. */
 export type Session = {
   room: number;
   /** Its number in the room: `#2`. Numbers are never reused. */
   number: number;
-  agent: string;
+  worker: string;
   conversation: ConversationId;
   /** Epoch ms. */
   startedAt: number;
@@ -84,11 +84,17 @@ export type State = {
 
 export const StateDoc = defineDoc<State>({
   kind: "board.state",
-  version: 2,
-  // Rooms before version 2 kept their work on `board/room-<id>`, and still do.
-  migrate: (value) => {
+  version: 3,
+  migrate: (value, from) => {
     const state = value as unknown as State;
-    return { ...state, rooms: state.rooms.map((room) => ({ ...room, branch: `board/room-${room.id}` })) };
+    // Rooms before version 2 kept their work on `board/room-<id>`, and still do.
+    const rooms = from < 2 ? state.rooms.map((room) => ({ ...room, branch: `board/room-${room.id}` })) : state.rooms;
+    // Sessions before version 3 named their worker `agent`.
+    const sessions = state.sessions.map(({ agent, ...session }: Session & { agent?: string }) => ({
+      ...session,
+      worker: session.worker ?? agent ?? "",
+    }));
+    return { ...state, rooms, sessions };
   },
   scope: "session",
   initial: () => ({ rooms: [], sessions: [], tasks: [], pages: [], last: { room: 0, task: 0 } }),
@@ -126,9 +132,9 @@ export function findRoom(state: Pick<State, "rooms">, id: number): Room {
 /** The manager, or a session, of a room. */
 export type Who = { room: Room; session?: Session };
 
-/** The agent a participant runs: the manager, or a session's agent while `board.yaml` still has it. */
-export function agentOf(config: Config, who: Who): Agent | undefined {
-  return who.session ? config.agents.find((agent) => agent.name === who.session?.agent) : config.manager;
+/** The worker a participant runs: the manager, or a session's worker while `board.yaml` still has it. */
+export function workerOf(config: Config, who: Who): Worker | undefined {
+  return who.session ? config.workers.find((worker) => worker.name === who.session?.worker) : config.manager;
 }
 
 /** A room's manager, or one of its sessions by its number. */
@@ -156,7 +162,7 @@ export function roomConversations(state: Readonly<State>, room: Room): Conversat
 }
 
 /** `#2 engineer`: how a session signs its answers to its manager. */
-export const sessionLabel = (session: Pick<Session, "number" | "agent">) => `#${session.number} ${session.agent}`;
+export const sessionLabel = (session: Pick<Session, "number" | "worker">) => `#${session.number} ${session.worker}`;
 
 /** Whether a message's sender is a session (`#2 engineer`), reporting to its manager. */
 export const fromSession = (from: string) => from.startsWith("#");

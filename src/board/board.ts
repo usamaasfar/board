@@ -6,14 +6,14 @@ import { createFitImagesExtension } from "@earendil-works/pi-durable/images/fit"
 import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
-import type { Agent, Config } from "../config/config.ts";
+import type { Config, Worker } from "../config/config.ts";
 import type { BoardPaths } from "../config/paths.ts";
 import { Auth } from "../integrations/auth.ts";
 import { loadModels, modelProblems } from "../integrations/models.ts";
-import { managerExtension } from "./agents/manager.ts";
-import { McpServers } from "./agents/mcp.ts";
-import { skillsExtension } from "./agents/skills.ts";
-import { WORKSPACE, workspaceExtension } from "./agents/tools.ts";
+import { managerExtension } from "./extensions/manager.ts";
+import { McpServers } from "./extensions/mcp.ts";
+import { skillsExtension } from "./extensions/skills.ts";
+import { WORKSPACE, workspaceExtension } from "./extensions/tools.ts";
 import { Overview } from "./overview.ts";
 import { Pages } from "./pages.ts";
 import { History } from "./rooms/history.ts";
@@ -85,7 +85,7 @@ export class Board {
       {
         models,
         registry,
-        // Every conversation runs with these; `agentConversation` adds a manager's, an agent's skills and MCP servers.
+        // Every conversation runs with these; `workerConversation` adds a manager's, a worker's skills and MCP servers.
         // Board's own extension is named here and installed below, before scheduling resumes.
         settings: { extensions: [coding, fit, { name: WORKSPACE }] },
         env: async ({ conversationId, read }) => {
@@ -165,9 +165,9 @@ export class Board {
   }
 }
 
-/** Refuses a configuration whose agents can't run: an unknown model, a provider that isn't signed in. */
+/** Refuses a configuration whose workers can't run: an unknown model, a provider that isn't signed in. */
 async function checkModels(models: Models, config: Config): Promise<void> {
-  const problems = await modelProblems(models, [config.manager, ...config.agents]);
+  const problems = await modelProblems(models, [config.manager, ...config.workers]);
   if (problems.length) throw new BoardError(problems.join("\n"));
 }
 
@@ -175,18 +175,18 @@ async function checkModels(models: Models, config: Config): Promise<void> {
 function describeChanges(old: Config, next: Config): string[] {
   const changes: string[] = [];
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-  const byName = (agents: Agent[]) => new Map(agents.map((agent) => [agent.name, agent]));
-  const before = byName([old.manager, ...old.agents]);
-  const after = byName([next.manager, ...next.agents]);
-  for (const [name, agent] of after) {
+  const byName = (workers: Worker[]) => new Map(workers.map((worker) => [worker.name, worker]));
+  const before = byName([old.manager, ...old.workers]);
+  const after = byName([next.manager, ...next.workers]);
+  for (const [name, worker] of after) {
     const was = before.get(name);
-    if (!was) changes.push(`${name}: new agent, for new sessions.`);
+    if (!was) changes.push(`${name}: new worker, for new sessions.`);
     else {
-      if (was.model !== agent.model || was.thinking !== agent.thinking)
+      if (was.model !== worker.model || was.thinking !== worker.thinking)
         changes.push(
-          `${name}: ${agent.model} (${agent.thinking}) for new ${name === "manager" ? "rooms" : "sessions"}.`,
+          `${name}: ${worker.model} (${worker.thinking}) for new ${name === "manager" ? "rooms" : "sessions"}.`,
         );
-      const { model: _m, thinking: _t, ...rest } = agent;
+      const { model: _m, thinking: _t, ...rest } = worker;
       const { model: _wm, thinking: _wt, ...wasRest } = was;
       if (!same(rest, wasRest))
         changes.push(`${name}: role, instructions, skills, MCP or pages, from its next request.`);

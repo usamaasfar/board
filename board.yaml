@@ -1,5 +1,5 @@
 name: board
-cwd: . # the repo agents work on, relative to this file
+cwd: . # the repo workers work on, relative to this file
 
 # The team that builds board. A coding agent opens rooms over MCP; each room's manager runs this team.
 manager:
@@ -10,7 +10,7 @@ manager:
   pages: ["*"]
   instructions: [instructions/team, instructions/manager]
 
-agents:
+workers:
   engineer:
     model: opencode-go/deepseek-v4.1-flash
     thinking: high
@@ -67,7 +67,7 @@ sandbox: # every room gets one: a clone of the repo on board/room-<n>
   memory: 4GiB
   disk: 16GiB
 
-mcp: # servers agents can use; sign-in happens on `board open`
+mcp: # servers workers can use; sign-in happens on `board open`
   context7:
     url: https://mcp.context7.com/mcp/oauth
   exa:

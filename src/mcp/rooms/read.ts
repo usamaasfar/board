@@ -42,7 +42,7 @@ export function roomReadTools(server: McpServer, answer: Answer) {
     "room_sessions",
     {
       description:
-        "A room's manager and agent sessions: whether each is working and on what, its model and thinking, how full its context is, and its cost.",
+        "A room's manager and worker sessions: whether each is working and on what, its model and thinking, how full its context is, and its cost.",
       inputSchema: z.object({ room: RoomId }),
     },
     ({ room }) =>
@@ -154,7 +154,7 @@ function recordText(item: RecordItem, answerer: string): string {
 
 const imagesOf = (item: RecordItem) => (item.kind === "message" || item.kind === "result" ? item.images : []);
 
-const label = (session: SessionView) => (session.key === "manager" ? "manager" : `#${session.key} ${session.agent}`);
+const label = (session: SessionView) => (session.key === "manager" ? "manager" : `#${session.key} ${session.worker}`);
 
 function sessionLine(session: SessionView): string {
   const facts = [

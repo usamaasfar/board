@@ -9,7 +9,7 @@ import { taskTools } from "./tasks.ts";
 import { viewTool } from "./view.ts";
 
 const INSTRUCTIONS = `Board is this repository's persistent workspace for coding agents. Hand work to a room: room_create opens one
-with its own manager, who runs a team of agents in the room's sandbox (a clone of the repo on branch board/<board>/room-<n>)
+with its own manager, who runs a team of workers in the room's sandbox (a clone of the repo on branch board/<board>/room-<n>)
 and answers you in the room. Talk to it with room_send; read its answers with room_read. Rooms keep their history, so a
 new session picks up any room where the last one left it: start with view. Tasks track commitments across rooms; pages
 hold shared knowledge. Move Git work explicitly with sandbox_push and sandbox_pull.`;

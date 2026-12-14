@@ -15,8 +15,8 @@ import { sandboxFile, sandboxList, sandboxRows } from "./views/sandbox.ts";
 import { type Section, sections, sidebarColumn } from "./views/sidebar.ts";
 import { taskDetail, taskList } from "./views/tasks.ts";
 
-/** The sidebar, the middle list, the detail on the right, a room's Agents list under it, or its sandbox's rows. */
-type Focus = "sidebar" | "list" | "detail" | "agents" | "files";
+/** The sidebar, the middle list, the detail on the right, a room's Workers list under it, or its sandbox's rows. */
+type Focus = "sidebar" | "list" | "detail" | "workers" | "files";
 
 /** A room's sandbox, open in place of its conversation: the folder shown, the folders above it, and an open file. */
 interface Files {
@@ -33,14 +33,14 @@ interface Files {
  */
 export class App implements Component {
   private board: BoardView | undefined;
-  // Design: the TUI opens on the first agent's sessions with the list focused, so `↑↓` work at once.
+  // Design: the TUI opens on the first worker's sessions with the list focused, so `↑↓` work at once.
   private focus: Focus = "list";
   private section = 0;
   private item = 0;
   /** In a page section: the pages `→` went into below the top-level one, and the row each was on, for `←`. */
   private inside: { path: string; item: number }[] = [];
-  /** In a room: the selected row of its Agents list, and the session opened from it in place of the manager. */
-  private agent = 0;
+  /** In a room: the selected row of its Workers list, and the session opened from it in place of the manager. */
+  private worker = 0;
   private opened: number | undefined;
   /** The shown room's sandbox, while it's open (`s`). */
   private files: Files | undefined;
@@ -112,11 +112,11 @@ export class App implements Component {
     else if (is("down", "j")) this.move(1);
     else if (is("right", "l", "enter")) this.forward();
     else if (is("left", "h", "escape")) this.back();
-    else if (is("s") && this.shownRoom() && ["detail", "agents", "files"].includes(this.focus)) this.toggleFiles();
+    else if (is("s") && this.shownRoom() && ["detail", "workers", "files"].includes(this.focus)) this.toggleFiles();
     else if (is("tab")) {
       this.focus = this.nextFocus();
-      // The Agents list belongs to the manager's conversation: reaching it leaves an open session.
-      if (this.focus === "agents" && this.opened) this.closeSession();
+      // The Workers list belongs to the manager's conversation: reaching it leaves an open session.
+      if (this.focus === "workers" && this.opened) this.closeSession();
     } else return;
     this.followSelected();
     this.tui.requestRender();
@@ -143,12 +143,12 @@ export class App implements Component {
         // Design: the Rooms header shows all rooms on the right; opening one replaces the list with its conversation.
         const rooms = this.allRooms();
         const room = rooms[this.item];
-        if ((focused || this.focus === "agents" || this.files) && room)
+        if ((focused || this.focus === "workers" || this.files) && room)
           return [this.roomColumn(room, followed, unavailable, focused)];
         return [roomList(rooms, this.item, listFocused)];
       }
       case "room":
-        // Design: no list for a room; the right is its manager's conversation, or a session opened from its Agents list.
+        // Design: no list for a room; the right is its manager's conversation, or a session opened from its Workers list.
         return [this.roomColumn(section.room, followed, unavailable, focused)];
       case "page":
         return [
@@ -169,7 +169,7 @@ export class App implements Component {
     return (this.board?.rooms ?? []).toSorted((a, b) => Number(!!a.closedAt) - Number(!!b.closedAt) || b.id - a.id);
   }
 
-  /** A room as its manager's conversation with its Agents list, or as the session opened from that list. */
+  /** A room as its manager's conversation with its Workers list, or as the session opened from that list. */
   private roomColumn(room: RoomView, followed: Followed | undefined, unavailable: boolean, focused: boolean) {
     if (this.files) {
       const { open, dir, item } = this.files;
@@ -184,7 +184,7 @@ export class App implements Component {
     return roomDetail({
       room,
       view,
-      ...(this.focus === "agents" && { selected: this.agent }),
+      ...(this.focus === "workers" && { selected: this.worker }),
       unavailable,
       scroll: this.scroll,
       focused,
@@ -202,14 +202,14 @@ export class App implements Component {
       keys.push(key("↑↓", "Select"));
       if (this.hasDetail()) keys.push(key("→", open));
       keys.push(key("←", this.inside.length ? "Up" : "Back"));
-    } else if (this.focus === "agents") {
+    } else if (this.focus === "workers") {
       keys.push(key("↑↓", "Select"), key("→", "Open"), key("s", "Sandbox"), key("←", "Back"));
     } else if (this.focus === "files") {
       keys.push(key("↑↓", "Select"), key("→", "Open"), key("←", this.files?.up.length ? "Up" : "Back"));
       keys.push(key("s", "Conversation"));
     } else {
       keys.push(key("↑↓", "Scroll"));
-      if (this.roomAgents().length && !this.opened && !this.files) keys.push(key("tab", "Agents"));
+      if (this.roomWorkers().length && !this.opened && !this.files) keys.push(key("tab", "Workers"));
       if (this.shownRoom() && !this.files) keys.push(key("s", "Sandbox"));
       keys.push(key("←", this.files ? "Files" : this.opened ? "Manager" : "Back"));
     }
@@ -221,13 +221,13 @@ export class App implements Component {
   private move(step: number): void {
     const kind = this.current()?.kind;
     if (this.focus === "detail") scrollBy(this.scroll, step, kind === "room" || kind === "rooms");
-    else if (this.focus === "agents") this.agent = clamp(this.agent + step, this.roomAgents().length);
+    else if (this.focus === "workers") this.worker = clamp(this.worker + step, this.roomWorkers().length);
     else if (this.focus === "files" && this.files)
       this.files.item = clamp(this.files.item + step, this.fileRows().length);
     else if (this.focus === "sidebar" && this.board) {
       this.section = clamp(this.section + step, sections(this.board).length);
       this.item = 0;
-      this.agent = 0;
+      this.worker = 0;
       this.opened = undefined;
       this.files = undefined;
       this.inside = [];
@@ -235,7 +235,7 @@ export class App implements Component {
       this.followSelected();
     } else {
       this.item = clamp(this.item + step, this.items().length);
-      this.agent = 0;
+      this.worker = 0;
       this.opened = undefined;
       this.files = undefined;
       this.resetDetail();
@@ -251,8 +251,8 @@ export class App implements Component {
     if (this.focus === "sidebar" && this.files) this.focus = this.files.open ? "detail" : "files";
     else if (this.focus === "sidebar") this.focus = this.current()?.kind === "room" ? "detail" : "list";
     else if (this.focus === "files") this.openFile();
-    else if (this.focus === "agents") {
-      this.opened = this.roomAgents()[this.agent]?.key as number | undefined;
+    else if (this.focus === "workers") {
+      this.opened = this.roomWorkers()[this.worker]?.key as number | undefined;
       this.focus = "detail";
       this.resetDetail();
     } else if (this.focus !== "list") return;
@@ -263,13 +263,13 @@ export class App implements Component {
     } else if (this.hasDetail()) this.focus = "detail";
   }
 
-  /** `←`: from a session to its room's Agents list, from that list to the conversation, up a level of pages, else back a column. */
+  /** `←`: from a session to its room's Workers list, from that list to the conversation, up a level of pages, else back a column. */
   private back(): void {
     if (this.files) this.closeFile();
     else if (this.opened) {
       this.closeSession();
-      this.focus = "agents";
-    } else if (this.focus === "agents") this.focus = "detail";
+      this.focus = "workers";
+    } else if (this.focus === "workers") this.focus = "detail";
     else if (this.focus === "detail") this.focus = this.current()?.kind === "room" ? "sidebar" : "list";
     else if (this.focus === "list" && this.inside.length) {
       this.item = this.inside.pop()?.item ?? 0;
@@ -280,10 +280,10 @@ export class App implements Component {
   /** Tab goes round the columns, through the detail when something is selected. */
   private nextFocus(): Focus {
     const order: Focus[] = this.current()?.kind === "room" ? ["sidebar"] : ["sidebar", "list"];
-    // The sandbox stands in for the conversation and its Agents list.
+    // The sandbox stands in for the conversation and its Workers list.
     if (this.files) return this.focus === "sidebar" ? (this.files.open ? "detail" : "files") : "sidebar";
     if (this.hasDetail()) order.push("detail");
-    if (this.roomAgents().length) order.push("agents");
+    if (this.roomWorkers().length) order.push("workers");
     return order[(order.indexOf(this.focus) + 1) % order.length] ?? "sidebar";
   }
 
@@ -294,8 +294,8 @@ export class App implements Component {
     return section?.kind === "rooms" ? this.allRooms()[this.item] : undefined;
   }
 
-  /** The sessions in the shown room's Agents list. */
-  private roomAgents(): SessionView[] {
+  /** The sessions in the shown room's Workers list. */
+  private roomWorkers(): SessionView[] {
     const room = this.shownRoom();
     return room ? this.people(room) : [];
   }
@@ -351,7 +351,7 @@ export class App implements Component {
     this.focus = "files";
   }
 
-  /** The sessions of the agents a room's manager runs. */
+  /** The sessions of the workers a room's manager runs. */
   private people(room: RoomView): SessionView[] {
     return room.sessions.filter((session) => session.key !== "manager");
   }
@@ -436,7 +436,7 @@ export class App implements Component {
     // A page the list was inside may be gone: go back up to one that still has pages.
     while (this.inside.length && !this.pageNodes().length) this.item = this.inside.pop()?.item ?? 0;
     this.item = clamp(this.item, this.items().length);
-    this.agent = clamp(this.agent, this.roomAgents().length);
+    this.worker = clamp(this.worker, this.roomWorkers().length);
     if (!this.hasDetail() && this.focus !== "sidebar") this.focus = "list";
     this.followSelected();
     this.tui.requestRender();

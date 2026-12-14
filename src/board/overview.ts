@@ -42,7 +42,7 @@ export class Overview {
   ) {}
 
   async board(graph?: TaskGraph): Promise<BoardView> {
-    const { name, cwd, statuses, agents } = this.config();
+    const { name, cwd, statuses, workers } = this.config();
     const state = await readState(this.harness);
     graph ??= await taskGraph(this.harness);
     const operations = await this.operations(graph);
@@ -51,7 +51,7 @@ export class Overview {
       name,
       cwd,
       statuses,
-      agents: agents.map((agent) => agent.name),
+      workers: workers.map((worker) => worker.name),
       rooms,
       tasks: state.tasks,
       pages: listed(state),
@@ -90,7 +90,7 @@ export class Overview {
     );
   }
 
-  /** Tells the watches that `board.yaml` changed: agents, statuses and models show from the next overview. */
+  /** Tells the watches that `board.yaml` changed: workers, statuses and models show from the next overview. */
   reconfigured(): void {
     for (const changed of this.reconfigurations) changed();
   }
@@ -121,14 +121,14 @@ export class Overview {
 
   private async sessionViews(state: Readonly<State>, room: Room, graph: TaskGraph): Promise<SessionView[]> {
     const busy = working(graph);
-    const people: { key: SessionKey; agent: string; conversation: ConversationId; session?: Session }[] = [
-      { key: "manager", agent: "manager", conversation: room.conversation },
+    const people: { key: SessionKey; worker: string; conversation: ConversationId; session?: Session }[] = [
+      { key: "manager", worker: "manager", conversation: room.conversation },
       ...state.sessions
         .filter((s) => s.room === room.id)
-        .map((s) => ({ key: s.number, agent: s.agent, conversation: s.conversation, session: s })),
+        .map((s) => ({ key: s.number, worker: s.worker, conversation: s.conversation, session: s })),
     ];
     return Promise.all(
-      people.map(async ({ key, agent, conversation, session }) => {
+      people.map(async ({ key, worker, conversation, session }) => {
         const [agentDoc, usage] = await Promise.all([
           this.harness.snapshot(AgentDoc, conversation, context),
           this.harness.snapshot(UsageDoc, conversation, context),
@@ -137,7 +137,7 @@ export class Overview {
         const now = busy.has(conversation);
         return {
           key,
-          agent,
+          worker,
           working: now,
           ...(now && { doing: await this.doing(conversation) }),
           ...(session?.brief && { brief: session.brief }),
