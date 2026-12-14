@@ -3,7 +3,7 @@
  * `board.message` entries; passive notes are `board.notice`. The model's user message holds the text, images and
  * timestamp. Answers are the model's own assistant entries.
  */
-import { defineEntry, type EntryRecord } from "@earendil-works/pi-durable";
+import { type ConversationView, defineEntry, type EntryRecord } from "@earendil-works/pi-durable";
 
 /** Who sent an active input: `coding agent`, `board`, `manager`, or a session (`#2 engineer`). */
 export const MessageEntry = defineEntry<{ from: string }>("board.message");
@@ -13,6 +13,9 @@ export const NoticeEntry = defineEntry<never>("board.notice");
 
 /** A notice's time is when it was created, not when Pi appended it at a conversation boundary. */
 export type Message = { from: string; text: string; at: number; notice?: true };
+
+/** A conversation as the terminal follows it: Pi Durable's live window, and the messages before it. */
+export type Transcript = { view: ConversationView; earlier: Message[] };
 
 /**
  * An entry as a message: an input, a passive note, or the answer that ended a run (or why it failed).
@@ -50,8 +53,12 @@ export function toolCalls(entry: EntryRecord): { id: string; line: string }[] {
   const message = entry.model?.[0];
   if (message?.role !== "assistant") return [];
   return message.content.flatMap((part) => {
-    if (part.type !== "toolCall") return [];
-    const argument = Object.values(part.arguments).find((value) => typeof value === "string");
-    return [{ id: part.id, line: argument ? `${part.name}  ${argument.trim().split("\n")[0]}` : part.name }];
+    return part.type === "toolCall" ? [{ id: part.id, line: callLine(part) }] : [];
   });
+}
+
+/** A tool call as a line: the tool, then its first text argument (`bash  bun test`). */
+export function callLine({ name, arguments: args }: { name: string; arguments: object }): string {
+  const argument = Object.values(args).find((value) => typeof value === "string");
+  return argument ? `${name}  ${argument.trim().split("\n")[0]}` : name;
 }

@@ -1,12 +1,12 @@
-import type { ConversationView } from "@earendil-works/pi-durable";
 import { Markdown, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { RoomView, SessionView } from "../../shared/overview.ts";
 import type { Diff } from "../../shared/sandbox.ts";
-import { type Message, messageOf as parse, toolCalls } from "../../shared/transcript.ts";
+import type { Message, Transcript } from "../../shared/transcript.ts";
 import { type Column, detailColumn, type Scroll } from "../frame.ts";
 import { author, invert, MUTED_OPEN, messageTheme, spinner, textStyles } from "../style.ts";
-import { ago, clock, dayLabel, sameDay, spread } from "../text.ts";
+import { ago, clock, dayLabel, duration, sameDay, spread } from "../text.ts";
 import { theme } from "../theme.ts";
+import { type Activity, activityLines, timeline } from "./activity.ts";
 import { listColumn } from "./list.ts";
 
 /** Messages from one author this close together share a header. */
@@ -36,26 +36,28 @@ export function roomList(rooms: RoomView[], selected: number, focused: boolean):
 
 export interface RoomDetail {
   room: RoomView;
-  view?: ConversationView;
+  transcript?: Transcript;
   /** The selected session, while the Workers list has focus. */
   selected?: number;
   unavailable: boolean;
   scroll: Scroll;
   focused: boolean;
+  /** Whether finished runs show their activity in full (`t`). */
+  expanded: boolean;
 }
 
 /**
- * A room as a conversation, live, under its header: what the coding agent and the sessions sent its manager, and the
- * manager's answers. Its Workers list sits at the bottom.
+ * A room as a conversation, live, under its header: what the coding agent and the sessions sent its manager, the
+ * manager's activity, and its answers. Its Workers list sits at the bottom.
  */
-export function roomDetail({ room, view, selected, unavailable, scroll, focused }: RoomDetail): Column {
+export function roomDetail({ room, transcript, selected, unavailable, scroll, focused, expanded }: RoomDetail): Column {
   const working = room.sessions[0]?.working;
   return detailColumn(scroll, focused, (width) => {
-    const messages = view?.entries.flatMap((entry) => messageOf(entry) ?? []);
+    const items = transcript && timeline(transcript, "manager");
     return {
       head: [spread(theme.strong(`#${room.id} ${room.title}`), roomStatus(room), width), ""],
       body: (w) => [
-        ...(messages ? conversation(messages, w, "coding agent") : [theme.dim("Loading…")]),
+        ...(items ? conversation(items, w, "coding agent", expanded) : [theme.dim("Loading…")]),
         ...(working ? ["", `  ${spinner()} ${author("manager")} ${theme.dim("is working")}`] : []),
         ...(room.waiting && !working ? ["", `  ${theme.text("?")} ${theme.dim("waiting for your decision")}`] : []),
         ...(unavailable ? ["", theme.dim("Room disconnected. Reselect it to retry.")] : []),
@@ -98,23 +100,21 @@ function workerList(sessions: SessionView[], selected: number | undefined, width
 }
 
 /**
- * A session as a conversation, live: the manager's messages to it behind the bar, a dim line per tool call, and its
- * answers under its name. Its model, thinking, context use and cost head it.
+ * A session as a conversation, live: the manager's messages to it behind the bar, its activity, and its answers under
+ * its name. Its model, thinking, context use and cost head it.
  */
 export function sessionDetail(
   room: RoomView,
   session: SessionView,
-  view: ConversationView | undefined,
+  transcript: Transcript | undefined,
   unavailable: boolean,
   scroll: Scroll,
   focused: boolean,
+  expanded: boolean,
 ): Column {
   const name = sessionName(session);
   return detailColumn(scroll, focused, (width) => {
-    const items = view?.entries.flatMap((entry): (Message | Call)[] => {
-      const message = messageOf(entry, name);
-      return [...toolCalls(entry).map(({ line }) => ({ call: line })), ...(message ? [message] : [])];
-    });
+    const items = transcript && timeline(transcript, name);
     const state = session.working ? `${spinner()} ${theme.muted("working")}` : theme.dim("idle");
     const context = session.context === undefined ? "–" : `${Math.round(session.context * 100)}%`;
     const facts = [
@@ -132,26 +132,18 @@ export function sessionDetail(
         "",
       ],
       body: (w) => [
-        ...(items ? conversation(items, w, "manager") : [theme.dim("Loading…")]),
+        ...(items ? conversation(items, w, "manager", expanded) : [theme.dim("Loading…")]),
         ...(unavailable ? ["", theme.dim("Session disconnected. Reselect it to retry.")] : []),
       ],
     };
   });
 }
 
-/** `45s`, `3m 12s`, `2h 5m`. */
-function duration(ms: number): string {
-  const s = Math.floor(ms / 1000);
-  if (s < 60) return `${s}s`;
-  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
-  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
-}
-
 /** The room's sandbox, its work against the commit it opened on, Git work under way, and what the room has cost. */
 function roomStatus(room: RoomView): string {
-  const mark = { running: theme.green("●"), idle: theme.dim("○"), none: theme.dim("◌") }[room.sandbox];
+  // Design: the sandbox is a dot, green while its VM runs, gray otherwise; its state needs no word.
   return [
-    `${mark} ${theme.muted(room.sandbox === "none" ? "no sandbox" : room.sandbox)}`,
+    `${room.sandbox === "running" ? theme.green("●") : theme.dim("●")} ${theme.muted("Sandbox")}`,
     ...(room.diff ? [diffSummary(room.diff)] : []),
     // A report from before the Board restarted: work since then may not show until its VM runs again.
     ...(room.observedAt ? [theme.dim(`as of ${dayLabel(room.observedAt)} ${clock(room.observedAt)}`)] : []),
@@ -167,23 +159,22 @@ export function diffSummary({ files, added, removed }: Diff): string {
   return `${theme.green(`+${added}`)} ${theme.red(`−${removed}`)} ${theme.dim(`· ${count}`)}`;
 }
 
-/** A line of a session's conversation: a tool call it made. */
-type Call = { call: string };
-
 /**
  * Messages like Slack: every author as `◆ name  time`, a few minutes of one author under one header, and a divider
  * between days. The messages of `lead`, who the conversation works for (the coding agent in a room, the manager in a
- * session), have no header. A tool call is one dim line.
+ * session), have no header. A run's activity sits between the message it answers and its answer.
  */
-function conversation(items: (Message | Call)[], width: number, lead: string): string[] {
+function conversation(items: (Message | Activity)[], width: number, lead: string, expanded: boolean): string[] {
   const lines: string[] = [];
   const first = items.find((item): item is Message => "at" in item && !item.notice);
   const spansDays = items.some((item) => "at" in item && !item.notice && first && !sameDay(item.at, first.at));
   let prev: Message | undefined;
   let lastMessageAt: number | undefined;
   for (const item of items) {
-    if ("call" in item) {
-      lines.push(`  ${theme.dim(`▸ ${item.call}`)}`);
+    if ("steps" in item) {
+      if (lines.length) lines.push("");
+      lines.push(...activityLines(item, width, expanded));
+      prev = undefined;
       continue;
     }
     const newDay = !item.notice && spansDays && (lastMessageAt === undefined || !sameDay(lastMessageAt, item.at));
@@ -216,14 +207,6 @@ function dayDivider(time: number, width: number): string {
   const label = ` ${dayLabel(time)} `;
   const side = theme.line("─".repeat(Math.max(2, Math.floor((width - label.length) / 2))));
   return side + theme.dim(label) + side;
-}
-
-/** Entries never change, so each becomes a message once, and keeps its parsed text below. */
-const messages = new WeakMap<object, Message | undefined>();
-
-function messageOf(entry: Parameters<typeof parse>[0], answerer?: string): Message | undefined {
-  if (!messages.has(entry)) messages.set(entry, parse(entry, answerer));
-  return messages.get(entry);
 }
 
 /** Messages never change, so each parses once; the spinner redraws several times a second. */

@@ -1,9 +1,9 @@
-import type { ConversationView } from "@earendil-works/pi-durable";
 import { type Component, type KeyId, matchesKey, type TUI, truncateToWidth } from "@earendil-works/pi-tui";
 import { tilde } from "../config/paths.ts";
 import type { BoardView, RoomView, SessionView } from "../shared/overview.ts";
 import { type PageNode, type PageVersion, pageNode, pagesUnder } from "../shared/pages.ts";
 import type { SandboxPath } from "../shared/sandbox.ts";
+import type { Transcript } from "../shared/transcript.ts";
 import { type Board, Connection, type Detail, type Followed } from "./connection.ts";
 import { type Column, renderFrame, type Scroll, scrollBy, scrollEnd, scrollTop } from "./frame.ts";
 import { colorNames, SPINNER_INTERVAL_MS } from "./style.ts";
@@ -44,6 +44,8 @@ export class App implements Component {
   private opened: number | undefined;
   /** The shown room's sandbox, while it's open (`s`). */
   private files: Files | undefined;
+  /** Whether finished runs show their activity in full (`t`), in every conversation. */
+  private expanded = false;
   /** The detail's scrolling part. */
   private scroll: Scroll = scrollEnd();
   private readonly connection: Connection;
@@ -113,6 +115,7 @@ export class App implements Component {
     else if (is("right", "l", "enter")) this.forward();
     else if (is("left", "h", "escape")) this.back();
     else if (is("s") && this.shownRoom() && ["detail", "workers", "files"].includes(this.focus)) this.toggleFiles();
+    else if (is("t") && this.showsConversation()) this.expanded = !this.expanded;
     else if (is("tab")) {
       this.focus = this.nextFocus();
       // The Workers list belongs to the manager's conversation: reaching it leaves an open session.
@@ -178,16 +181,17 @@ export class App implements Component {
       const rows = sandboxRows(room.diff, dir, value as SandboxPath | undefined);
       return sandboxList(room, dir, rows, item, this.focus === "files");
     }
-    const view = followed?.value as ConversationView | undefined;
+    const transcript = followed?.value as Transcript | undefined;
     const opened = this.people(room).find((session) => session.key === this.opened);
-    if (opened) return sessionDetail(room, opened, view, unavailable, this.scroll, focused);
+    if (opened) return sessionDetail(room, opened, transcript, unavailable, this.scroll, focused, this.expanded);
     return roomDetail({
       room,
-      view,
+      transcript,
       ...(this.focus === "workers" && { selected: this.worker }),
       unavailable,
       scroll: this.scroll,
       focused,
+      expanded: this.expanded,
     });
   }
 
@@ -211,6 +215,7 @@ export class App implements Component {
       keys.push(key("↑↓", "Scroll"));
       if (this.roomWorkers().length && !this.opened && !this.files) keys.push(key("tab", "Workers"));
       if (this.shownRoom() && !this.files) keys.push(key("s", "Sandbox"));
+      if (this.showsConversation()) keys.push(key("t", this.expanded ? "Hide activity" : "Show activity"));
       keys.push(key("←", this.files ? "Files" : this.opened ? "Manager" : "Back"));
     }
     return [...keys, key("q", "Quit")].join(theme.dim(" · "));
@@ -285,6 +290,11 @@ export class App implements Component {
     if (this.hasDetail()) order.push("detail");
     if (this.roomWorkers().length) order.push("workers");
     return order[(order.indexOf(this.focus) + 1) % order.length] ?? "sidebar";
+  }
+
+  /** Whether the right shows a manager's or session's conversation, open for scrolling. */
+  private showsConversation(): boolean {
+    return this.focus === "detail" && Boolean(this.shownRoom()) && !this.files;
   }
 
   /** The room on the right: the room section's, or the one selected under Rooms. */
