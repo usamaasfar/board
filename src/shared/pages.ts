@@ -1,4 +1,4 @@
-/** Pages as the runtime and the TUI both see them: paths, titles, links, levels and skills. */
+/** Pages as the runtime and the TUI both see them: paths, titles, levels and skills. */
 
 /** A page as listed: its title and skill fields, never its text. */
 export type PageView = {
@@ -17,17 +17,8 @@ const SEGMENT = "[a-z0-9][a-z0-9-]*";
 /** `design/product`: lowercase segments joined by `/`. */
 export const PAGE_PATH = new RegExp(`^${SEGMENT}(/${SEGMENT})*$`);
 
-/** An entry of the manager's `pages`: a path, which covers the pages under it, or `*` for every page. */
-export const PAGE_SCOPE = new RegExp(`^(\\*|${SEGMENT}(/${SEGMENT})*)$`);
-
 /** Skills are the pages under this one: `skills/react`. */
 export const SKILLS = "skills";
-
-/** The pages `text` links to with `[[path]]`, in order, once each. Links are only text: nothing stores them. */
-export function linksOf(text: string): string[] {
-  const paths = [...text.matchAll(/\[\[([^\]\s]+)\]\]/g)].map((match) => match[1] ?? "");
-  return [...new Set(paths.filter((path) => PAGE_PATH.test(path)))];
-}
 
 /** A path in the page tree: the page there, if there is one, and how many pages sit under it at any depth. */
 export interface PageNode {

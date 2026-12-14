@@ -8,7 +8,7 @@ import {
 import { arr, bool, int, obj, opt, str } from "@earendil-works/pi-schema";
 import type { Config } from "../../config/config.ts";
 import type { Overview } from "../overview.ts";
-import { canWrite, type Pages } from "../pages.ts";
+import type { Pages } from "../pages.ts";
 import type { Rooms } from "../rooms/rooms.ts";
 import type { Sessions } from "../rooms/sessions.ts";
 import { BoardError, type Room } from "../state.ts";
@@ -28,7 +28,7 @@ async function managedRoom(api: DocumentReader & { conversationId: ConversationI
 
 /**
  * A room's manager: it runs the room's team (starts sessions, briefs them, reviews what they hand back), asks the
- * coding agent for decisions, and keeps the pages where it may write. Sessions reach only their manager, and their
+ * coding agent for decisions, and keeps shared pages. Sessions reach only their manager, and their
  * final answers come to it as input.
  */
 export function managerExtension(deps: {
@@ -45,8 +45,7 @@ export function managerExtension(deps: {
       section("manager", async ({ conversationId, read }) => {
         const who = await whoAmI(read, conversationId);
         if (!who || who.session) return undefined;
-        const { workers, manager } = config();
-        const scopes = manager.pages.map((path) => (path === "*" ? "every page" : path)).join(", ");
+        const { workers } = config();
         return [
           "You are this room's manager. A coding agent working with a developer gives you an outcome; you own it until",
           "it's done. Its messages reach you as [coding agent]; your final answer is what it reads back, so end every",
@@ -64,7 +63,7 @@ export function managerExtension(deps: {
           `Workers: ${workers.map((worker) => `${worker.name} (${worker.role.trim().split("\n")[0]})`).join("; ") || "none"}.`,
           "",
           "Tasks are the coding agent's: mention their ids, and tell it when the work moves one.",
-          `Pages are the Board's memory across rooms. Keep them true as you learn; you may write: ${scopes || "nothing"}.`,
+          "Pages are the Board's memory across rooms. Keep them true as you learn; you may write any page.",
         ].join("\n");
       }),
     ],
@@ -132,7 +131,6 @@ export function managerExtension(deps: {
         }),
         execute: async ({ path, content, token }, api) => {
           const room = await managedRoom(api);
-          if (!canWrite(config().manager.pages, path)) throw new BoardError(`You can't write ${path}.`);
           const page = await pages.write(`#${room.id} manager`, path, content, token);
           return text(`Saved ${page.path}, edit token ${page.token}.`);
         },

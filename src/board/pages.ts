@@ -15,11 +15,6 @@ export const PagesDoc = defineDoc<{ pages: PageRecord[] }>({
   checkpointWhen: () => true,
 });
 
-/** Whether `scopes` (the manager's `pages`) cover `path`: a path covers the pages under it, `*` every page. */
-export function canWrite(scopes: string[], path: string): boolean {
-  return scopes.some((scope) => scope === "*" || path === scope || path.startsWith(`${scope}/`));
-}
-
 /** Import exactly the live legacy index, atomically removing it only after all entries validate. */
 export async function migratePages(harness: Harness): Promise<void> {
   await harness.commit(async (tx) => {

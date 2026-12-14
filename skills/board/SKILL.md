@@ -71,7 +71,7 @@ Answer the manager yourself when the developer's intent already settles the ques
 
 **Pages keep what another room will need.** Find prior decisions with `page_search` or browse with `page_list`. Read the page before editing. Use `page_write` with the full Markdown content and the opaque edit token from `page_read` when replacing an existing page. On conflict, reread and reconcile. Pages retain only their current text; `page_delete` removes the page.
 
-Managers can write within their allowed paths. Ask them to record a reusable finding where future rooms can discover it. For example, save the cold-start benchmark procedure and why it matters, not a running log of who's measuring it.
+Managers can write any page, including instructions and skills; workers can read but not write pages. Ask them to record a reusable finding where future rooms can discover it. For example, save the cold-start benchmark procedure and why it matters, not a running log of who's measuring it.
 
 ## Review and land the work
 

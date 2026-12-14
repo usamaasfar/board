@@ -188,8 +188,7 @@ function describeChanges(old: Config, next: Config): string[] {
         );
       const { model: _m, thinking: _t, ...rest } = worker;
       const { model: _wm, thinking: _wt, ...wasRest } = was;
-      if (!same(rest, wasRest))
-        changes.push(`${name}: role, instructions, skills, MCP or pages, from its next request.`);
+      if (!same(rest, wasRest)) changes.push(`${name}: role, instructions, skills or MCP, from its next request.`);
     }
   }
   for (const name of before.keys()) if (!after.has(name)) changes.push(`${name}: removed; its sessions keep running.`);
