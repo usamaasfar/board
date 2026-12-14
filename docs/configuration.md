@@ -1,0 +1,109 @@
+# Configuration
+
+`board start .` reads `board.yaml` from the current directory. You can pass a different YAML file directly. Relative paths resolve from that file’s directory. Board rejects unknown configuration fields.
+
+Here’s a complete example for a Node project with a committed npm lockfile:
+
+```yaml
+name: acme
+cwd: .
+
+manager:
+  model: openai/gpt-5.5
+  thinking: high
+  instructions: Ask before changing public APIs.
+  pages: [architecture, benchmarks]
+
+workers:
+  engineer:
+    model: openai/gpt-5.5
+    thinking: medium
+    role: Implement changes and verify them against the reported failure.
+  reviewer:
+    model: openai/gpt-5.5
+    thinking: high
+    role: Review changes for correctness and missing tests.
+
+sandbox:
+  image: node:24
+  setup: npm ci
+  cpus: 2
+  memory: 2GiB
+  disk: 8GiB
+
+statuses:
+  todo: { kind: todo, description: Not started. }
+  working: { kind: working, description: Underway. }
+  review: { kind: working, description: Waiting for review. }
+  done: { kind: completed, description: Landed. }
+  canceled: { kind: canceled, description: Dropped. }
+```
+
+## Identity
+
+`name` is required. It identifies local storage and the Board you manage with the CLI. Choose a distinct name for each Board, even when two use the same repository. `cwd` selects the repository and defaults to `.`.
+
+Board, worker, status, skill, and MCP server names start with a lowercase letter and use lowercase letters, digits, and hyphens.
+
+## Manager and workers
+
+Supply a `manager` and a `workers` mapping. Worker keys are role names the manager can select. A role describes what a worker is good at; it does not restrict tool permissions.
+
+| Field          | Meaning                                                                                                                      |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `model`        | Required `provider/model` identifier available to your account.                                                              |
+| `thinking`     | Required. Use a level your model supports: `"off"`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`.                   |
+| `role`         | Required for workers. Optional for the manager, empty by default.                                                            |
+| `instructions` | Inline string, or an ordered list of page paths read on each request. Defaults to an empty string.                           |
+| `skills`       | Names of pages under `skills/` that the participant can load. Defaults to `[]`.                                              |
+| `mcp`          | Names of outgoing MCP servers available to this participant. Defaults to `[]`.                                               |
+| `pages`        | Manager only. Write scopes, default `["*"]`. Use `[]` to allow no writes. A scope covers the named path and its descendants. |
+
+A string like `instructions: instructions/review` is literal text. Use `instructions: [instructions/review]` to read a page instead. Create the [pages](guides/building-project-knowledge.md) before referring to them.
+
+## External tools
+
+The top-level `mcp` mapping defines **outgoing** HTTP services. It defaults to `{}`. Defining a service and granting it to a participant are separate steps. Merge this fragment into the matching sections above:
+
+```yaml
+mcp:
+  docs:
+    url: https://mcp.context7.com/mcp/oauth
+
+manager:
+  mcp: [docs]
+  instructions: [instructions/manager]
+  skills: [review]
+```
+
+Only configured names are valid. The server URL must use HTTP or HTTPS. This is separate from the [incoming MCP connection](guides/connecting-your-agent.md) used by your coding agent.
+
+Use `board login acme` for sign-ins. Model API keys can also come from the environment or a local `.env` beside the configuration file. Keep credentials out of YAML and Git.
+
+## Sandbox
+
+Omit `sandbox` to use `node:24` with 2 CPUs, 2GiB of memory, 8GiB of disk, and no setup command. If you supply the section, include `image`. Specify `cpus` as a positive integer and sizes in whole `MiB` or `GiB`.
+
+Board runs `setup` in the clone on first use, not every time the VM wakes. Use it to install project dependencies. The image needs a shell and Git, or a setup command that installs Git. The host’s Git 2.41 minimum does not apply inside the VM.
+
+## Task statuses
+
+Without `statuses` the choices are `todo`, `working`, `done`, and `canceled`. A custom mapping replaces them. New tasks start in the first status, so put the starting state first.
+
+Each status can have a `description` (default empty) and a `kind`: `backlog`, `todo` (default), `working`, `completed`, or `canceled`. Multiple names can share a kind. Use the **name**, such as `review`, in `task_update`. The kind determines whether a task counts as outstanding.
+
+## Apply changes
+
+Run `board reload acme`. Sign in to new providers or services first. A failed reload leaves the running configuration in place.
+
+| Change                                                        | Takes effect                                     |
+| ------------------------------------------------------------- | ------------------------------------------------ |
+| Task statuses and outgoing service connections                | On successful reload                             |
+| Roles, instructions, skills, page permissions, service access | Next request, including existing sessions        |
+| Model and thinking level                                      | New rooms for managers, new sessions for workers |
+| Removed worker definition                                     | No new sessions; existing ones keep running      |
+| Sandbox settings                                              | Next VM; an existing clone does not rerun setup  |
+
+`name` and `cwd` cannot change through reload. Treat a new name as a different Board, not a way to migrate history. Avoid pointing an existing Board at an unrelated repository.
+
+[CLI reference](cli.md) · [Board’s own configuration](../board.yaml)

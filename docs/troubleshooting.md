@@ -1,0 +1,37 @@
+# Troubleshooting
+
+Start with `board version`, `git --version`, and `board status`. Note the Board name, configuration path, and endpoint. If you set `BOARD_HOME`, check that your shell uses the intended home.
+
+## Board won’t start
+
+- **Command not found or runtime missing:** [check the installation](getting-started.md#install-board) and make sure `~/.board/bin` is on your PATH. Don’t move the binary away from its matching `runtime/` directory.
+- **Git rejected:** put Git 2.41 or newer on the host’s PATH. Upgrading Git inside the sandbox won’t fix this.
+- **Name already registered:** inspect `board status <name>`. Start the registered file or choose a distinct name for the other Board. Don’t delete the workspace directory to resolve a naming conflict.
+- **Port unavailable:** free the registered port or start the stopped Board with `--port N`. Update your client if the URL changes.
+- **Provider or service unavailable:** check the precise provider/model ID and sign in with `board login <name>`. A coding agent’s own credentials don’t automatically sign in its Board.
+
+## My coding agent has no Board tools
+
+The skill by itself doesn’t connect a client. Verify that the process is running and compare the configured URL, including `/mcp`, with `board status`. Refresh tool discovery. A client on a different machine or in a container may not share the same loopback address. See [connection setup](guides/connecting-your-agent.md).
+
+## The first sandbox doesn’t work
+
+Confirm that virtualization is available to this user. Linux needs access to KVM; WSL2 needs nested virtualization. Check the image supports the host platform and includes Git or installs it during setup.
+
+For a setup failure, inspect the command output. Check that required lockfiles are committed and that setup doesn’t depend on files or credentials available only in your checkout. Correct the [configuration](configuration.md), reload, and retry. Setup is not rerun for an already initialized clone.
+
+## A room looks stuck
+
+Use `room_read` to check for a decision request or an earlier answer. Look at `room_sessions` for working sessions. Read recent history for errors. If an interrupted manager still owes an answer, use `room_continue`. If the manager needs more information, send it instead.
+
+A stopped Board cannot progress. Restarting resumes pending work; it isn’t a way to cancel a run. Use `room_stop` for that.
+
+## I can’t find the code
+
+A room commit lives in its sandbox. Closing never writes it to your repository. Check the latest transfer outcome in room history, not just the tool’s acceptance message. For divergence, a checked-out target, or merge conflicts, follow the [review guide](guides/reviewing-and-merging.md).
+
+A closed room can reopen for 32 days. After that, read its history and use a new room with any branch you previously transferred. History alone cannot recover the deleted clone.
+
+## Still blocked?
+
+Inspect `~/.board/workspaces/<name>/board.log` (or the equivalent under `BOARD_HOME`). Share the smallest reproducible case and redact private details. See [reporting issues](../CONTRIBUTING.md#report-a-problem) or [security reporting](../SECURITY.md).
