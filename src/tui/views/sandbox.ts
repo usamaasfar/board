@@ -10,9 +10,13 @@ import { diffSummary } from "./rooms.ts";
 /** A sandbox's dot: green while its VM runs, gray otherwise. */
 const dot = (room: RoomView) => (room.sandbox === "running" ? theme.green("●") : theme.dim("●"));
 
-/** Whether a sandbox runs, or when it goes if its room stays unused. */
+/** Whether a sandbox runs, or is idle, or when it goes now its room is closed. */
 const lifetime = (room: RoomView) =>
-  room.sandbox === "running" ? theme.muted("running") : theme.dim(`removed ${until(room.removeAt ?? 0)}`);
+  room.removeAt !== undefined
+    ? theme.dim(`removed ${until(room.removeAt)}`)
+    : room.sandbox === "running"
+      ? theme.muted("running")
+      : theme.dim("idle");
 
 /** Every sandbox: its dot and room, and whether it runs or when it goes. */
 export function sandboxesList(rooms: RoomView[], selected: number, focused: boolean): Column {
@@ -34,7 +38,7 @@ const STATUS_COLORS: Record<string, (text: string) => string> = { A: theme.green
 
 /**
  * A room's sandbox like a pull request's files: its changes against the commit it opened on, then its files, one
- * row each. A room without a sandbox has only its changes, on its branch: its clone is gone.
+ * row each.
  */
 export function sandboxList(
   room: RoomView,
@@ -68,9 +72,7 @@ export function sandboxList(
         const line = `${i === selected ? "›" : " "} ${rowText(row, width - 2)}`;
         lines.push(i === selected && focused ? invert(line, width) : line);
       });
-      const removed = room.sandbox === "none";
-      if (!rows.length) lines.push(theme.dim(removed ? "  No changes, and no sandbox." : "  Empty."));
-      else if (removed && !dir) lines.push("", theme.dim(`  No sandbox: its work is on ${room.branch}.`));
+      if (!rows.length) lines.push(theme.dim(room.sandbox === "none" ? "  No sandbox." : "  Empty."));
       return [...head, ...inView(lines, at, height - head.length)];
     },
   };

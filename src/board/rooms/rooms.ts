@@ -8,6 +8,7 @@ import { taskGraph } from "../observation.ts";
 import { working } from "../overview.ts";
 import { git } from "../sandbox/git.ts";
 import type { Operation, sandboxOperation } from "../sandbox/operations.ts";
+import { expired } from "../sandbox/sandboxes.ts";
 import {
   BoardError,
   copy,
@@ -119,7 +120,7 @@ export class Rooms {
    * closing keeps it until its close ends, then opens again with it.
    */
   async send(id: number, text: string, images: ImageContent[], followUp: boolean) {
-    const room = await this.get(id);
+    const room = this.open(await this.get(id));
     const requestId = newRequestId();
     const fitted = await this.fit(images, this.config().manager.model);
     const manager = await openConversation(this.harness, room.conversation);
@@ -150,7 +151,7 @@ export class Rooms {
    * its close ends. False when it's open.
    */
   async reopen(id: number): Promise<"reopened" | "closing" | false> {
-    const room = await this.get(id);
+    const room = this.open(await this.get(id));
     const manager = await openConversation(this.harness, room.conversation);
     const closing = await this.closing(room);
     return this.harness.commit(async (tx) => {
@@ -182,9 +183,8 @@ export class Rooms {
   }
 
   /**
-   * Closes a room: it leaves the open lists at once, and a durable task, started in the same commit, stops its manager
-   * and sessions, saves its work on its branch and removes its sandbox, then says how that went in the room's history.
-   * False when it's closed.
+   * Closes a room: it leaves the open lists at once, and a durable task, started in the same commit, stops its manager,
+   * sessions and VM, then says so in the room's history. Its sandbox stays for 32 days. False when it's closed.
    */
   async close(id: number): Promise<boolean> {
     return this.harness.commit(async (tx) => {
@@ -256,11 +256,13 @@ export class Rooms {
     return settled?.status === "unanswered" && settled.reason === "nothing_to_answer" ? "answered" : "continuing";
   }
 
-  /** Whether the room is as it was when read as `room`: nothing at work in it, no use since, and no close under way. */
-  async unused(room: Room): Promise<boolean> {
-    const state = await readState(this.harness);
-    const now = findRoom(state, room.id);
-    return now.activeAt === room.activeAt && !now.closing && !(await this.busy(state, now));
+  /** `room`, unless it was closed 32 days ago: its sandbox is gone, and work goes on in a new room. */
+  private open(room: Room): Room {
+    if (expired(room))
+      throw new BoardError(
+        `#${room.id} was closed for 32 days and its sandbox removed: it can't open again. Open a new room.`,
+      );
+    return room;
   }
 
   /**

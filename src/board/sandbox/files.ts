@@ -2,7 +2,6 @@ import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 import type { Diff, FileChange, FileEntry, SandboxPath } from "../../shared/sandbox.ts";
-import { commitOf, git } from "./git.ts";
 
 /*
  * What a room's work looks like, for the overview and the TUI. A clone is the VM's: its files, paths, links and Git
@@ -44,21 +43,6 @@ export function observation(output: string, separator: string): Observation {
     if (header === `a/${path} b/${path}`) patches[path] = section;
   }
   return { at: Date.now(), diff, files: listed.split("\0").filter(Boolean), patches };
-}
-
-/** The work on the room's `branch` in the repo against `base`; nothing when the repo has no such branch. */
-export async function branchDiff(repo: string, branch: string, base: string): Promise<Diff | undefined> {
-  const head = await commitOf(repo, `refs/heads/${branch}`);
-  if (!head) return undefined;
-  const run = (format: string) => git(repo, "diff", "--no-renames", "-z", format, base, head);
-  const [numstat, status] = await Promise.all([run("--numstat"), run("--name-status")]);
-  return diffFrom(numstat, status);
-}
-
-/** One file's changes on the room's `branch` in the repo; empty when it has none. */
-export async function branchPatch(repo: string, branch: string, base: string, path: string): Promise<string> {
-  const head = await commitOf(repo, `refs/heads/${branch}`);
-  return head ? git(repo, "diff", "--no-renames", base, head, "--", path) : "";
 }
 
 /** A diff from `--numstat -z` (added, removed and path, tab-separated; `-` for binary) and `--name-status -z`. */

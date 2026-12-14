@@ -45,5 +45,5 @@ export function notice(text: string, requestId?: string) {
 /** What the manager reads first when its closed room opens again. */
 export function reopenNote(room: Room): string {
   const closed = room.closedAt ? new Date(room.closedAt).toISOString() : "earlier";
-  return `This room was closed ${closed} and is open again. Its sessions were stopped, and its close said where its work is: on ${room.branch}, or still in its sandbox.`;
+  return `This room was closed ${closed} and is open again. Its sessions were stopped; its sandbox is as they left it.`;
 }

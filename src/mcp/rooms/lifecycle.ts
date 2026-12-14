@@ -50,7 +50,7 @@ export function roomLifecycleTools(server: McpServer, answer: Answer) {
     "room_send",
     {
       description:
-        "Send the room's manager a message: an answer, a change of plan, the next step. It steers the manager's current run, or starts one; followUp waits for the current run's answer instead. A closed room opens again with it. Doesn't wait for the answer: room_read shows it.",
+        "Send the room's manager a message: an answer, a change of plan, the next step. It steers the manager's current run, or starts one; followUp waits for the current run's answer instead. A closed room opens again with it, until 32 days after it closed. Doesn't wait for the answer: room_read shows it.",
       inputSchema: z.object({
         room: RoomId,
         message: z.string().min(1),
@@ -62,7 +62,7 @@ export function roomLifecycleTools(server: McpServer, answer: Answer) {
       answer(async ({ rooms }) => {
         const { sent, notes } = await rooms.send(room, message, toImages(images), followUp === true);
         const how = {
-          closing: " The room is still closing: once its work is saved, it opens again with this message.",
+          closing: " The room is still closing: once it has, it opens again with this message.",
           reopened: " It reopened the room.",
           working: followUp
             ? " The manager reads it after its current answer."
@@ -106,26 +106,27 @@ export function roomLifecycleTools(server: McpServer, answer: Answer) {
     "room_close",
     {
       description:
-        "Close a room once its work has landed or been dropped: its manager and sessions stop, its work is saved on its branch in your repo (board/<board>/room-<n>), and its sandbox goes. Its history stays; room_reopen or room_send opens it again, once the close has saved its work when it's still under way.",
+        "Close a room once its work has landed or been dropped: its manager, sessions and VM stop, and nothing is written to your repo. Its sandbox stays as it is for 32 days, then it's removed and the room can't open again: sandbox_push first what's worth keeping. Its history stays readable; room_reopen or room_send opens it again within the 32 days.",
       inputSchema: z.object({ room: RoomId }),
     },
     ({ room }) =>
       answer(async ({ rooms }) =>
         (await rooms.close(room))
-          ? `Closing #${room}: its work is being saved on ${(await rooms.get(room)).branch} and its sandbox removed. room_read shows when that's done.`
+          ? `Closing #${room}. Its sandbox stays for 32 days, then it's removed.`
           : `#${room} is already closed.`,
       ),
   );
   server.registerTool(
     "room_reopen",
     {
-      description: "Return a closed room to the open rooms, with its history, without sending anything.",
+      description:
+        "Return a closed room to the open rooms, with its history and sandbox, without sending anything. A room closed for 32 days can't open again: its sandbox is gone, so open a new room.",
       inputSchema: z.object({ room: RoomId }),
     },
     ({ room }) =>
       answer(async ({ rooms }) => {
         const reopened = await rooms.reopen(room);
-        if (reopened === "closing") return `#${room} is still closing: it opens again once its work is saved.`;
+        if (reopened === "closing") return `#${room} is still closing: it opens again once it has.`;
         return reopened ? `Reopened #${room}.` : `#${room} is open.`;
       }),
   );

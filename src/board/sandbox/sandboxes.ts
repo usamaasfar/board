@@ -10,22 +10,25 @@ import type { SandboxPath } from "../../shared/sandbox.ts";
 import { observe } from "../observation.ts";
 import { BoardError, type Room } from "../state.ts";
 import { SandboxEnv } from "./environment.ts";
-import { branchDiff, branchPatch, OBSERVE, type Observation, observation, readPath } from "./files.ts";
+import { OBSERVE, type Observation, observation, readPath } from "./files.ts";
 import { bundle, commitId, commitOf, fetchBranch, git, gitMaybe, isAncestor, NonFastForward } from "./git.ts";
 
 /** A VM with no command for this long stops; the next command starts it again. */
 const IDLE_SECONDS = 5 * 60;
-/** A room unused for this long gives its clone and VM back; its work stays on its branch in the repo. */
-const KEEP_MS = 14 * 24 * 60 * 60 * 1000;
+/** A room closed for this long is over: its sandbox is removed, and it can't open again. */
+const KEEP_MS = 32 * 24 * 60 * 60 * 1000;
+
+/** Whether the room was closed 32 days ago or more, so it's over. */
+export const expired = (room: Room, now = Date.now()) => room.closedAt !== undefined && now - room.closedAt >= KEEP_MS;
 
 /** What the overview shows of a room's sandbox. */
 type SandboxState = Pick<RoomView, "sandbox" | "diff" | "observedAt">;
 
 /**
  * Each room's sandbox: a clone of the repo on the room's branch, and a microVM with the clone mounted at the same
- * path. Made on first use, with the setup run once; stopped when idle; given back when the room closes or goes unused
- * for 14 days, its work kept on its branch in the repo. Reading one never makes a clone, starts a VM or changes Git
- * state.
+ * path. Made on first use, with the setup run once; stopped when idle or when the room closes; removed 32 days after
+ * it closed. Only `sandbox_pull` and `sandbox_push` touch the repo. Reading one never makes a clone, starts a VM or
+ * changes Git state.
  *
  * The clone is the VM's: Git that reads or changes it runs in the VM, and work leaves it as a bundle. What its VM last
  * reported of it is kept beside it, out of the VM's reach, so the room shows its work while its VM is stopped.
@@ -67,9 +70,9 @@ export class Sandboxes {
     return this.states.get(room) ?? { sandbox: "none" };
   }
 
-  /** When the room's sandbox is removed if the room stays unused: the sweep after then gives it back. */
+  /** When a closed room's sandbox is removed: the sweep after then removes it. */
   removeAt(room: Room): number | undefined {
-    return this.hasClone(room) ? room.activeAt + KEEP_MS : undefined;
+    return room.closedAt !== undefined && this.hasClone(room) ? room.closedAt + KEEP_MS : undefined;
   }
 
   /** Calls `listener` whenever a sandbox's state changes; returns how to stop. */
@@ -90,11 +93,7 @@ export class Sandboxes {
 
   /** One file's changes in the room's work, as `git diff` shows them, then after each report. */
   changes(room: Room, path: string, signal: AbortSignal): AsyncGenerator<string> {
-    return this.follow(room, signal, async () =>
-      this.hasClone(room)
-        ? ((await this.observation(room))?.patches[path] ?? "")
-        : branchPatch(this.cwd, room.branch, room.base, path),
-    );
+    return this.follow(room, signal, async () => (await this.observation(room))?.patches[path] ?? "");
   }
 
   /** Whether the room has a clone, ready for work. */
@@ -120,7 +119,7 @@ export class Sandboxes {
 
   /**
    * Works out the room's sandbox again: whether its VM runs and, when it does, its work as the VM sees it; else its
-   * work as last reported, or on its branch. Called when that may have changed, never on a timer; one room's refreshes
+   * work as last reported. Called when that may have changed, never on a timer; one room's refreshes
    * run in turn. Never starts a VM.
    */
   refresh(room: Room): Promise<void> {
@@ -132,38 +131,23 @@ export class Sandboxes {
         }
         const vm = this.running.get(room.id);
         if (vm && this.hasClone(room)) await this.report(room, vm);
-        if (this.hasClone(room)) {
-          const observed = await this.observation(room);
-          this.show(room, {
-            ...(observed && { diff: observed.diff }),
-            ...(observed && observed.at < this.started && { observedAt: observed.at }),
-          });
-        } else this.show(room, { diff: await branchDiff(this.cwd, room.branch, room.base) });
+        const observed = this.hasClone(room) ? await this.observation(room) : undefined;
+        this.show(room, {
+          ...(observed && { diff: observed.diff }),
+          ...(observed && observed.at < this.started && { observedAt: observed.at }),
+        });
       })
       .catch((error) => console.error(`#${room.id}'s sandbox: ${error instanceof Error ? error.message : error}`));
     this.refreshing.set(room.id, next);
     return next;
   }
 
-  /**
-   * Saves the room's work on its branch in the repo, committed when it wasn't, then gives back its VM and clone. When
-   * git won't take the work, the clone stays and the error says why.
-   */
+  /** Stops a closed room's VM. Its clone stays, as its work left it, until the sweep removes it. */
   async close(room: Room): Promise<string> {
-    const vm = this.hasClone(room) ? await this.vm(room) : undefined;
-    return this.exclusive(room, async () => {
-      const { branch } = room;
-      if (!vm || !this.hasClone(room)) {
-        await this.remove(room);
-        return (await commitOf(this.cwd, `refs/heads/${branch}`)) ? `Its work is on ${branch}.` : "It had no sandbox.";
-      }
-      await this.save(room, vm);
-      const ref = `refs/heads/${branch}`;
-      await this.fetch(room, vm, ref);
-      const subject = (await git(this.cwd, "log", "-1", "--format=%h %s", ref)).trim();
-      await this.remove(room);
-      return `Its work is on ${branch} (${subject}), and its sandbox is removed.`;
-    });
+    if (!this.hasClone(room)) return "It had no sandbox.";
+    await this.exclusive(room, () => this.stopVm(room));
+    const until = new Date((room.closedAt ?? Date.now()) + KEEP_MS).toISOString().slice(0, 10);
+    return `Its sandbox stays as it is until ${until}, then it's removed: sandbox_push keeps what's worth keeping.`;
   }
 
   /**
@@ -215,20 +199,14 @@ export class Sandboxes {
     const { cwd } = this;
     await git(cwd, "check-ref-format", "--branch", branch);
     const ref = `refs/heads/${branch}`;
-    const vm = this.hasClone(room) ? await this.vm(room) : undefined;
+    if (!this.hasClone(room)) throw new BoardError(`#${room.id} has no sandbox, so no work to push.`);
+    const vm = await this.vm(room);
     return this.exclusive(room, async () => {
       const before = await commitOf(cwd, ref);
-      if (vm && this.hasClone(room)) {
-        await this.save(room, vm);
-        const head = commitId(await this.git(room, vm, ["rev-parse", "HEAD"]));
-        if (before && (await isAncestor(cwd, head, before))) return `${branch} already has #${room.id}'s work.`;
-        await this.fetch(room, vm, ref);
-      } else {
-        const kept = await commitOf(cwd, `refs/heads/${room.branch}`);
-        if (!kept) throw new BoardError(`#${room.id} has no work yet: no sandbox, and no ${room.branch} in the repo.`);
-        if (before && (await isAncestor(cwd, kept, before))) return `${branch} already has #${room.id}'s work.`;
-        await fetchBranch(cwd, ".", kept, ref);
-      }
+      await this.save(room, vm);
+      const head = commitId(await this.git(room, vm, ["rev-parse", "HEAD"]));
+      if (before && (await isAncestor(cwd, head, before))) return `${branch} already has #${room.id}'s work.`;
+      await this.fetch(room, vm, ref);
       const range = `${before ?? room.base}..${ref}`;
       const commits = (await git(cwd, "log", "--oneline", range)).trim();
       const files = (await git(cwd, "diff", "--stat=80,50,20", range)).trim();
@@ -241,17 +219,12 @@ export class Sandboxes {
     });
   }
 
-  /**
-   * Gives back the sandbox of each room unused for 14 days, its work kept on its branch; one that can't stays.
-   * `idle(room)` says, just before, whether the room still is: nothing at work in it, and no use since.
-   */
-  async sweep(rooms: readonly Room[], idle: (room: Room) => Promise<boolean>): Promise<void> {
-    for (const room of rooms.filter((room) => this.hasClone(room) && Date.now() - room.activeAt > KEEP_MS)) {
-      if (this.running.has(room.id) || !(await idle(room))) continue;
-      await this.close(room).catch((error) =>
+  /** Removes the sandbox of each room closed for 32 days, once nothing else uses it. */
+  async sweep(rooms: readonly Room[]): Promise<void> {
+    for (const room of rooms.filter((room) => expired(room) && this.hasClone(room)))
+      await this.exclusive(room, () => this.remove(room)).catch((error) =>
         console.error(`#${room.id}'s sandbox stays: ${error instanceof Error ? error.message : error}`),
       );
-    }
   }
 
   /** Makes the clone and runs the setup, once per room; a failure leaves nothing, so the next use tries again. */
@@ -273,20 +246,12 @@ export class Sandboxes {
     const { cwd } = this;
     const sandbox = this.template();
     const path = this.path(room);
-    const { branch } = room;
     await rm(path, { recursive: true, force: true });
     await rm(this.observed(room), { force: true });
     await mkdir(path, { recursive: true });
-    // Work kept in the repo when the room's last sandbox went is where the new one starts. A branch without the room's
-    // base isn't its work.
-    const kept = await commitOf(cwd, `refs/heads/${branch}`);
-    if (kept && !(await isAncestor(cwd, room.base, kept)))
-      throw new BoardError(
-        `${branch} in the repo isn't from #${room.id}: it doesn't contain the commit the room opened on. Rename or delete that branch.`,
-      );
     // The clone is new and the VM hasn't seen it yet: the host makes it.
     await git(cwd, "clone", "--quiet", "--no-checkout", cwd, path);
-    await git(path, "checkout", "--quiet", "-b", branch, kept ?? room.base);
+    await git(path, "checkout", "--quiet", "-b", room.branch, room.base);
     // Sessions commit in it from their VM, so it takes the developer's name and email.
     for (const key of ["user.name", "user.email"]) {
       const value = (await gitMaybe(cwd, "config", "--get", key))?.trim();
