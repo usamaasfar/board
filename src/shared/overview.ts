@@ -40,12 +40,10 @@ export type RoomView = {
   /** When a closed room's sandbox is removed, and the room can't open again; absent while it's open. */
   removeAt?: number;
   /**
-   * Its work against the commit it opened on, uncommitted work included: in its sandbox as its VM last reported it, or
-   * on its branch. Absent when it has none anywhere, or its sandbox's hasn't been reported yet.
+   * Its work against the commit it opened on, uncommitted work included, as its VM last reported it. Absent without a
+   * sandbox, or before its first report.
    */
   diff?: Diff;
-  /** When its VM reported `diff`, if before this Board process started: work since may not show. */
-  observedAt?: number;
   /** Git transfers and cleanup under way: `pull main`, `close`. */
   operations: string[];
   /** The manager first, then the sessions by number. */

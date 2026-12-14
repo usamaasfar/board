@@ -169,8 +169,6 @@ function roomStatus(room: RoomView, manager: SessionView | undefined): string {
   return [
     `${room.sandbox === "running" ? theme.green("●") : theme.dim("●")} ${theme.muted("Sandbox")}`,
     ...(room.diff ? [diffSummary(room.diff)] : []),
-    // A report from before the Board restarted: work since then may not show until its VM runs again.
-    ...(room.observedAt ? [theme.dim(`as of ${dayLabel(room.observedAt)} ${clock(room.observedAt)}`)] : []),
     ...room.operations.map((operation) => `${spinner()} ${theme.muted(operation)}`),
     ...(manager && !room.closedAt ? [theme.muted(contextUse(manager))] : []),
     theme.muted(dollars(room.cost)),

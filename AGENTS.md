@@ -218,8 +218,7 @@ VM, and work moves between the clone and the repository as bundles.
 The VM reports the room's changes and files whenever its work may
 have changed; the host keeps the report beside the clone, out of
 the VM's reach, and reads only the files it lists, inside the
-clone, through no link. A report from before a restart shows as of
-when it was made. Host Git gets a minimal environment, never the
+clone, through no link. Host Git gets a minimal environment, never the
 Board's credentials.
 
 ### The terminal

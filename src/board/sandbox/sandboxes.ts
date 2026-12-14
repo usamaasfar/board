@@ -22,7 +22,7 @@ const KEEP_MS = 32 * 24 * 60 * 60 * 1000;
 export const expired = (room: Room, now = Date.now()) => room.closedAt !== undefined && now - room.closedAt >= KEEP_MS;
 
 /** What the overview shows of a room's sandbox. */
-type SandboxState = Pick<RoomView, "sandbox" | "diff" | "observedAt">;
+type SandboxState = Pick<RoomView, "sandbox" | "diff">;
 
 /**
  * Each room's sandbox: a clone of the repo on the room's branch, and a microVM with the clone mounted at the same
@@ -45,8 +45,6 @@ export class Sandboxes {
   private readonly locks = new Map<number, Promise<unknown>>();
   private readonly refreshing = new Map<number, Promise<void>>();
   private readonly prefix: string;
-  /** Observations from before this are a previous process's: work since may not show. */
-  private readonly started = Date.now();
 
   constructor(
     /** Where the clones live, a real path: the VM mounts it as is. */
@@ -132,10 +130,7 @@ export class Sandboxes {
         const vm = this.running.get(room.id);
         if (vm && this.hasClone(room)) await this.report(room, vm);
         const observed = this.hasClone(room) ? await this.observation(room) : undefined;
-        this.show(room, {
-          ...(observed && { diff: observed.diff }),
-          ...(observed && observed.at < this.started && { observedAt: observed.at }),
-        });
+        this.show(room, observed ? { diff: observed.diff } : {});
       })
       .catch((error) => console.error(`#${room.id}'s sandbox: ${error instanceof Error ? error.message : error}`));
     this.refreshing.set(room.id, next);
