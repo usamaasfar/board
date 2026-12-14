@@ -265,6 +265,7 @@ export class App implements Component {
     } else if (this.focus === "files") {
       const changes = this.files?.changes !== undefined;
       keys.push(key("↑↓", "Select"), key("→", changes ? "Read" : "Open"));
+      if (changes) keys.push(key("e", this.files?.full ? "Collapse" : "Expand"));
       if (this.hasChanges()) keys.push(key("d", changes ? "Files" : "Changes"));
       keys.push(key("←", changes ? "Files" : this.files?.up.length ? "Up" : "Back"));
       if (this.shownRoom()) keys.push(key("s", "Conversation"));
@@ -446,13 +447,16 @@ export class App implements Component {
     this.scroll = scrollTop();
   }
 
-  /** `←` in the sandbox: from a diff to the changes, from the changes to the files, closes a file, goes up a folder, else back to the conversation. */
+  /**
+   * `←` in the sandbox: from a diff to the changes, from the changes to the files, closes a file, goes up a folder,
+   * else back to the conversation.
+   */
   private closeFile(): void {
     const files = this.files;
     if (!files) return;
-    if (files.changes !== undefined && this.focus === "detail") files.open = undefined;
-    else if (files.changes !== undefined) this.toggleChanges();
-    else if (files.open) files.open = undefined;
+    if (files.changes !== undefined) {
+      if (this.focus === "files") this.toggleChanges();
+    } else if (files.open) files.open = undefined;
     else if (files.up.length) Object.assign(files, files.up.pop());
     else {
       this.toggleFiles();
