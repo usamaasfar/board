@@ -25,25 +25,42 @@ export function sandboxesList(rooms: RoomView[], selected: number, focused: bool
   );
 }
 
-/** A row of the sandbox view: a file the room's work changed, or a folder or file in the clone. */
-export type SandboxRow = { kind: "change"; change: FileChange } | FileEntry;
-
-/** The rows at `dir`: the room's changes at the top level, then what the folder holds. */
-export function sandboxRows(diff: Diff | undefined, dir: string, folder: SandboxPath | undefined): SandboxRow[] {
-  const changes = dir ? [] : (diff?.files ?? []).map((change) => ({ kind: "change" as const, change }));
-  return [...changes, ...(folder?.kind === "folder" ? folder.entries : [])];
-}
+/** What a followed sandbox folder holds; nothing while it's loading or isn't a folder. */
+export const folderEntries = (value: SandboxPath | string | undefined): FileEntry[] =>
+  typeof value === "object" && value.kind === "folder" ? value.entries : [];
 
 const STATUS_COLORS: Record<string, (text: string) => string> = { A: theme.green, D: theme.red };
 
 /**
- * A room's sandbox like a pull request's files: its changes against the commit it opened on, then its files, one
- * row each.
+ * The room's changes against the commit it opened on, under their total: one file a row, its path cut from the left
+ * so its name shows.
+ * Design: the sandbox opens on its files; `d` shows its changes like Tasks, this list in the middle and the selected
+ * file's diff, with its counts, on the right.
  */
+export function changesList(diff: Diff | undefined, selected: number, focused: boolean): Column {
+  return listColumn(
+    diff?.files ?? [],
+    selected,
+    focused,
+    "No changes",
+    ({ status, path }, width) => {
+      const fits = width - 3;
+      const shown = path.length <= fits ? path : `…${path.slice(path.length - fits + 1)}`;
+      return `${(STATUS_COLORS[status] ?? theme.muted)(status.padEnd(2))} ${theme.text(shown)}`;
+    },
+    (width) => spread(theme.muted("Changes"), diff ? diffSummary(diff) : "", width),
+  );
+}
+
+/** `+17 −4`: a changed file's lines added and removed. */
+const counts = ({ added, removed }: FileChange) =>
+  [added && theme.green(`+${added}`), removed && theme.red(`−${removed}`)].filter(Boolean).join(" ");
+
+/** A folder of the room's sandbox, one row an entry: folders with how many files they hold, then files. */
 export function sandboxList(
   room: RoomView,
   dir: string,
-  rows: SandboxRow[],
+  entries: FileEntry[],
   selected: number,
   focused: boolean,
 ): Column {
@@ -64,32 +81,23 @@ export function sandboxList(
       ];
       const lines: string[] = [];
       let at = 0;
-      rows.forEach((row, i) => {
-        if (i === 0 && row.kind === "change") lines.push(theme.muted("Changes"));
-        if (row.kind !== "change" && rows[i - 1]?.kind !== "folder" && rows[i - 1]?.kind !== "file")
-          lines.push(...(i ? [""] : []), theme.muted("Files"));
+      entries.forEach((entry, i) => {
         if (i === selected) at = lines.length;
-        const line = `${i === selected ? "›" : " "} ${rowText(row, width - 2)}`;
+        const line = `${i === selected ? "›" : " "} ${entryText(entry, width - 2)}`;
         lines.push(i === selected && focused ? invert(line, width) : line);
       });
-      if (!rows.length) lines.push(theme.dim(room.sandbox === "none" ? "  No sandbox." : "  Empty."));
+      if (!entries.length) lines.push(theme.dim(room.sandbox === "none" ? "  No sandbox." : "  Empty."));
       return [...head, ...inView(lines, at, height - head.length)];
     },
   };
 }
 
-function rowText(row: SandboxRow, width: number): string {
-  if (row.kind === "change") {
-    const { status, path, added, removed } = row.change;
-    const color = STATUS_COLORS[status] ?? theme.muted;
-    const counts = [added && theme.green(`+${added}`), removed && theme.red(`−${removed}`)].filter(Boolean).join(" ");
-    return spread(`${color(status.padEnd(2))} ${theme.text(path)}`, counts, width);
-  }
+function entryText(row: FileEntry, width: number): string {
   if (row.kind === "folder") return spread(theme.text(`▸ ${row.name}/`), theme.dim(String(row.files)), width);
   return `  ${theme.text(row.name)}`;
 }
 
-/** A file in the sandbox: its changes as `git diff` shows them, colored, or its text. */
+/** A file in the sandbox: its changes as `git diff` shows them, colored, with their counts, or its text. */
 export function sandboxFile(
   room: RoomView,
   path: string,
@@ -97,9 +105,17 @@ export function sandboxFile(
   unavailable: boolean,
   scroll: Scroll,
   focused: boolean,
+  change?: FileChange,
 ): Column {
-  return detailColumn(scroll, focused, () => ({
-    head: [`${theme.strong(`#${room.id}`)} ${theme.dim("› sandbox ›")} ${theme.text(path)}`, ""],
+  return detailColumn(scroll, focused, (width) => ({
+    head: [
+      spread(
+        `${theme.strong(`#${room.id}`)} ${theme.dim(change ? "› changes ›" : "› sandbox ›")} ${theme.text(path)}`,
+        change ? counts(change) : "",
+        width,
+      ),
+      "",
+    ],
     body: () => {
       if (unavailable) return [theme.dim("Not available. Press ← and open it again.")];
       if (value === undefined) return [theme.dim("Loading…")];
