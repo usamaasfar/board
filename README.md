@@ -8,10 +8,10 @@ Board runs on your machine. Your coding agent connects over MCP and hands work t
 
 The work doesn't depend on the conversation that started it. Close the terminal, and the next session, or a different coding agent, picks up from the Board: open rooms and the tasks and pages your coding agent kept.
 
-- **Rooms** run in parallel, each on its own branch. Your checkout is untouched until you push or pull.
+- **Rooms** run in parallel, each on its own branch, from the local default branch’s commit when the room was created. Use `sandbox_pull` to bring in work from another branch.
 - **Tasks** track what your coding agent has committed to.
 - **Pages** preserve what your coding agent records for future rooms.
-- **Sandboxes** keep coding tools in a VM. Models, credentials and pages stay in the Board process.
+- **Sandboxes** keep coding tools in a VM. Models, credentials and pages stay in the Board process. Review the last reported changes with `sandbox_diff` without starting the VM; use `sandbox_push` to land accepted work.
 
 ## Install
 

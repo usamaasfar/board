@@ -9,7 +9,7 @@ import { observe } from "../observation.ts";
 import { exportBranch, mergeBundle, seedClone, setAuthor } from "./clones.ts";
 import { connectExecution } from "./execution.ts";
 import { type Observation, observation, observeScript, readPath } from "./files.ts";
-import { checkBranch, type Identity, type Repository } from "./repository.ts";
+import { checkBranch, type Identity, type Repository, type RoomBase } from "./repository.ts";
 import type { Vm } from "./vm.ts";
 
 const IDLE = 5 * 60_000;
@@ -44,6 +44,8 @@ export class Sandboxes {
     private readonly board: string,
     /** Who the rooms' commits are by: the developer's Git identity, read when the Board starts, or Board's. */
     readonly author: Identity,
+    /** Reads the room's pinned base, null only for rooms made before bases were recorded. */
+    private readonly roomBase: (room: number) => Promise<RoomBase | null>,
   ) {}
 
   /** The room's execution environment: starts its VM, and clones the repository into it the first time. */
@@ -95,8 +97,26 @@ export class Sandboxes {
       if (!observed) return { patch: "" };
       const file = await readPath(this.clone(room), observed.files, path);
       const text = file.kind === "file" ? file.text : undefined;
-      return { patch: observed.patches[path] ?? "", ...(text !== undefined && { text }) };
+      return {
+        patch: Object.hasOwn(observed.patches, path) ? (observed.patches[path] ?? "") : "",
+        ...(text !== undefined && { text }),
+      };
     });
+  }
+
+  /** The last report against the room's base, or one file's patch. Never starts the VM. */
+  async diff(room: number, path?: string) {
+    const observed = await this.observed(room);
+    if (!observed) return { kind: "no-report" as const };
+    if (path !== undefined) {
+      if (!observed.diff.files.some((file) => file.path === path)) return { kind: "missing" as const };
+      const patch = Object.hasOwn(observed.patches, path) ? observed.patches[path] : undefined;
+      // Older reports may have lost the final patch's trailing bytes to VM output trimming.
+      if (!patch?.endsWith("\n")) return { kind: "unavailable" as const };
+      return { kind: "patch" as const, patch };
+    }
+    const base = (await Bun.file(this.base(room)).text()).trim();
+    return { kind: "summary" as const, base, at: observed.at, diff: observed.diff };
   }
 
   /** Stops the room's VM. Its clone stays, and the next tool call starts the VM again. */
@@ -158,18 +178,28 @@ export class Sandboxes {
     const name = this.name(room);
     const clone = this.clone(room);
     const template = this.template();
+    const base = await this.roomBase(room);
+    const cloned = existsSync(join(clone, ".git"));
+    const seeded = cloned && (!base || existsSync(this.base(room)));
+    if (cloned && !seeded) {
+      // The pin's checkout or setup didn't finish. Don't reuse the partial clone.
+      await this.vm.stop(name);
+      await rm(clone, { recursive: true, force: true });
+    }
+    if (!seeded) await rm(this.base(room), { force: true });
     await mkdir(clone, { recursive: true });
     await this.vm.start(name, template, clone);
-    if (existsSync(join(clone, ".git"))) {
+    if (seeded) {
       // A room made before the author changed commits as the current one.
       await setAuthor(this.vm, name, this.author);
     } else {
       const bundle = join(this.directory, `room-${room}.bundle`);
       try {
-        await this.repository.bundle(bundle);
+        // Keep HEAD seeding for legacy rooms that never started.
+        await this.repository.bundle(bundle, base ? `refs/heads/${base.branch}` : "HEAD");
         await Bun.write(
           this.base(room),
-          await seedClone(this.vm, name, bundle, this.branch(room), template, this.author),
+          await seedClone(this.vm, name, bundle, this.branch(room), template, this.author, base),
         );
       } finally {
         await rm(bundle, { force: true });

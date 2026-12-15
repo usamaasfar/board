@@ -10,6 +10,7 @@ export default defineCommand({
     status: () => import("./commands/status.ts").then((module) => module.default),
     reload: () => import("./commands/reload.ts").then((module) => module.default),
     restart: () => import("./commands/restart.ts").then((module) => module.default),
+    models: () => import("./commands/models.ts").then((module) => module.default),
     login: () => import("./commands/login.ts").then((module) => module.default),
     logout: () => import("./commands/logout.ts").then((module) => module.default),
     version: () => import("./commands/version.ts").then((module) => module.default),

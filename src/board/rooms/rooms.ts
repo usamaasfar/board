@@ -14,6 +14,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { ABORTED, COMPLETED } from "../outcomes.ts";
 import { assignSandbox } from "../sandbox/env.ts";
+import type { Repository, RoomBase } from "../sandbox/repository.ts";
 import type { Sandboxes } from "../sandbox/sandboxes.ts";
 import type { createTransferTask } from "../sandbox/transfer.ts";
 import type { createCloseTask } from "./close.ts";
@@ -30,6 +31,8 @@ type Room = {
   id: number;
   title: string;
   conversationId: ConversationId;
+  /** Null for rooms made before the starting commit was pinned. */
+  base: RoomBase | null;
   state: "open" | "closed" | "expired";
   createdAt: number;
   /** When it last got a message, was closed or opened. */
@@ -41,9 +44,10 @@ type Room = {
 
 const Rooms = defineDoc<{ rooms: Room[] }>({
   kind: "board.rooms",
-  version: 1,
+  version: 2,
   scope: "session",
   initial: () => ({ rooms: [] }),
+  migrate: (value) => ({ rooms: (value.rooms as Omit<Room, "base">[]).map((room) => ({ ...room, base: null })) }),
   checkpointWhen: (_value, _ops, { deltasSinceBase }) => deltasSinceBase >= 100,
 });
 
@@ -82,6 +86,7 @@ const BOARD_OWNED = {
 
 export function createRooms(
   harness: Harness,
+  repository: Repository,
   managerAgent: () => AgentChange,
   jobs: {
     sandboxes: Sandboxes;
@@ -144,6 +149,7 @@ export function createRooms(
 
   return {
     async create({ title, brief }: { title: string; brief: string }): Promise<{ id: number }> {
+      const base = await repository.defaultBase();
       return harness.commit(async (tx) => {
         const { rooms } = await tx.doc(Rooms);
         const id = rooms.length + 1;
@@ -151,7 +157,7 @@ export function createRooms(
         await configure(tx, conversation.id, managerAgent());
         await assignSandbox(tx, conversation.id, id);
         const now = Date.now();
-        rooms.push({ id, title, conversationId: conversation.id, state: "open", createdAt: now, activeAt: now });
+        rooms.push({ id, title, conversationId: conversation.id, base, state: "open", createdAt: now, activeAt: now });
         await tx.createTask(
           Start,
           { text: brief },
@@ -168,7 +174,16 @@ export function createRooms(
 
     async read(id: number) {
       const room = await find(id);
-      return { ...(await summary(room)), latestAnswer: await latestAnswer(await manager(room), context) };
+      return {
+        ...(await summary(room)),
+        base: room.base,
+        latestAnswer: await latestAnswer(await manager(room), context),
+      };
+    },
+
+    /** What to seed the room's clone from, if pinned when the room was created. */
+    async base(id: number): Promise<RoomBase | null> {
+      return (await find(id)).base;
     },
 
     /** The exchange of the room's manager, or of one of its workers, newest first, a page at a time. */
@@ -243,6 +258,12 @@ export function createRooms(
       );
       if (!worker) throw new Error(`#${id} has no session ${session}.`);
       return { conversationId: worker.conversationId, worker: worker.id };
+    },
+
+    /** The room's last reported changes, without starting its VM. */
+    async diff(id: number, path?: string) {
+      await find(id);
+      return jobs.sandboxes.diff(id, path);
     },
 
     /** Merges a repository branch into the room's sandbox. The manager is told how it went. */

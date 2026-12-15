@@ -20,7 +20,7 @@ When asked “Where did we leave off?”, lead with what changed, what still nee
 
 ## Delegate an outcome
 
-Take a follow-up back to the room that understands it. Open a separate room for work that can progress independently. Keep quick, local decisions with you. A room starts from a Git commit, so it can't see your uncommitted edits or the conversation you're having here.
+Take a follow-up back to the room that understands it. Open a separate room for work that can progress independently. Keep quick, local decisions with you. A new room starts from the local default branch's commit when you call `room_create`, not your checkout. It can't see your uncommitted edits or the conversation you're having here. Use `sandbox_pull` to bring in another branch.
 
 Give the manager a recognizable title and a brief it can act on without another exchange. Include the outcome, relevant evidence, decisions already made, boundaries, and how you'll judge the result. Mark a suspicion as a suspicion. Leave the plan and staffing to the manager.
 
@@ -46,7 +46,7 @@ Use the least detail that answers your question. These examples assume room 3; u
 | What came before that?                               | `room_read({ room: 3, page: 2, limit: 6 })`           |
 | What did a worker conclude?                          | `room_read({ room: 3, worker: "1-coder", limit: 6 })` |
 
-Default reads show activity and the latest final answer. A room is working while its manager or any of its workers is. An earlier answer may predate the latest request. Check the room's activity and whether the answer asks for a decision before calling work complete.
+Default reads show the room's base, activity and latest final answer. A room is working while its manager or any of its workers is. An earlier answer may predate the latest request. Check the room's activity and whether the answer asks for a decision before calling work complete.
 
 Passing either `page` or `limit` switches to history. Even `limit: 1` can return your own message instead of the manager's answer. Page 1 is newest; items within a page run oldest to newest. Keep the same limit when paging back. Queued inputs show delivery time. Passive notices show creation time, may appear later, and don't call for an answer.
 
@@ -71,12 +71,12 @@ Managers and workers read pages but don’t write them. When a room finds someth
 
 ## Review and land the work
 
-Check the result against the original brief. Ask for evidence where it matters: the failing case, the exact change, the checks run, and what remains uncertain. Send gaps back to the same room. A manager's summary can go stale as work continues; review a specific commit.
+Check the result against the original brief. Ask for evidence where it matters: the failing case, the exact change, the checks run, and what remains uncertain. Send gaps back to the same room.
 
-1. Use `sandbox_push({ room: 3, branch: "review/startup" })` to commit pending room work and create or fast-forward a local review branch. Choose a branch that isn't checked out. This doesn't publish to a remote.
-2. Check the outcome. A known failure returns an MCP tool error. If accepted but still underway, read recent room history for the result before relying on the branch. Don't retry blindly.
-3. Verify the branch tip in the developer's repo. Inspect the diff against the intended base and run appropriate checks on that revision without disturbing the developer's checkout. For independent review, give the reviewer the exact revision and ensure their room has the code.
-4. If the target has commits the room lacks, use `sandbox_pull({ room: 3, branch: "review/startup" })` to merge them into the room, or choose a new review branch. A conflicting pull is an error but leaves the conflict with the manager. Check that it's resolved before retrying.
-5. Merge or publish only with the developer's agreement. Update any related tasks based on what actually landed.
+1. Read `sandbox_diff({ room: 3 })`, then `sandbox_diff({ room: 3, path: "src/example.ts" })` for each patch you need. This reads the last VM report against the room's base, including committed and uncommitted work, without starting the VM or writing a branch. Check its age: it may be stale, and ongoing work can change after review.
+2. Once work is accepted and the developer agrees to land it, use `sandbox_push({ room: 3, branch: "review/startup" })` to commit pending room work and create or fast-forward a local branch. Choose a branch that isn't checked out. This doesn't publish to a remote.
+3. Check the outcome. A known failure returns an MCP tool error. If accepted but still underway, read recent room history before relying on the branch. Don't retry blindly. Verify the branch tip and diff against the intended base; run appropriate checks on that revision without disturbing the developer's checkout. Make sure it matches what was accepted.
+4. If the target has commits the room lacks, use `sandbox_pull({ room: 3, branch: "review/startup" })` or choose a new branch. A conflicting pull leaves the conflict with the manager. Check that it's resolved before retrying.
+5. Merge or publish only with the developer's agreement. Update related tasks based on what actually landed.
 
 When the work has landed or the developer drops it, use `room_close`. Closing writes nothing to the repo: push first whatever is worth keeping. The room remains readable by number, and keeps its sandbox for 32 days. Within them, use `room_reopen` to make it available without starting work, or send a message to reopen and continue; if the close is still running, delivery follows it. After 32 days its sandbox is removed and it can't open again: open a new room, and `sandbox_pull` the branch you pushed.

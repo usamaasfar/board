@@ -10,12 +10,27 @@ export type Identity = { name: string; email: string };
 /** Who a room's commits are by when the developer's Git has no name or email. */
 export const BOARD_IDENTITY: Identity = { name: "Board", email: "board@localhost" };
 
+/** The local branch and its tip at the time a room is opened. */
+export type RoomBase = { branch: string; commit: string };
+
 /** The developer's repository. Git runs on it here, on the host, with none of the Board's credentials. */
 export class Repository {
   constructor(private readonly directory: string) {}
 
-  /** Writes a bundle of `ref`, the current commit by default, to `file`. */
-  async bundle(file: string, ref = "HEAD"): Promise<void> {
+  /** Resolves the locally known default branch without contacting the remote. */
+  async defaultBase(): Promise<RoomBase> {
+    const origin = "refs/remotes/origin/";
+    const target = await this.git("symbolic-ref", "--quiet", `${origin}HEAD`).catch(() => "");
+    const branches = target.startsWith(origin) ? [target.slice(origin.length)] : ["main", "master"];
+    for (const branch of branches) {
+      const commit = await this.git("show-ref", "--verify", "--hash", `refs/heads/${branch}`).catch(() => "");
+      if (commit) return { branch, commit };
+    }
+    throw new Error(`No local default branch with a commit. Expected ${branches.join(" or ")}.`);
+  }
+
+  /** Writes a bundle of `ref` to `file`. */
+  async bundle(file: string, ref: string): Promise<void> {
     await this.git("bundle", "create", file, ref);
   }
 
@@ -35,7 +50,7 @@ export class Repository {
     const git = Bun.spawn(["git", ...args], {
       cwd: this.directory,
       // HOME lets Git read the developer's global config for their identity; it carries no credentials.
-      env: { PATH: Bun.env.PATH, HOME: Bun.env.HOME, GIT_TERMINAL_PROMPT: "0" },
+      env: { PATH: Bun.env.PATH, HOME: Bun.env.HOME, GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1" },
       stdout: "pipe",
       stderr: "pipe",
     });

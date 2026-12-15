@@ -1,11 +1,11 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { Models } from "@earendil-works/pi-ai";
+import { InMemoryModelsStore } from "@earendil-works/pi-ai";
 import { createRegistry, defineExtension } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import type { BoardPaths } from "../config/paths.ts";
 import type { Config } from "../config/schema.ts";
 import type { Auth } from "../integrations/auth.ts";
-import { splitModel } from "../integrations/models.ts";
+import { checkModels, loadModels, refreshModels, splitModel } from "../integrations/models.ts";
 import type { Author } from "../shared/author.ts";
 import { skillProblem } from "../shared/pages.ts";
 import { openDatabase } from "./database.ts";
@@ -20,7 +20,7 @@ import { reporterTasks } from "./rooms/reporter.ts";
 import { createRooms, roomTasks } from "./rooms/rooms.ts";
 import { sandboxEnv } from "./sandbox/env.ts";
 import { createMicrosandbox } from "./sandbox/microsandbox.ts";
-import { BOARD_IDENTITY, Repository } from "./sandbox/repository.ts";
+import { BOARD_IDENTITY, Repository, type RoomBase } from "./sandbox/repository.ts";
 import { Sandboxes } from "./sandbox/sandboxes.ts";
 import { createTransferTask } from "./sandbox/transfer.ts";
 import { Tasks } from "./tasks.ts";
@@ -30,7 +30,13 @@ export type Board = Awaited<ReturnType<typeof openBoard>>;
 const HOUR = 60 * 60 * 1000;
 
 /** Opens one Board's storage, installs what its conversations run with, and resumes unfinished work. */
-export async function openBoard(initial: Config, paths: BoardPaths, models: Models, auth: Auth) {
+export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) {
+  // Validation and the live collection share pi-ai's cache, not provider instances.
+  const catalogs = new InMemoryModelsStore();
+  const models = loadModels(auth, catalogs);
+  const problems = await checkModels(models, [initial.manager, ...initial.workers]);
+  if (problems.length) throw new Error(problems.join("\n"));
+
   // The server holds the workspace lock before anything is opened.
   await using stack = new AsyncDisposableStack();
   const db = stack.adopt(openDatabase(paths.data), (database) => database.close());
@@ -51,6 +57,7 @@ export async function openBoard(initial: Config, paths: BoardPaths, models: Mode
     () => config.sandbox,
     config.name,
     author,
+    (room): Promise<RoomBase | null> => rooms.base(room),
   );
   stack.defer(() => sandboxes.close());
   const transfer = createTransferTask(sandboxes);
@@ -84,6 +91,7 @@ export async function openBoard(initial: Config, paths: BoardPaths, models: Mode
 
   const rooms = createRooms(
     harness,
+    repository,
     () => {
       const { model, thinking } = config.manager;
       const [provider, modelId] = splitModel(model);
@@ -123,8 +131,13 @@ export async function openBoard(initial: Config, paths: BoardPaths, models: Mode
       }
     }
 
-    await mcp.update(next.mcp);
+    const workers = [next.manager, ...next.workers];
+    const problems = await checkModels(loadModels(auth, catalogs), workers);
+    if (problems.length) throw new Error(problems.join("\n"));
+
     const replaced = createExtensions(next.manager, next.workers, tasks, pages);
+    await mcp.update(next.mcp);
+    await refreshModels(models, workers);
     const removed = extensions.roles.filter(({ name }) => !replaced.roles.some((role) => role.name === name));
     for (const extension of [replaced.workspace, replaced.manager, ...replaced.roles]) registry.install(extension);
     for (const extension of removed) registry.uninstall(extension);

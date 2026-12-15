@@ -9,32 +9,17 @@ room sandbox  ◀── sandbox_pull ──  local repository branch
 
 Neither tool publishes to a remote. The following example assumes room 3, base `main`, and a new local review branch.
 
-## 1. Agree on a review point
+## 1. Review the reported changes
 
-Read the manager’s answer. Ask what changed, which checks ran, and what remains uncertain. Let edits finish first: a push commits pending sandbox changes and can include files the manager hasn’t reviewed yet.
+Read the manager’s answer and ask what changed, which checks ran, and what remains uncertain. Call `sandbox_diff` with `{"room":3}` for the complete summary, then with `{"room":3,"path":"src/example.ts"}` for a file’s full patch. This reads the last VM report against the room’s base, including committed and uncommitted changes, without starting the VM or writing a branch. Check the report age and allow for work continuing after the report.
 
-Ask your coding agent to call `sandbox_push` with:
+If the result falls short, send concrete feedback to the manager and review again.
 
-```json
-{ "room": 3, "branch": "review/startup" }
-```
+## 2. Transfer accepted work
 
-The target must not be checked out. Board creates it or fast-forwards it. If the tool reports a pending transfer, check `room_read` with a history limit for the final outcome. An existing branch alone doesn’t prove the latest transfer succeeded.
+Once the work is accepted and the developer agrees, call `sandbox_push` with `{"room":3,"branch":"review/startup"}`. It commits pending changes and creates or fast-forwards the local branch, which must not be checked out. If the transfer is pending, check `room_read` history for the outcome; an existing branch alone doesn’t prove success.
 
-## 2. Review a specific commit
-
-From your project repository:
-
-```sh
-git rev-parse review/startup
-git log --oneline main..review/startup
-git diff --stat main...review/startup
-git diff main...review/startup
-```
-
-Use the actual base branch for your project. Run the relevant checks on the reviewed commit, using a separate worktree if your checkout is busy. For independent review, give another room the commit ID and have it pull the review branch. Check that it’s reviewing the intended revision.
-
-If the result falls short, send concrete feedback to the original manager. Push again and review the new tip before merging.
+Verify the branch tip and its diff against the intended base, and run relevant checks on that revision in a separate worktree if needed. Make sure it matches what was accepted. For independent review of a specific revision, give the reviewer its commit ID and ensure their room has the code.
 
 ## 3. Handle changes on the repository side
 
