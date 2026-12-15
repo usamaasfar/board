@@ -9,7 +9,7 @@ import { type ConversationView, defineEntry, type EntryRecord } from "@earendil-
 export const MessageEntry = defineEntry<{ from: string }>("board.message");
 
 /** A passive note from Board, not a new input to answer. */
-export const NoticeEntry = defineEntry<never>("board.notice");
+const NoticeEntry = defineEntry<never>("board.notice");
 
 /** A notice's time is when it was created, not when Pi appended it at a conversation boundary. */
 export type Message = { from: string; text: string; at: number; notice?: true };

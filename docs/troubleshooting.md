@@ -22,7 +22,7 @@ For a setup failure, inspect the command output. Check that required lockfiles a
 
 ## A room looks stuck
 
-Use `room_read` to check for a decision request or an earlier answer. Look at `room_sessions` for working sessions. Read recent history for errors. If an interrupted manager still owes an answer, use `room_continue`. If the manager needs more information, send it instead.
+Use `room_read` to check for a decision request or an earlier answer. `room_read` also lists the room’s workers and whether each is working. Read recent history for errors. If an interrupted manager still owes an answer, use `room_continue`. If the manager needs more information, send it instead.
 
 A stopped Board cannot progress. Restarting resumes pending work; it isn’t a way to cancel a run. Use `room_stop` for that.
 

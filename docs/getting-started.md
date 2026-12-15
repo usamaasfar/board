@@ -60,7 +60,7 @@ board start .
 
 Board checks your configuration, prompts for missing sign-ins, pulls the sandbox image, and starts in the background. Copy the **MCP URL it prints**. Add it as an HTTP MCP server in your coding agent and install the [Board skill](../skills/board/SKILL.md). See [connection instructions](guides/connecting-your-agent.md).
 
-Ask your coding agent to call `view`. Check the Board name and repository path before handing it work.
+Ask your coding agent to call `view`. It lists the rooms, tasks and pages; a new Board has none.
 
 ## Try a first assignment
 

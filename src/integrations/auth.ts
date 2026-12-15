@@ -55,6 +55,14 @@ export class Auth {
       }),
   };
 
+  /** Forgets a sign-in: a model provider's, or an MCP server's by its url. */
+  forget(target: { provider: string } | { url: string }): Promise<void> {
+    return this.update((data) => {
+      if ("provider" in target) delete data.models[target.provider];
+      else delete data.mcp[target.url];
+    });
+  }
+
   /** The OAuth state of the MCP server at `url`. */
   mcp(url: string): McpOAuthServerStore {
     return {

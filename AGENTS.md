@@ -233,31 +233,24 @@ the observation.
     src/
       main.ts           CLI entry point; the only file directly under src/
       config/           board.yaml schema and loading; Board home and per-Board paths
-      shared/           Shapes and rules the runtime and the TUI both read:
-                        the overview, pages, tasks, sandbox files, messages
+      integrations/     Credentials, models and outgoing MCP clients
+      shared/           Shapes the terminal and the server both read
       board/            The Board runtime
         board.ts        Opens, reloads and closes one Board: composes the rest
-        state.ts        The persisted state document and identities
         tasks.ts        Commitments and status rules
         pages.ts        Current pages, writes, deletion and search
-        overview.ts     Live room and session summaries, and their watch
-        observation.ts  Watch lifetimes: values now and after each change
-        format.ts       Text agents read, from Board's tools and MCP alike
+        observation.ts  Watch: a value now, then after each change
         rooms/          Room lifecycle and recovery, sessions, reporters,
-                        visible history and answers, images
-        extensions/     Extensions: workspace tools, the manager, skills,
-                        outgoing MCP servers
-        sandbox/        Clones and VMs, the VM's execution environment,
-                        durable Git transfers, read-only clone inspection
+                        closing, visible history and answers
+        extensions/     Workspace tools, the manager, worker role prompts
+        sandbox/        Clones and VMs, the execution environment,
+                        durable Git transfers
       server/           The process: HTTP, lifecycle, private streams
       mcp/              Tools exposed to coding agents, one module per
                         capability, assembled in server.ts
       cli/              Registration, process control, setup
         commands/       Developer commands
-      tui/              Read-only terminal: app (navigation and selection),
-                        connection (streams and reconnect), rendering
-        views/          Rooms, sessions, sandbox, tasks, pages
-      integrations/     Credentials, models and outgoing MCP clients
+      tui/              Read-only terminal: app and connection
 
     skills/board/       How coding agents use Board
     docs/               Project memory

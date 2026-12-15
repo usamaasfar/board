@@ -64,7 +64,7 @@ function field(yaml: string, key: string): string | undefined {
 }
 
 /** `react`: `skills/react`. */
-export const skillPath = (name: string) => `${SKILLS}/${name}`;
+const skillPath = (name: string) => `${SKILLS}/${name}`;
 
 /**
  * Why the page for the skill `name` isn't one, as the Agent Skills format has it (agentskills.io, as Pi loads

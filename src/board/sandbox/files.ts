@@ -20,7 +20,7 @@ export type Observation = { at: number; diff: Diff; files: string[]; patches: Re
  * Run in the clone, in the VM, with the room's base and a separator: the files that aren't ignored against the base,
  * new ones included, through a throwaway index that only marks new files as intended. The clone stays as it is.
  */
-export const OBSERVE = `set -e
+const OBSERVE = `set -e
 index=$(mktemp)
 trap 'rm -f "$index"' EXIT
 cp .git/index "$index" 2>/dev/null || true
@@ -31,7 +31,11 @@ git diff --no-renames -z --name-status "$1"; printf '%s' "$2"
 git ls-files -z --cached; printf '%s' "$2"
 git -c core.quotePath=false diff --no-renames "$1"`;
 
-/** An observation from the output of `OBSERVE`. */
+/** The script that reports a clone's work against `base`, its parts apart by `separator`. */
+export const observeScript = (base: string, separator: string) =>
+  `cd /work && set -- '${base}' '${separator}'\n${OBSERVE}`;
+
+/** An observation from the output of `observeScript`. */
 export function observation(output: string, separator: string): Observation {
   const [numstat = "", status = "", listed = "", patch = ""] = output.split(separator);
   const diff = diffFrom(numstat, status);

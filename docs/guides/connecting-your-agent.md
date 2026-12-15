@@ -75,7 +75,7 @@ If the app can’t find `npx`, use its absolute path. On Windows with Board in W
 
 ## Verify the workspace
 
-Ask your client to call Board’s `view` tool and report the Board name and repository path. An empty room list is normal on a new Board. If the path is wrong, fix the connection before delegating. A new conversation connected to the same URL sees the same rooms, tasks, and pages.
+Ask your client to call Board’s `view` tool. An empty room list is normal on a new Board. If it fails, fix the connection before delegating. A new conversation connected to the same URL sees the same rooms, tasks, and pages.
 
 ## Install the Board skill
 

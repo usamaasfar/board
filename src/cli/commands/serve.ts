@@ -1,18 +1,12 @@
 import { defineCommand } from "citty";
+import { serve } from "../../server/serve.ts";
 
+/** What `board start` runs in the background: one Board's process. */
 export default defineCommand({
-  meta: { name: "serve", description: "Run a Board in the foreground", hidden: true },
+  meta: { name: "serve", description: "Run a Board in this process", hidden: true },
   args: {
-    path: { type: "positional", required: true, description: "Its board.yaml" },
-    port: { type: "string", required: true, description: "Its port" },
+    path: { type: "positional", required: true, description: "A board.yaml, or the directory with one" },
+    port: { type: "string", required: true },
   },
-  run: async ({ args }) => {
-    const { serve } = await import("../../server/serve.ts");
-    try {
-      await serve(args.path, Number(args.port));
-    } catch (error) {
-      console.error(error instanceof Error ? error.message : String(error));
-      process.exit(1);
-    }
-  },
+  run: ({ args }) => serve(args.path, Number(args.port)),
 });

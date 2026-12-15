@@ -1,113 +1,68 @@
-import {
-  type ConversationId,
-  type DocumentReader,
-  defineExtension,
-  defineTool,
-  section,
-} from "@earendil-works/pi-durable";
-import { arr, bool, int, obj, opt, str } from "@earendil-works/pi-schema";
-import type { Config } from "../../config/config.ts";
-import type { Overview } from "../overview.ts";
-import type { Pages } from "../pages.ts";
-import type { Rooms } from "../rooms/rooms.ts";
-import type { Sessions } from "../rooms/sessions.ts";
-import { BoardError, type Room } from "../state.ts";
-import { text, whoAmI } from "./tools.ts";
+import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
+import { obj, str } from "@earendil-works/pi-schema";
+import type { Worker } from "../../config/schema.ts";
+import { requestInput } from "../rooms/rooms.ts";
+import { createWorker, listWorkers, resumeWorker, sendWorker, stopWorker } from "../rooms/sessions.ts";
 
-/** The extension of rooms' managers. */
-export const MANAGER = "board-manager";
+const BOARD_MANAGER_INSTRUCTION = `You manage this room.
+You own the outcome the coding agent asked for.
+Do the work yourself or delegate to configured workers. Give each worker a
+clear goal, the context it needs, and what a good result looks like.
+Worker answers come back to you automatically. Review them before reporting
+back. Use worker_send when you have new direction, or worker_resume to
+continue an idle worker without a new message.
+Ask the coding agent when you need a decision only they can make. Otherwise,
+keep going. In your final answer, say what you did, what you verified, and
+what remains open.`;
 
-const Images = opt(arr(str(), { description: "Refs of images you received, like m-1a2b3c4d#1, to pass on" }));
-
-/** The room whose manager calls the tool; only managers have these tools. */
-async function managedRoom(api: DocumentReader & { conversationId: ConversationId }): Promise<Room> {
-  const who = await whoAmI(api, api.conversationId);
-  if (!who || who.session) throw new BoardError("Only a room's manager has this tool.");
-  return who.room;
-}
-
-/**
- * A room's manager: it runs the room's team (starts sessions, briefs them, reviews what they hand back), asks the
- * coding agent for decisions, and keeps shared pages. Sessions reach only their manager, and their
- * final answers come to it as input.
- */
-export function managerExtension(deps: {
-  config: () => Config;
-  rooms: Rooms;
-  sessions: Sessions;
-  overview: Overview;
-  pages: Pages;
-}) {
-  const { config, rooms, sessions, overview, pages } = deps;
+export function createManagerExtension(roles: readonly Worker[]) {
   return defineExtension({
-    name: MANAGER,
+    name: "board-manager",
     sections: [
-      section("manager", async ({ conversationId, read }) => {
-        const who = await whoAmI(read, conversationId);
-        if (!who || who.session) return undefined;
-        const { workers } = config();
-        return [
-          "You are this room's manager. A coding agent working with a developer gives you an outcome; you own it until",
-          "it's done. Its messages reach you as [coding agent]; your final answer is what it reads back, so end every",
-          "run with what it needs: the result, the branch, what was checked and how, or the one decision only it can make.",
-          "When you need that decision, call request_input and ask in your answer.",
-          "",
-          "You run the room's team. Decide whether the work needs one session or several, what each does and in what",
-          "order, and what good enough is. Start a session with session_create, giving it its brief: the goal, what you",
-          "know, what done is, what's out of scope. A session sees only your messages and the pages. Its final answer",
-          "comes back to you as a new message, [#1 engineer]: after briefing, end your turn instead of waiting or",
-          "polling; you're woken when it answers. Review its answer, send it back with session_message, or bring in",
-          "another. Sessions never talk to each other: you carry what one needs from another.",
-          "",
-          `Everyone in the room works in its sandbox, on branch ${who.room.branch}. The coding agent lands it.`,
-          `Workers: ${workers.map((worker) => `${worker.name} (${worker.role.trim().split("\n")[0]})`).join("; ") || "none"}.`,
-          "",
-          "Tasks are the coding agent's: mention their ids, and tell it when the work moves one.",
-          "Pages are the Board's memory across rooms. Keep them true as you learn; you may write any page.",
-        ].join("\n");
-      }),
+      section(
+        "manager",
+        () => `${BOARD_MANAGER_INSTRUCTION}\n\nWorker roles: ${roles.map(({ name }) => name).join(", ") || "none"}.`,
+      ),
     ],
     tools: [
       defineTool({
-        name: "session_create",
-        description:
-          "Start a session of one of the workers in this room, with its first message. Its answer comes back to you.",
-        parameters: obj({ worker: str(), message: str({ description: "Its brief" }), images: Images }),
-        execute: async ({ worker, message, images }, api) => {
-          const room = await managedRoom(api);
-          const session = await sessions.create(room, worker, message, images ?? []);
-          return text(`Started #${session.number} (${worker}). Its answer will come to you.`);
+        name: "worker_create",
+        description: "Start a configured worker with its brief. Its answer comes back to you.",
+        parameters: obj({ worker: str(), brief: str() }),
+        replay: "safe",
+        async execute({ worker, brief }, api, context) {
+          const role = roles.find(({ name }) => name === worker);
+          if (!role) throw new Error(`No worker role "${worker}".`);
+          const id = await createWorker(api, role, brief, context);
+          return { output: [{ type: "text", text: `Started worker ${id}. Its answer will come to you.` }] };
         },
       }),
       defineTool({
-        name: "session_message",
-        description:
-          "Send a message to a session of this room: an answer, a correction, the next step. It steers the session's run, or starts one; follow_up waits for its current answer instead. Its answer comes back to you.",
-        parameters: obj({
-          session: int({ description: "Its number: 1 for #1" }),
-          message: str(),
-          images: Images,
-          follow_up: opt(bool()),
-        }),
-        execute: async ({ session, message, images, follow_up }, api) => {
-          const room = await managedRoom(api);
-          await sessions.message(room, session, message, images ?? [], follow_up === true);
-          return text(`Sent to #${session}. Its answer will come to you.`);
+        name: "worker_send",
+        description: "Send a message to a worker in this room. Its answer comes back to you.",
+        parameters: obj({ id: str(), message: str() }),
+        async execute({ id, message }, api, context) {
+          await sendWorker(api, id, message, context);
+          return { output: [{ type: "text", text: `Sent to ${id}. Its answer will come to you.` }] };
         },
       }),
       defineTool({
-        name: "session_list",
-        description: "This room's sessions: each one's worker, whether it's working, and its latest brief.",
+        name: "worker_list",
+        description: "List the workers in this room and their current status.",
         parameters: obj({}),
-        execute: async (_, api) => {
-          const views = await overview.sessions(await managedRoom(api));
-          const lines = views
-            .filter((view) => view.key !== "manager")
-            .map(
-              (view) =>
-                `#${view.key} ${view.worker}  ${view.working ? `working: ${view.doing}` : "idle"}${view.brief ? `  · ${view.brief.text}` : ""}`,
-            );
-          return text(lines.join("\n") || "No sessions yet.");
+        async execute(_args, api, context) {
+          const workers = await listWorkers(api, api.conversationId, context);
+          const lines = workers.map(({ id, working }) => `${id}  ${working ? "working" : "idle"}`);
+          return { output: [{ type: "text", text: lines.join("\n") || "No workers yet." }] };
+        },
+      }),
+      defineTool({
+        name: "worker_stop",
+        description: "Abort a worker's current work without closing its conversation.",
+        parameters: obj({ id: str() }),
+        async execute({ id }, api, context) {
+          await stopWorker(api, id, context);
+          return { output: [{ type: "text", text: `Stopped ${id}.` }] };
         },
       }),
       defineTool({
@@ -115,24 +70,22 @@ export function managerExtension(deps: {
         description:
           "Mark this room as waiting for the coding agent's decision. Ask your question in your final answer; the coding agent's next message clears it.",
         parameters: obj({}),
-        execute: async (_, api) => {
-          await rooms.requestInput((await managedRoom(api)).id);
-          return text("The room shows it's waiting for you. Ask your question in your final answer.");
+        async execute(_args, api, context) {
+          await requestInput(api, context);
+          return {
+            output: [
+              { type: "text", text: "The room shows it's waiting for you. Ask your question in your final answer." },
+            ],
+          };
         },
       }),
       defineTool({
-        name: "page_write",
-        description:
-          "Create a page, or replace its whole text. Pass the edit token you read to write only if nobody changed it since.",
-        parameters: obj({
-          path: str(),
-          content: str({ description: "Markdown; start with a # title" }),
-          token: opt(str()),
-        }),
-        execute: async ({ path, content, token }, api) => {
-          const room = await managedRoom(api);
-          const page = await pages.write(`#${room.id} manager`, path, content, token);
-          return text(`Saved ${page.path}, edit token ${page.token}.`);
+        name: "worker_resume",
+        description: "Continue an idle worker from its existing conversation without sending a new message.",
+        parameters: obj({ id: str() }),
+        async execute({ id }, api, context) {
+          await resumeWorker(api, id, context);
+          return { output: [{ type: "text", text: `Resumed ${id}. Its answer will come to you.` }] };
         },
       }),
     ],

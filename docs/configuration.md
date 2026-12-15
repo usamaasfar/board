@@ -57,7 +57,7 @@ Supply a `manager` and a `workers` mapping. Worker keys are role names the manag
 | `skills`       | Names of pages under `skills/` that the participant can load. Defaults to `[]`.                            |
 | `mcp`          | Names of outgoing MCP servers available to this participant. Defaults to `[]`.                             |
 
-All participants can read every shared page; managers can write any valid path, including instructions and skills. Workers cannot write pages. Legacy `manager.pages` is accepted and ignored, including `[]`; it no longer restricts editing. Other unknown fields remain errors.
+All participants can read every shared page; managers can write any valid path, including instructions and skills. Workers cannot write pages. Unknown fields are errors.
 
 A string like `instructions: instructions/review` is literal text. Use `instructions: [instructions/review]` to read a page instead. Create the [pages](guides/building-project-knowledge.md) before referring to them.
 

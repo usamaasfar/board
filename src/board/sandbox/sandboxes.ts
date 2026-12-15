@@ -1,379 +1,215 @@
-import { createHash } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { type ExecOutput, SandboxNotFoundError, Sandbox as Vm } from "microsandbox";
-import type { Template } from "../../config/config.ts";
-import type { RoomView } from "../../shared/overview.ts";
-import type { FileDiff, SandboxPath } from "../../shared/sandbox.ts";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import type { Template } from "../../config/schema.ts";
+import type { Diff, FileDiff, SandboxPath } from "../../shared/sandbox.ts";
 import { observe } from "../observation.ts";
-import { BoardError, type Room } from "../state.ts";
-import { SandboxEnv } from "./environment.ts";
-import { OBSERVE, type Observation, observation, readPath } from "./files.ts";
-import { bundle, commitId, commitOf, fetchBranch, git, gitMaybe, isAncestor, NonFastForward } from "./git.ts";
+import { exportBranch, mergeBundle, seedClone } from "./clones.ts";
+import { connectExecution } from "./execution.ts";
+import { type Observation, observation, observeScript, readPath } from "./files.ts";
+import { checkBranch, type Repository } from "./repository.ts";
+import type { Vm } from "./vm.ts";
 
-/** A VM with no command for this long stops; the next command starts it again. */
-const IDLE_SECONDS = 5 * 60;
-/** A room closed for this long is over: its sandbox is removed, and it can't open again. */
-const KEEP_MS = 32 * 24 * 60 * 60 * 1000;
+const IDLE = 5 * 60_000;
+/** A room's work is reported once its tools have been quiet this long. */
+const QUIET = 1500;
 
-/** Whether the room was closed 32 days ago or more, so it's over. */
-export const expired = (room: Room, now = Date.now()) => room.closedAt !== undefined && now - room.closedAt >= KEEP_MS;
-
-/** What the overview shows of a room's sandbox. */
-type SandboxState = Pick<RoomView, "sandbox" | "diff">;
+/** What the overview shows of a room's sandbox: its VM, and its work as last reported. */
+export type SandboxState = { sandbox: "running" | "idle" | "none"; diff?: Diff };
 
 /**
- * Each room's sandbox: a clone of the repo on the room's branch, and a microVM with the clone mounted at the same
- * path. Made on first use, with the setup run once; stopped when idle or when the room closes; removed 32 days after
- * it closed. Only `sandbox_pull` and `sandbox_push` touch the repo. Reading one never makes a clone, starts a VM or
- * changes Git state.
- *
- * The clone is the VM's: Git that reads or changes it runs in the VM, and work leaves it as a bundle. What its VM last
- * reported of it is kept beside it, out of the VM's reach, so the room shows its work while its VM is stopped.
+ * A clone and a VM for each room. A room's VM starts when its tools first need it and stops after five idle minutes.
+ * Its clone stays until the room's sandbox is removed.
  */
 export class Sandboxes {
-  private readonly states = new Map<number, SandboxState>();
-  private readonly listeners = new Set<() => void>();
-  /** The VM of each room whose VM runs. */
-  private readonly running = new Map<number, Vm>();
+  private readonly connections = new Map<number, ReturnType<typeof connectExecution>>();
+  private readonly idle = new Map<number, Timer>();
+  /** Rooms whose VM runs. */
+  private readonly up = new Set<number>();
+  private readonly reporting = new Map<number, Timer>();
   private readonly observations = new Map<number, Observation>();
-  private readonly observers = new Map<number, Set<() => void>>();
-  private readonly ready = new Map<number, Promise<void>>();
-  /** Operations that change a room's clone, one at a time per room. */
-  private readonly locks = new Map<number, Promise<unknown>>();
-  private readonly refreshing = new Map<number, Promise<void>>();
-  private readonly prefix: string;
+  private readonly listeners = new Set<() => void>();
 
   constructor(
-    /** Where the clones live, a real path: the VM mounts it as is. */
-    private readonly dir: string,
-    /** The developer's repo. */
-    private readonly cwd: string,
-    /** The sandbox `board.yaml` has now: each VM boots from the one there is when it starts. */
+    private readonly vm: Vm,
+    private readonly repository: Repository,
+    /** Where each room's clone lives on the host. */
+    private readonly directory: string,
+    /** Read when a VM is created, so a reload applies to the next one. */
     private readonly template: () => Template,
-  ) {
-    // VM names are global to the machine: tell Boards apart by where their clones live.
-    this.prefix = `board-${createHash("sha256").update(dir).digest("hex").slice(0, 8)}`;
+    /** The Board's name: in every VM and branch name, so Boards don't meet. */
+    private readonly board: string,
+  ) {}
+
+  /** The room's execution environment: starts its VM, and clones the repository into it the first time. */
+  async env(room: number): Promise<ExecutionEnv> {
+    let connection = this.connections.get(room);
+    if (!connection) {
+      connection = this.connect(room);
+      this.connections.set(room, connection);
+      connection.catch(() => this.connections.delete(room));
+    }
+    this.restartIdle(room);
+    const { env } = await connection;
+    this.scheduleReport(room);
+    return env;
   }
 
-  /** The room's sandbox as Pi Durable's execution environment. */
-  env(room: Room): SandboxEnv {
-    return new SandboxEnv(`room-${room.id}`, this.path(room), () => this.vm(room));
-  }
-
-  /** What the overview shows of the room's sandbox, as last worked out. */
+  /** What the overview shows of the room's sandbox. Never starts its VM. */
   state(room: number): SandboxState {
-    return this.states.get(room) ?? { sandbox: "none" };
+    const sandbox = this.up.has(room) ? "running" : existsSync(join(this.clone(room), ".git")) ? "idle" : "none";
+    const diff = this.observations.get(room)?.diff;
+    return { sandbox, ...(diff && { diff }) };
   }
 
-  /** When a closed room's sandbox is removed: the sweep after then removes it. */
-  removeAt(room: Room): number | undefined {
-    return room.closedAt !== undefined && this.hasClone(room) ? room.closedAt + KEEP_MS : undefined;
-  }
-
-  /** Calls `listener` whenever a sandbox's state changes; returns how to stop. */
+  /** Calls `listener` whenever a sandbox's state or reported work changes; returns how to stop. */
   onChange(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
 
-  /** A folder or file of the room's clone, as its VM last reported it, then after each report. Never starts its VM. */
-  files(room: Room, path: string, signal: AbortSignal): AsyncGenerator<SandboxPath> {
-    return this.follow(room, signal, async () => {
-      const observed = await this.observation(room);
-      if (!this.hasClone(room)) return { kind: "missing", reason: `#${room.id} has no sandbox.` };
-      if (!observed) return { kind: "missing", reason: `Its files show once its VM runs again.` };
-      return readPath(this.path(room), observed.files, path);
+  /** A folder or file of the room's clone as its VM last reported it, then after each report. Never starts its VM. */
+  files(room: number, path: string, signal: AbortSignal): AsyncGenerator<SandboxPath> {
+    return this.follow(signal, async () => {
+      if (this.state(room).sandbox === "none") return { kind: "missing", reason: `#${room} has no sandbox.` };
+      const observed = await this.observed(room);
+      if (!observed) return { kind: "missing", reason: "Its files show once its VM runs." };
+      return readPath(this.clone(room), observed.files, path);
     });
   }
 
   /** One file's changes in the room's work, as `git diff` shows them, with its text, then after each report. */
-  changes(room: Room, path: string, signal: AbortSignal): AsyncGenerator<FileDiff> {
-    return this.follow(room, signal, async () => {
-      const observed = await this.observation(room);
+  changes(room: number, path: string, signal: AbortSignal): AsyncGenerator<FileDiff> {
+    return this.follow(signal, async () => {
+      const observed = await this.observed(room);
       if (!observed) return { patch: "" };
-      const file = await readPath(this.path(room), observed.files, path);
+      const file = await readPath(this.clone(room), observed.files, path);
       const text = file.kind === "file" ? file.text : undefined;
       return { patch: observed.patches[path] ?? "", ...(text !== undefined && { text }) };
     });
   }
 
-  /** Whether the room has a clone, ready for work. */
-  private hasClone(room: Room): boolean {
-    return existsSync(this.marker(room));
+  /** Stops the room's VM. Its clone stays, and the next tool call starts the VM again. */
+  async stop(room: number): Promise<void> {
+    clearTimeout(this.idle.get(room));
+    this.idle.delete(room);
+    clearTimeout(this.reporting.get(room));
+    this.reporting.delete(room);
+    // Its last report is what the room shows while the VM is stopped.
+    if (this.up.has(room)) await this.report(room);
+    const connection = this.connections.get(room);
+    this.connections.delete(room);
+    await (await connection?.catch(() => undefined))?.close();
+    await this.vm.stop(this.name(room));
+    this.up.delete(room);
+    this.changed();
   }
 
-  /** The room's VM, running, with its clone ready. */
-  private async vm(room: Room): Promise<Vm> {
-    await this.prepare(room);
-    return this.boot(room);
+  /** Merges a repository branch into the room's branch. Returns what Git reported. */
+  async pull(room: number, branch: string): Promise<string> {
+    checkBranch(branch);
+    await this.env(room);
+    return this.viaBundle(room, async (bundle) => {
+      await this.repository.bundle(bundle, branch);
+      const merged = await mergeBundle(this.vm, this.name(room), bundle, branch);
+      await this.report(room);
+      return merged;
+    });
   }
 
-  /** Runs `work` alone among the operations that change the room's clone. */
-  private exclusive<T>(room: Room, work: () => Promise<T>): Promise<T> {
-    const next = (this.locks.get(room.id) ?? Promise.resolve()).then(work);
-    this.locks.set(
-      room.id,
-      next.catch(() => {}),
-    );
-    return next;
+  /** Puts the room's branch on a repository branch, `to`, which defaults to the room's own branch name. */
+  async push(room: number, to = this.branch(room)): Promise<string> {
+    checkBranch(to);
+    await this.env(room);
+    return this.viaBundle(room, async (bundle) => {
+      await exportBranch(this.vm, this.name(room), this.branch(room), bundle);
+      await this.repository.receive(bundle, this.branch(room), to);
+      return `Room #${room}'s work is on ${to}.`;
+    });
   }
 
-  /**
-   * Works out the room's sandbox again: whether its VM runs and, when it does, its work as the VM sees it; else its
-   * work as last reported. Called when that may have changed, never on a timer; one room's refreshes
-   * run in turn. Never starts a VM.
-   */
-  refresh(room: Room): Promise<void> {
-    const next = (this.refreshing.get(room.id) ?? Promise.resolve())
-      .then(async () => {
-        if (!this.running.has(room.id)) {
-          const vm = await Vm.get(this.name(room)).catch(() => undefined);
-          if (vm && (await vm.status()) === "running") this.track(room, vm);
-        }
-        const vm = this.running.get(room.id);
-        if (vm && this.hasClone(room)) await this.report(room, vm);
-        const observed = this.hasClone(room) ? await this.observation(room) : undefined;
-        this.show(room, observed ? { diff: observed.diff } : {});
-      })
-      .catch((error) => console.error(`#${room.id}'s sandbox: ${error instanceof Error ? error.message : error}`));
-    this.refreshing.set(room.id, next);
-    return next;
+  /** Deletes the room's VM and clone. */
+  async remove(room: number): Promise<void> {
+    await this.stop(room);
+    await this.vm.remove(this.name(room));
+    await rm(this.clone(room), { recursive: true, force: true });
+    await rm(this.base(room), { force: true });
+    await rm(this.reportFile(room), { force: true });
+    this.observations.delete(room);
+    this.changed();
   }
 
-  /** Stops a closed room's VM. Its clone stays, as its work left it, until the sweep removes it. */
-  async close(room: Room): Promise<string> {
-    if (!this.hasClone(room)) return "It had no sandbox.";
-    await this.exclusive(room, () => this.stopVm(room));
-    const until = new Date((room.closedAt ?? Date.now()) + KEEP_MS).toISOString().slice(0, 10);
-    return `Its sandbox stays as it is until ${until}, then it's removed: sandbox_push keeps what's worth keeping.`;
+  /** Stops every VM this process started. */
+  async close(): Promise<void> {
+    await Promise.all([...this.connections.keys()].map((room) => this.stop(room)));
   }
 
-  /**
-   * Merges the repo's `branch` into the room's clone, its pending work committed first. Conflicts stay in the clone
-   * for the room to resolve.
-   */
-  async pull(room: Room, branch: string): Promise<{ text: string; status: "unchanged" | "merged" | "conflicted" }> {
-    const { cwd } = this;
-    const ref = `refs/heads/${branch}`;
-    const tip = await commitOf(cwd, ref);
-    if (!tip) throw new BoardError(`The repo has no branch "${branch}".`);
-    const vm = await this.vm(room);
-    return this.exclusive(room, async () => {
-      await this.save(room, vm);
-      const run = (...args: string[]) => this.git(room, vm, args);
-      const before = commitId(await run("rev-parse", "HEAD"));
-      if (await isAncestor(cwd, tip, before))
-        return { text: `#${room.id} already has ${branch}.`, status: "unchanged" };
-      // The VM sees only the clone: the branch comes to it as a bundle on its standard input.
-      await this.exec(room, vm, ["sh", "-c", FETCH_BUNDLE, "fetch", ref], await bundle(cwd, ref));
-      const commits = Number((await run("rev-list", "--count", `${before}..FETCH_HEAD`)).trim());
-      if (!commits) return { text: `#${room.id} already has ${branch}.`, status: "unchanged" };
-      const merged = await run("merge", "--no-edit", "-m", `Merge ${branch} into ${room.branch}`, "FETCH_HEAD").catch(
-        () => undefined,
-      );
-      if (merged === undefined) {
-        const conflicts = (await run("diff", "--name-only", "--diff-filter=U", "-z")).split("\0").filter(Boolean);
-        if (!conflicts.length) throw new BoardError(`Merging ${branch} into #${room.id} failed.`);
-        await this.refresh(room);
-        return {
-          text: `Merging ${branch} (${count(commits, "commit")}) into #${room.id} left conflicts in:\n${conflicts.join("\n")}\nResolve them in the sandbox and commit the merge.`,
-          status: "conflicted",
-        };
+  private async connect(room: number) {
+    const name = this.name(room);
+    const clone = this.clone(room);
+    const template = this.template();
+    await mkdir(clone, { recursive: true });
+    await this.vm.start(name, template, clone);
+    if (!existsSync(join(clone, ".git"))) {
+      const bundle = join(this.directory, `room-${room}.bundle`);
+      try {
+        await this.repository.bundle(bundle);
+        await Bun.write(this.base(room), await seedClone(this.vm, name, bundle, this.branch(room), template));
+      } finally {
+        await rm(bundle, { force: true });
       }
-      const files = (await run("diff", "--stat=80,50,20", before, "HEAD")).trim();
-      await this.refresh(room);
-      return {
-        text: `Merged ${branch} (${count(commits, "commit")}) into #${room.id}.\n${files}`.trim(),
-        status: "merged",
-      };
-    });
-  }
-
-  /**
-   * Puts the room's work on the repo's `branch`, its pending work committed first: creates the branch or fast-forwards
-   * it. Git refuses a branch with commits the room doesn't have, and the branch the developer has checked out.
-   */
-  async push(room: Room, branch: string): Promise<string> {
-    const { cwd } = this;
-    await git(cwd, "check-ref-format", "--branch", branch);
-    const ref = `refs/heads/${branch}`;
-    if (!this.hasClone(room)) throw new BoardError(`#${room.id} has no sandbox, so no work to push.`);
-    const vm = await this.vm(room);
-    return this.exclusive(room, async () => {
-      const before = await commitOf(cwd, ref);
-      await this.save(room, vm);
-      const head = commitId(await this.git(room, vm, ["rev-parse", "HEAD"]));
-      if (before && (await isAncestor(cwd, head, before))) return `${branch} already has #${room.id}'s work.`;
-      await this.fetch(room, vm, ref);
-      const range = `${before ?? room.base}..${ref}`;
-      const commits = (await git(cwd, "log", "--oneline", range)).trim();
-      const files = (await git(cwd, "diff", "--stat=80,50,20", range)).trim();
-      return `${before ? "Fast-forwarded" : "Created"} ${branch} with #${room.id}'s work:\n${commits}\n\n${files}`.trim();
-    }).catch((error) => {
-      if (!(error instanceof NonFastForward)) throw error;
-      throw new BoardError(
-        `${error.message} Pull ${branch} into #${room.id} with sandbox_pull and resolve any conflicts before retrying, or push to a new branch.`,
-      );
-    });
-  }
-
-  /** Removes the sandbox of each room closed for 32 days, once nothing else uses it. */
-  async sweep(rooms: readonly Room[]): Promise<void> {
-    for (const room of rooms.filter((room) => expired(room) && this.hasClone(room)))
-      await this.exclusive(room, () => this.remove(room)).catch((error) =>
-        console.error(`#${room.id}'s sandbox stays: ${error instanceof Error ? error.message : error}`),
-      );
-  }
-
-  /** Makes the clone and runs the setup, once per room; a failure leaves nothing, so the next use tries again. */
-  private prepare(room: Room): Promise<void> {
-    let ready = this.ready.get(room.id);
-    if (!ready) {
-      ready = this.exclusive(room, () => this.make(room)).catch(async (error) => {
-        this.ready.delete(room.id);
-        if (!this.hasClone(room)) await rm(this.path(room), { recursive: true, force: true });
-        throw error;
-      });
-      this.ready.set(room.id, ready);
     }
-    return ready;
+    const connection = await connectExecution(this.vm, name);
+    this.up.add(room);
+    this.changed();
+    return connection;
   }
 
-  private async make(room: Room): Promise<void> {
-    if (this.hasClone(room)) return;
-    const { cwd } = this;
-    const sandbox = this.template();
-    const path = this.path(room);
-    await rm(path, { recursive: true, force: true });
-    await rm(this.observed(room), { force: true });
-    await mkdir(path, { recursive: true });
-    // The clone is new and the VM hasn't seen it yet: the host makes it.
-    await git(cwd, "clone", "--quiet", "--no-checkout", cwd, path);
-    await git(path, "checkout", "--quiet", "-b", room.branch, room.base);
-    // Sessions commit in it from their VM, so it takes the developer's name and email.
-    for (const key of ["user.name", "user.email"]) {
-      const value = (await gitMaybe(cwd, "config", "--get", key))?.trim();
-      if (value) await git(path, "config", key, value);
-    }
-    const vm = await this.boot(room);
-    if (sandbox.setup) {
-      const setup = await vm.execWith("sh", (exec) => exec.args(["-c", sandbox.setup ?? ""]).cwd(path));
-      if (setup.code !== 0)
-        throw new BoardError(
-          `The sandbox setup failed (exit ${setup.code}):\n${(setup.stdout() + setup.stderr()).trim()}`,
-        );
-    }
-    // Workers commit in the VM.
-    if ((await vm.execWith("sh", (exec) => exec.args(["-c", "command -v git"]))).code !== 0)
-      throw new BoardError(
-        `The sandbox image ${sandbox.image} has no git. Use an image with git, or install it in sandbox.setup.`,
-      );
-    await writeFile(this.marker(room), "");
-    await this.refresh(room);
-  }
-
-  private async boot(room: Room): Promise<Vm> {
-    const sandbox = this.template();
-    const path = this.path(room);
-    const vm = await Vm.builder(this.name(room))
-      .image(sandbox.image)
-      .cpus(sandbox.cpus)
-      .memory(sandbox.memory)
-      .rootDisk(sandbox.disk)
-      // `mirror`: modes set in the VM reach the host, so git sees new files and exec bits as they are.
-      .volume(path, (mount) => mount.bind(path).hostPermissions("mirror"))
-      .workdir(path)
-      .idleTimeoutSeconds(IDLE_SECONDS)
-      .connectOrCreate();
-    this.track(room, vm);
-    return vm;
-  }
-
-  /** Commits what the room left uncommitted; refuses a merge the room hasn't finished. */
-  private async save(room: Room, vm: Vm): Promise<void> {
-    const run = (...args: string[]) => this.git(room, vm, args);
-    const merging = await run("rev-parse", "--quiet", "--verify", "MERGE_HEAD").then(
-      () => true,
-      () => false,
-    );
-    if (merging || (await run("ls-files", "--unmerged")).trim())
-      throw new BoardError(`#${room.id} has an unfinished merge. Its manager resolves and commits it first.`);
-    if (!(await run("status", "--porcelain")).trim()) return;
-    await run("add", "--all");
-    await run("commit", "--quiet", "--no-verify", "--message", `Work left in #${room.id}`);
-  }
-
-  /**
-   * Fetches the clone's `HEAD` into the repo's `ref`: as a bundle its VM makes, unless the repo has that commit. Git
-   * refuses a ref with commits the room doesn't have, and the branch the developer has checked out.
-   */
-  private async fetch(room: Room, vm: Vm, ref: string): Promise<void> {
-    const { cwd } = this;
-    const head = commitId(await this.git(room, vm, ["rev-parse", "HEAD"]));
-    if (await commitOf(cwd, head)) {
-      await fetchBranch(cwd, ".", head, ref);
-      return;
-    }
-    const dir = await mkdtemp(join(tmpdir(), "board-"));
+  /** Has the room's VM report its work, and keeps the report beside the clone, where the VM can't write. */
+  private async report(room: number): Promise<void> {
+    const base = await Bun.file(this.base(room))
+      .text()
+      .catch(() => "");
+    if (!this.up.has(room) || !base) return;
     try {
-      const file = join(dir, "work.bundle");
-      const made = await this.exec(room, vm, ["git", "bundle", "create", "-", "HEAD", `^${room.base}`]);
-      await writeFile(file, made.stdoutBytes());
-      await fetchBranch(cwd, file, "HEAD", ref);
-      if ((await commitOf(cwd, ref)) !== head) throw new BoardError(`#${room.id}'s work didn't reach ${ref}.`);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
+      const separator = `@@board-${randomUUID()}@@`;
+      const observed = observation(
+        await this.vm.run(this.name(room), observeScript(base.trim(), separator)),
+        separator,
+      );
+      await Bun.write(this.reportFile(room), JSON.stringify(observed));
+      this.observations.set(room, observed);
+      this.changed();
+    } catch (error) {
+      console.error(`#${room}'s sandbox report: ${error instanceof Error ? error.message : error}`);
     }
   }
 
-  /** Git in the room's VM, in its clone. */
-  private async git(room: Room, vm: Vm, args: string[]): Promise<string> {
-    return (await this.exec(room, vm, ["git", ...args])).stdout();
-  }
-
-  /** A command in the room's VM, in its clone, with `stdin` when given; a failure throws what it said. */
-  private async exec(room: Room, vm: Vm, [command = "", ...args]: string[], stdin?: Uint8Array): Promise<ExecOutput> {
-    const result = await vm.execWith(command, (exec) => {
-      exec.args(args).cwd(this.path(room));
-      return stdin ? exec.stdinBytes(Buffer.from(stdin)) : exec;
-    });
-    if (result.code !== 0) throw new BoardError((result.stderr() + result.stdout()).trim() || `${command} failed.`);
-    return result;
-  }
-
-  /** Has the room's running VM report its work, and keeps the report beside the clone. */
-  private async report(room: Room, vm: Vm): Promise<void> {
-    const separator = `\u0001${crypto.randomUUID()}\u0001`;
-    const output = await this.exec(room, vm, ["sh", "-c", OBSERVE, "observe", room.base, separator]);
-    const observed = observation(output.stdout(), separator);
-    await Bun.write(this.observed(room), JSON.stringify(observed));
-    this.observations.set(room.id, observed);
-    for (const observer of this.observers.get(room.id) ?? []) observer();
+  private scheduleReport(room: number): void {
+    clearTimeout(this.reporting.get(room));
+    this.reporting.set(
+      room,
+      setTimeout(() => void this.report(room), QUIET),
+    );
   }
 
   /** What the room's VM last reported, by this process or one before it. */
-  private async observation(room: Room): Promise<Observation | undefined> {
-    const known = this.observations.get(room.id);
+  private async observed(room: number): Promise<Observation | undefined> {
+    const known = this.observations.get(room);
     if (known) return known;
-    const file = Bun.file(this.observed(room));
+    const file = Bun.file(this.reportFile(room));
     if (!(await file.exists())) return undefined;
     const kept: Observation = await file.json();
-    this.observations.set(room.id, kept);
+    this.observations.set(room, kept);
     return kept;
   }
 
-  /** `read()` now, then after each report of the room's work, each value once. */
-  private async *follow<T>(room: Room, signal: AbortSignal, read: () => Promise<T>): AsyncGenerator<T> {
-    const reported = (changed: () => void) => {
-      const observers = this.observers.get(room.id) ?? new Set();
-      this.observers.set(room.id, observers.add(changed));
-      return () => observers.delete(changed);
-    };
+  /** `read()` now, then after each change, each different value once. */
+  private async *follow<T>(signal: AbortSignal, read: () => Promise<T>): AsyncGenerator<T> {
     let last: string | undefined;
-    for await (const value of observe([reported, (changed) => this.onChange(changed)], read, signal)) {
+    for await (const value of observe([(changed) => this.onChange(changed)], read, signal)) {
       const json = JSON.stringify(value);
       if (json === last) continue;
       last = json;
@@ -381,59 +217,41 @@ export class Sandboxes {
     }
   }
 
-  private async stopVm(room: Room): Promise<Vm | undefined> {
-    const vm = await Vm.get(this.name(room)).catch((error) => {
-      if (error instanceof SandboxNotFoundError) return undefined;
-      throw error;
-    });
-    if (vm && (await vm.status()) === "running") await vm.stop();
-    return vm;
-  }
-
-  private async remove(room: Room): Promise<void> {
-    if (await this.stopVm(room)) await Vm.remove(this.name(room));
-    await rm(this.marker(room), { force: true });
-    await rm(this.path(room), { recursive: true, force: true });
-    await rm(this.observed(room), { force: true });
-    this.observations.delete(room.id);
-    this.ready.delete(room.id);
-    await this.refresh(room);
-  }
-
-  private show(room: Room, work: Omit<SandboxState, "sandbox">): void {
-    const sandbox = this.running.has(room.id) ? "running" : this.hasClone(room) ? "idle" : "none";
-    const next = { sandbox, ...work } as const;
-    if (JSON.stringify(next) === JSON.stringify(this.states.get(room.id))) return;
-    this.states.set(room.id, next);
+  private changed(): void {
     for (const listener of this.listeners) listener();
   }
 
-  /** Marks the room's VM running until it stops, by idleness or anything else. */
-  private track(room: Room, vm: Vm): void {
-    if (this.running.has(room.id)) return;
-    this.running.set(room.id, vm);
-    const { sandbox: _, ...work } = this.state(room.id);
-    this.show(room, work);
-    void vm.waitUntilStopped().finally(() => {
-      this.running.delete(room.id);
-      const { sandbox: _, ...work } = this.state(room.id);
-      this.show(room, work);
-    });
+  private async viaBundle(room: number, move: (bundle: string) => Promise<string>): Promise<string> {
+    const bundle = join(this.directory, `room-${room}-transfer.bundle`);
+    try {
+      return await move(bundle);
+    } finally {
+      await rm(bundle, { force: true });
+    }
   }
 
-  /** The room's clone: on the host, and at the same path in its VM. */
-  private path = (room: Room) => join(this.dir, `room-${room.id}`);
-  private marker = (room: Room) => join(this.dir, `room-${room.id}.ready`);
-  /** What its VM last reported of the clone: beside it, where the VM can't write. */
-  private observed = (room: Room) => join(this.dir, `room-${room.id}.json`);
-  private name = (room: Room) => `${this.prefix}-room-${room.id}`;
+  private restartIdle(room: number): void {
+    clearTimeout(this.idle.get(room));
+    this.idle.set(
+      room,
+      setTimeout(() => void this.stop(room), IDLE),
+    );
+  }
+
+  /** The room's branch in its clone. */
+  branch(room: number): string {
+    return `board/${this.board}/room-${room}`;
+  }
+
+  private name(room: number): string {
+    return `${this.board}-room-${room}`;
+  }
+
+  private clone(room: number): string {
+    return join(this.directory, `room-${room}`);
+  }
+
+  /** The commit the room started from, and the VM's last report: beside the clone, out of the VM's reach. */
+  private base = (room: number) => join(this.directory, `room-${room}.base`);
+  private reportFile = (room: number) => join(this.directory, `room-${room}.json`);
 }
-
-/** Run in the VM with a bundle on its standard input: fetches the bundle's `$1` into the clone. */
-const FETCH_BUNDLE = `set -e
-bundle=$(mktemp)
-trap 'rm -f "$bundle"' EXIT
-cat > "$bundle"
-git fetch --quiet "$bundle" "$1"`;
-
-const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;

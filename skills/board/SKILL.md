@@ -12,7 +12,7 @@ A room can keep working after this conversation ends. Leave the next coding agen
 
 ## Start with the workspace
 
-Call `view`. Check the Board name and repository before changing anything, especially when several MCP servers are connected. Look for decisions waiting on you, work already in progress, and commitments still open. Read the relevant rooms with `room_read` before starting another.
+Call `view`. Look for decisions waiting on you, work already in progress, and commitments still open. Read the relevant rooms with `room_read` before starting another.
 
 If Board's tools are missing, use `board status` to find the right URL. If needed, help the developer start the project with `board start <path>` and connect the printed HTTP MCP endpoint. Each endpoint selects one Board.
 
@@ -33,26 +33,22 @@ room_create({
 })
 ```
 
-Use `images` on `room_create` or `room_send` for screenshots and mockups. Each item takes base64 `data` and a `mimeType`. Check the receipt for omitted attachments.
-
 An acknowledgement means the room received the assignment, not that the work succeeded. Tell the developer what's underway and continue useful work. Don't hold the conversation open in a polling loop.
 
 ## Read the result before deciding what to do
 
-Use the least detail that answers your question. These examples assume room 3 and session 1; use the actual identifiers Board returns.
+Use the least detail that answers your question. These examples assume room 3; use the actual identifiers Board returns, including worker ids from `room_read`.
 
-| Question                                             | Call                                                            |
-| ---------------------------------------------------- | --------------------------------------------------------------- |
-| What is happening and what did the manager last say? | `room_read({ room: 3 })`                                        |
-| What did we ask for, and what changed since?         | `room_read({ room: 3, limit: 6 })`                              |
-| What came before that?                               | `room_read({ room: 3, page: 2, limit: 6 })`                     |
-| Who is working?                                      | `room_sessions({ room: 3 })`                                    |
-| What did a worker conclude?                          | `room_session_read({ room: 3, session: 1 })`                    |
-| What did the manager actually run?                   | `room_session_read({ room: 3, session: "manager", limit: 10 })` |
+| Question                                             | Call                                                  |
+| ---------------------------------------------------- | ----------------------------------------------------- |
+| What is happening and what did the manager last say? | `room_read({ room: 3 })`                              |
+| What did we ask for, and what changed since?         | `room_read({ room: 3, limit: 6 })`                    |
+| What came before that?                               | `room_read({ room: 3, page: 2, limit: 6 })`           |
+| What did a worker conclude?                          | `room_read({ room: 3, worker: "1-coder", limit: 6 })` |
 
 Default reads show activity and the latest final answer. An idle manager can still have workers working. An earlier answer may predate the latest request. Check the room's activity and any request for input before calling work complete.
 
-Passing either `page` or `limit` switches to history. Even `limit: 1` can return your own message instead of the manager's answer. Page 1 is newest; items within a page run oldest to newest. Keep the same limit when paging back. Images come with the messages. Queued inputs show delivery time. Passive notices show creation time, may appear later, and don't call for an answer.
+Passing either `page` or `limit` switches to history. Even `limit: 1` can return your own message instead of the manager's answer. Page 1 is newest; items within a page run oldest to newest. Keep the same limit when paging back. Queued inputs show delivery time. Passive notices show creation time, may appear later, and don't call for an answer.
 
 ## Give direction without taking over
 
@@ -69,7 +65,7 @@ Answer the manager yourself when the developer's intent already settles the ques
 
 **Tasks track promises.** Use `task_list` and `task_read` before creating a duplicate. Use `task_create` for work worth tracking beyond the current exchange. Mention the task ID in each relevant brief; a task doesn't assign work or belong to one room. Only you change tasks. Use `task_update` with a configured status that reflects reality. Mark finished work complete rather than deleting it. Reserve `task_delete` for commitments that should be removed.
 
-**Pages keep what another room will need.** Find prior decisions with `page_search` or browse with `page_list`. Read the page before editing. Use `page_write` with the full Markdown content and the opaque edit token from `page_read` when replacing an existing page. On conflict, reread and reconcile. Pages retain only their current text; `page_delete` removes the page.
+**Pages keep what another room will need.** Find prior decisions with `page_search` or browse with `page_list`. Read the page before editing. Use `page_write` with the full Markdown `content` and the opaque edit token from `page_read` when replacing an existing page. On conflict, reread and reconcile. Pages retain only their current text; `page_delete` removes the page.
 
 Managers can write any page, including instructions and skills; workers can read but not write pages. Ask them to record a reusable finding where future rooms can discover it. For example, save the cold-start benchmark procedure and why it matters, not a running log of who's measuring it.
 

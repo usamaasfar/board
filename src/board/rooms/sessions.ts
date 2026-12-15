@@ -1,141 +1,126 @@
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { Context } from "@earendil-works/chord/context";
 import {
   type ConversationId,
-  type ConversationOwnership,
   configure,
+  defineDoc,
   type Harness,
-  type Tx,
+  LiveDoc,
+  type TaskId,
+  type ToolExecutionApi,
 } from "@earendil-works/pi-durable";
-import type { Config, Worker } from "../../config/config.ts";
+import type { Worker } from "../../config/schema.ts";
 import { splitModel } from "../../integrations/models.ts";
-import { MANAGER } from "../extensions/manager.ts";
-import { mcpExtensionName } from "../extensions/mcp.ts";
-import { SKILLS } from "../extensions/skills.ts";
-import {
-  BoardError,
-  copy,
-  findSession,
-  type Room,
-  readState,
-  roomConversations,
-  type Session,
-  type State,
-  StateDoc,
-} from "../state.ts";
-import { findImages } from "./images.ts";
-import { Anchor, type Brief, type Reporter } from "./reporter.ts";
+import { shareSandbox } from "../sandbox/env.ts";
+import { Anchor, Reporter, type WorkerRef } from "./reporter.ts";
 
-const context = BACKGROUND_CONTEXT;
+/** The extension holding a worker role's prompt: a worker gets this and no manager tools. */
+export const roleExtensionName = (role: Worker) => `board-worker:${role.name}`;
 
-/** A conversation for `worker`, with its model and thinking, and what it's granted (`grants`). */
-export async function workerConversation(
-  tx: Tx,
-  worker: Worker,
-  extensions: string[],
-  ownership: ConversationOwnership,
-): Promise<ConversationId> {
-  const [provider, modelId] = splitModel(worker.model);
-  const conversation = await tx.createConversation({ ownership });
-  await configure(tx, conversation.id, {
-    model: { provider, modelId },
-    thinkingLevel: worker.thinking,
-    ...grants(worker, extensions),
-  });
-  return conversation.id;
-}
+/** The first line of the manager's latest message to a worker, and when it was sent. */
+type Brief = { text: string; at: number };
+
+const briefOf = (text: string): Brief => ({ text: text.trim().split("\n")[0] ?? "", at: Date.now() });
+
+/** A manager's workers in the order it created them, each with the tool call that made it: a rerun finds its worker. */
+const Workers = defineDoc<{ workers: (WorkerRef & { call: TaskId; brief?: Brief })[] }>({
+  kind: "board.workers",
+  version: 1,
+  scope: "conversation",
+  history: "latest",
+  fork: "initial",
+  initial: () => ({ workers: [] }),
+  checkpointWhen: (_value, _ops, { deltasSinceBase }) => deltasSinceBase >= 100,
+});
 
 /**
- * Gives every room's manager and every session what its worker's definition grants now, in one commit: what changed
- * in `board.yaml` reaches conversations that exist, a revoked grant included. Their model and thinking stay as they
- * started. A session whose worker is gone keeps what it had.
+ * Creates a worker and sends it `brief`, in one commit. Its answer comes to the calling manager as input.
+ * Returns its id, numbered within the room: `1-tester`, `2-coder`.
  */
-export async function regrant(harness: Harness, config: Config): Promise<void> {
-  await harness.commit(async (tx) => {
-    const state = await tx.doc(StateDoc);
-    for (const room of state.rooms) await configure(tx, room.conversation, grants(config.manager, [MANAGER]));
-    for (const session of state.sessions) {
-      const worker = config.workers.find((worker) => worker.name === session.worker);
-      if (worker) await configure(tx, session.conversation, grants(worker, []));
-    }
+export async function createWorker(
+  api: ToolExecutionApi,
+  role: Worker,
+  brief: string,
+  context: Context,
+): Promise<string> {
+  return api.commit(async (tx) => {
+    const { workers } = await tx.doc(Workers, api.conversationId);
+    const existing = workers.find(({ call }) => call === api.taskId);
+    if (existing) return existing.id;
+
+    const id = `${workers.length + 1}-${role.name}`;
+    const anchor = await tx.createTask(Anchor, null, background(api.conversationId));
+    const conversation = await tx.createConversation({ ownership: { kind: "task", taskId: anchor } });
+    const [provider, modelId] = splitModel(role.model);
+    await configure(tx, conversation.id, {
+      model: { provider, modelId },
+      thinkingLevel: role.thinking,
+      // Replaces the selection copied from the manager, so a worker has no manager tools.
+      extensions: { add: [{ name: roleExtensionName(role) }] },
+    });
+    const worker = { id, conversationId: conversation.id };
+    await shareSandbox(tx, api.conversationId, conversation.id);
+    workers.push({ ...worker, call: api.taskId, brief: briefOf(brief) });
+    await tx.createTask(Reporter, { worker, text: brief }, background(api.conversationId));
+    return id;
   }, context);
 }
 
-/**
- * The extensions `worker` gets, `extensions` besides: its skills and MCP servers, as names over the Board's base, so a
- * grant `board.yaml` drops is gone. Its instructions are a prompt section, read on every request, never stored.
- */
-function grants(worker: Worker, extensions: string[]) {
-  const names = [...extensions, ...(worker.skills.length ? [SKILLS] : []), ...worker.mcp.map(mcpExtensionName)];
-  return { extensions: { add: names.map((name) => ({ name })) }, instructions: null };
+/** Sends a message to one of the manager's workers. Its answer comes to the manager as input. */
+export async function sendWorker(api: ToolExecutionApi, id: string, text: string, context: Context): Promise<void> {
+  const worker = await findWorker(api, api.conversationId, id, context);
+  await api.commit(async (tx) => {
+    const stored = (await tx.doc(Workers, api.conversationId)).workers.find((known) => known.id === id);
+    if (stored) stored.brief = briefOf(text);
+    await tx.createTask(Reporter, { worker, text }, background(api.conversationId));
+  }, context);
 }
 
-/**
- * The sessions a room's manager runs: each is a worker's conversation, owned by an anchor in the manager's tree, and
- * every message the manager sends one goes through a reporter, which brings the answer back.
- */
-export class Sessions {
-  constructor(
-    private readonly harness: Harness,
-    private readonly reporter: Reporter,
-    private readonly config: () => Config,
-  ) {}
+/** A manager's workers, in the order it created them. */
+export async function listWorkers(reader: Pick<Harness, "snapshot">, manager: ConversationId, context: Context) {
+  const doc = await reader.snapshot(Workers, manager, context);
+  return Promise.all(
+    (doc?.workers ?? []).map(async (worker) => ({
+      id: worker.id,
+      conversationId: worker.conversationId,
+      ...(worker.brief && { brief: worker.brief }),
+      working: await isWorking(reader, worker, context),
+    })),
+  );
+}
 
-  /**
-   * Starts a session of `worker` in the room and gives it the manager's first message; the session's answer comes back
-   * to the manager. The session and its reporter are one commit.
-   */
-  async create(room: Room, worker: string, text: string, images: string[]): Promise<Session> {
-    const { workers } = this.config();
-    const definition = workers.find((known) => known.name === worker);
-    if (!definition)
-      throw new BoardError(`No worker "${worker}". Workers: ${workers.map((a) => a.name).join(", ") || "none"}.`);
-    await this.checkImages(room, images);
-    return this.harness.commit(async (tx) => {
-      const state = await tx.doc(StateDoc);
-      const number = Math.max(0, ...state.sessions.filter((s) => s.room === room.id).map((s) => s.number)) + 1;
-      // Owned by an anchor, a background task of the manager's conversation, as Pi's background subagents are: the
-      // manager's own runs never wait for it, and stopping the room reaches it.
-      const anchor = await tx.createTask(Anchor, null, {
-        ownership: { kind: "conversation" },
-        conversationId: room.conversation,
-        background: true,
-      });
-      const conversation = await workerConversation(tx, definition, [], { kind: "task", taskId: anchor });
-      const session: Session = { room: room.id, number, worker, conversation, startedAt: Date.now() };
-      state.sessions.push(session);
-      await this.brief(tx, state, { room: room.id, session: number, text, images, followUp: false });
-      return copy(session);
-    }, context);
-  }
+/** Aborts a worker's current work. It stays in the room, and takes new messages. */
+export async function stopWorker(api: ToolExecutionApi, id: string, context: Context): Promise<void> {
+  const worker = await findWorker(api, api.conversationId, id, context);
+  const conversation = await api.conversation(worker.conversationId, context);
+  await conversation?.abort(context);
+}
 
-  /**
-   * Sends the manager's message to a session: it steers the session's run, or follows it with `followUp`, or starts
-   * one. A durable reporter delivers it and brings the answer back to the manager, once.
-   */
-  async message(room: Room, session: number, text: string, images: string[], followUp: boolean): Promise<void> {
-    await this.checkImages(room, images);
-    await this.harness.commit(
-      async (tx) => this.brief(tx, await tx.doc(StateDoc), { room: room.id, session, text, images, followUp }),
-      context,
-    );
-  }
+/** Continues an idle worker without a new message. Its answer comes to the manager as input. */
+export async function resumeWorker(api: ToolExecutionApi, id: string, context: Context): Promise<void> {
+  const worker = await findWorker(api, api.conversationId, id, context);
+  if (await isWorking(api, worker, context)) throw new Error(`${id} is working. Its answer will come to you.`);
+  await api.commit((tx) => tx.createTask(Reporter, { worker }, background(api.conversationId)), context);
+}
 
-  /** Records the brief on the session and starts its reporter: a background task of the manager's conversation. */
-  private async brief(tx: Tx, state: State, brief: Brief): Promise<void> {
-    const { room, session } = findSession(state, brief.room, brief.session);
-    session.brief = { text: brief.text.trim().split("\n")[0] ?? "", at: Date.now() };
-    room.activeAt = Date.now();
-    await tx.createTask(this.reporter, brief, {
-      ownership: { kind: "conversation" },
-      conversationId: room.conversation,
-      background: true,
-    });
-  }
+/** How a manager's workers' tasks are owned: by its conversation, outside its own run. */
+function background(manager: ConversationId) {
+  return { ownership: { kind: "conversation" }, conversationId: manager, background: true } as const;
+}
 
-  /** Refuses references to images this room doesn't have, before anything is sent. */
-  private async checkImages(room: Room, refs: string[]): Promise<void> {
-    if (!refs.length) return;
-    const conversations = roomConversations(await readState(this.harness), room);
-    await this.harness.commit((tx) => findImages(tx, conversations, refs), context);
-  }
+/** One of a manager's workers, by id. */
+export async function findWorker(
+  reader: Pick<Harness, "snapshot">,
+  manager: ConversationId,
+  id: string,
+  context: Context,
+): Promise<WorkerRef> {
+  const doc = await reader.snapshot(Workers, manager, context);
+  const worker = doc?.workers.find((known) => known.id === id);
+  if (!worker) throw new Error(`No worker "${id}".`);
+  return worker;
+}
+
+/** Whether the worker has a run: from an input until its final answer. */
+async function isWorking(reader: Pick<Harness, "snapshot">, worker: WorkerRef, context: Context): Promise<boolean> {
+  return (await reader.snapshot(LiveDoc, worker.conversationId, context))?.run !== undefined;
 }
