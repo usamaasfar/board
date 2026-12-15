@@ -13,10 +13,20 @@ import { boardPaths } from "../config/paths.ts";
 import { Auth } from "../integrations/auth.ts";
 import { loadModels, modelProblems } from "../integrations/models.ts";
 import { mcpHandler } from "../mcp/server.ts";
+import { type Author, authorNote } from "../shared/author.ts";
 import { detail, ndjson } from "./streams.ts";
 
 /** What `GET /board` answers: who this process is, so a caller knows it reached the Board it meant. */
-export type Health = { name: string; file: string; pid: number; port: number; ready: boolean };
+/** `author`: who rooms' commits are by, and whether that's the developer's Git identity; known once the Board is ready. */
+export type Health = {
+  name: string;
+  file: string;
+  cwd: string;
+  pid: number;
+  port: number;
+  ready: boolean;
+  author?: Author;
+};
 
 /**
  * Takes the Board's lock for as long as this process lives, or says another process has it. The lock is an exclusive
@@ -55,7 +65,15 @@ export async function serve(path: string, port: number): Promise<void> {
   let board: Board | undefined;
   let stopping = false;
   const mcp = mcpHandler(() => (stopping ? undefined : board));
-  const health = (): Health => ({ name: config.name, file: config.file, pid: process.pid, port, ready: !!board });
+  const health = (): Health => ({
+    name: config.name,
+    file: config.file,
+    cwd: config.cwd,
+    pid: process.pid,
+    port,
+    ready: !!board,
+    ...(board && { author: board.author }),
+  });
 
   const http = Bun.serve({
     hostname: "127.0.0.1",
@@ -129,6 +147,7 @@ export async function serve(path: string, port: number): Promise<void> {
   }
   try {
     board = await openBoard(config, paths, models, auth);
+    if (!board.author.fromGit) console.error(`Room commits: ${authorNote(board.author, config.cwd)}`);
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
     await shutdown(1);

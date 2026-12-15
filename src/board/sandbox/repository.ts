@@ -4,6 +4,12 @@ export function checkBranch(name: string): string {
   return name;
 }
 
+/** Who commits are by. */
+export type Identity = { name: string; email: string };
+
+/** Who a room's commits are by when the developer's Git has no name or email. */
+export const BOARD_IDENTITY: Identity = { name: "Board", email: "board@localhost" };
+
 /** The developer's repository. Git runs on it here, on the host, with none of the Board's credentials. */
 export class Repository {
   constructor(private readonly directory: string) {}
@@ -18,10 +24,18 @@ export class Repository {
     await this.git("fetch", bundle, `${ref}:refs/heads/${branch}`);
   }
 
+  /** The developer's commit identity, as their own commits here use it: the repository's config, then the global one. */
+  async identity(): Promise<Identity | undefined> {
+    const read = (key: string) => this.git("config", "--get", key).catch(() => "");
+    const [name, email] = await Promise.all([read("user.name"), read("user.email")]);
+    return name && email ? { name, email } : undefined;
+  }
+
   private async git(...args: string[]): Promise<string> {
     const git = Bun.spawn(["git", ...args], {
       cwd: this.directory,
-      env: { PATH: Bun.env.PATH, GIT_TERMINAL_PROMPT: "0" },
+      // HOME lets Git read the developer's global config for their identity; it carries no credentials.
+      env: { PATH: Bun.env.PATH, HOME: Bun.env.HOME, GIT_TERMINAL_PROMPT: "0" },
       stdout: "pipe",
       stderr: "pipe",
     });

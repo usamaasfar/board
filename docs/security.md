@@ -14,6 +14,8 @@ Coding tools and sandbox setup run in a microVM with the room’s clone mounted.
 
 Board runs clone-side Git inside the VM rather than trusting the clone’s configuration on the host. [Transfers](guides/reviewing-and-merging.md) use local branches and Git bundles. Review files, build scripts, and dependencies before running transferred code on your machine.
 
+When it starts, Board reads your Git `user.name` and `user.email` for the repository, and writes them into each room's clone, so room commits are authored as you. Board doesn't copy any other Git settings into the VM, and room commits are unsigned by default. Without a Git identity, rooms commit as `Board <board@localhost>`.
+
 Isolation is not a guarantee that project code is safe or that a VM is offline. Choose trusted images and review `setup` commands.
 
 ## Models, services, and cost
