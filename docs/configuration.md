@@ -85,7 +85,7 @@ Use `board login acme` for sign-ins. Model API keys can also come from the envir
 
 Omit `sandbox` to use `node:24` with 2 CPUs, 2GiB of memory, 8GiB of disk, and no setup command. If you supply the section, include `image`. Put `cpus`, `memory`, and `disk` under `sandbox.resources`; `image` and `setup` stay directly under `sandbox`. Specify `cpus` as a positive integer and sizes in whole `MiB` or `GiB`. Omitted resource fields use the defaults above.
 
-Existing configurations with `cpus`, `memory`, or `disk` directly under `sandbox` still work. Use either that form or `resources`, not both in the same configuration.
+Existing configurations with `cpus`, `memory`, or `disk` directly under `sandbox` still work. Use either that form or `resources`, not both in the same configuration. The current VM backend applies `cpus` and `memory` but does not use the configured `disk` size.
 
 Board runs `setup` in the clone on first use, not every time the VM wakes. Use it to install project dependencies. The image needs a shell and Git, or a setup command that installs Git. The host’s Git 2.41 minimum does not apply inside the VM.
 

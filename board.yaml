@@ -59,11 +59,12 @@ statuses: # in order; new tasks start in the first
 sandbox: # every room gets one: a clone of the repo on board/room-<n>
   image: node:24
   setup: npm i -g bun@1.4.5 && bun install --frozen-lockfile
-  cpus: 4
-  memory: 4GiB
-  disk: 16GiB
+  resources:
+    cpus: 4
+    memory: 4GiB
+    disk: 16GiB
 
-mcp: # servers workers can use; sign-in happens on `board open`
+mcp: # servers workers can use; sign in with `board login`
   context7:
     url: https://mcp.context7.com/mcp/oauth
   exa:
