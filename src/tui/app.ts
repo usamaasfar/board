@@ -230,7 +230,7 @@ export class App implements Component {
       }
       const folder = value as SandboxPath | undefined;
       if (open) return [sandboxFile(room, open, folder, unavailable, this.scroll, focused)];
-      return [sandboxList(room, dir, folderEntries(folder), item, this.focus === "files")];
+      return [sandboxList(room, dir, folder, item, this.focus === "files")];
     }
     const transcript = followed?.value as Transcript | undefined;
     const opened = this.people(room).find((session) => session.key === this.opened);

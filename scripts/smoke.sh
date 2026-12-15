@@ -12,6 +12,9 @@ trap '"$board" stop smoke >/dev/null 2>&1 || true; rm -rf "$scratch"' EXIT
 
 "$board" version
 
+# The daemon a room's VM runs its tools with: pi-env looks for it beside the binary, not in a package.
+ls "$(dirname "$board")"/runtime/pi-env/bin/pi-env-linux-*/pi-env >/dev/null || { echo "No pi-env daemon in runtime/"; exit 1; }
+
 mkdir "$scratch/repo"
 cd "$scratch/repo"
 git init -q

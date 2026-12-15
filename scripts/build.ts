@@ -1,17 +1,18 @@
 /**
  * Builds a release of board for one platform: `dist/board-<platform>.tar.gz`, with `board` (this code and Bun in one
  * binary) and `runtime/`, microsandbox's native addon, `bin/msb` and `lib/libkrunfw`, as its platform package lays them
- * out. `bun scripts/build.ts [darwin-arm64|linux-x64|linux-arm64]`, this machine's by default. The version is
+ * out, and `pi-env/`, the pi-env daemon that runs a room's tools inside its Linux VM. `bun scripts/build.ts [darwin-arm64|linux-x64|linux-arm64]`, this machine's by default. The version is
  * `package.json`'s: the release job sets it from the tag first.
  */
 import { cp, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { $, type BunPlugin } from "bun";
 
+// A VM has its host's architecture: `daemon` is the pi-env build it runs.
 const PLATFORMS = {
-  "darwin-arm64": { bun: "bun-darwin-arm64", microsandbox: "darwin-arm64" },
-  "linux-x64": { bun: "bun-linux-x64", microsandbox: "linux-x64-gnu" },
-  "linux-arm64": { bun: "bun-linux-arm64", microsandbox: "linux-arm64-gnu" },
+  "darwin-arm64": { bun: "bun-darwin-arm64", microsandbox: "darwin-arm64", daemon: "pi-env-linux-arm64" },
+  "linux-x64": { bun: "bun-linux-x64", microsandbox: "linux-x64-gnu", daemon: "pi-env-linux-x64" },
+  "linux-arm64": { bun: "bun-linux-arm64", microsandbox: "linux-arm64-gnu", daemon: "pi-env-linux-arm64" },
 } as const;
 type Platform = keyof typeof PLATFORMS;
 
@@ -39,10 +40,14 @@ else {
   await rm(join(out, "runtime.tgz"));
 }
 
+// pi-env ships its daemons in its package; a compiled binary has no package, so the VM's goes beside it.
+const daemon = join("bin", target.daemon, "pi-env");
+await cp(join(root, "node_modules/@earendil-works/pi-env", daemon), join(runtime, "pi-env", daemon));
+
 /**
- * Two lines in microsandbox find files in `node_modules`, which a compiled binary has none of: its SDK version, read
- * from its `package.json`, and its native addon and `msb`, found in its platform package. Both point at `runtime/`
- * beside the binary instead.
+ * Three places find files in `node_modules`, which a compiled binary has none of: microsandbox's SDK version, read
+ * from its `package.json`, and its native addon and `msb`, found in its platform package; and pi-env's daemons, found
+ * in its package. All point at `runtime/` beside the binary instead.
  */
 const runtimeBeside: BunPlugin = {
   name: "microsandbox-runtime",
@@ -64,6 +69,11 @@ const runtimeBeside: BunPlugin = {
       `const runtime = require("node:path").join(require("node:path").dirname(process.execPath), "runtime");
   const native = require(require("node:path").join(runtime, ${JSON.stringify(`microsandbox.${target.microsandbox}.node`)}));
   const path = require("node:path").join(runtime, "bin", "msb");`,
+    );
+    patch(
+      /@earendil-works\/pi-env\/dist\/ssh\.js$/,
+      'const packageRoot = fileURLToPath(new URL("..", import.meta.url));',
+      'const packageRoot = join(dirname(process.execPath), "runtime", "pi-env");',
     );
   },
 };
