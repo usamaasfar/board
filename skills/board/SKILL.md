@@ -63,7 +63,7 @@ Answer the manager yourself when the developer's intent already settles the ques
 
 **Rooms hold the working conversation.** Give decisions to the manager, not just to this chat. Use `room_rename` when the title no longer describes the work.
 
-**Tasks track promises.** Use `task_list` and `task_read` before creating a duplicate. Use `task_create` for work worth tracking beyond the current exchange. Mention the task ID in each relevant brief; a task doesn't assign work or belong to one room. Only you change tasks. Use `task_update` with a configured status that reflects reality. Mark finished work complete rather than deleting it. Reserve `task_delete` for commitments that should be removed.
+**Tasks track promises.** `task_list` lists tasks newest first, optionally filtered by status. Use it and `task_read` to avoid duplicates. Use `task_create` for work worth tracking beyond the current exchange. Mention the task ID in each relevant brief; a task doesn't assign work or belong to one room. Only you change tasks. Use `task_update` with a configured status that reflects reality. Mark finished work complete rather than deleting it. Reserve `task_delete` for commitments that should be removed.
 
 **Pages keep what another room will need.** Find prior decisions with `page_search` or browse with `page_list`. Read the page before editing. Use `page_write` with the full Markdown `content` and the opaque edit token from `page_read` when replacing an existing page. On conflict, reread and reconcile. Pages retain only their current text; `page_delete` removes the page.
 

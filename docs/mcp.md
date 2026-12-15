@@ -38,7 +38,7 @@ Use string IDs like `"t-3"`. Titles, descriptions and status names are strings. 
 
 | Tool                                               | Result                                                            |
 | -------------------------------------------------- | ----------------------------------------------------------------- |
-| `task_list(status?)`                               | Lists tasks, optionally filtered by status name.                  |
+| `task_list(status?)`                               | Lists tasks newest first, optionally filtered by status name.     |
 | `task_read(task)`                                  | Reads the full commitment.                                        |
 | `task_create(title, description?)`                 | Creates a task in the first configured status.                    |
 | `task_update(task, title?, description?, status?)` | Changes supplied fields. Use a configured status name.            |

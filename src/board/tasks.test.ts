@@ -14,11 +14,11 @@ describe("Tasks", () => {
   afterEach(() => db.close());
 
   describe("list", () => {
-    test("returns tasks in ID order", () => {
-      const first = tasks.create("Review changes", "triage");
-      const second = tasks.create("Run tests", "ready");
+    test("returns tasks newest first by numeric ID, with or without a status filter", () => {
+      const created = Array.from({ length: 14 }, (_, i) => tasks.create(`Task ${i + 1}`, i < 3 ? "triage" : "ready"));
 
-      expect(tasks.list()).toEqual([first, second]);
+      expect(tasks.list()).toEqual(created.toReversed());
+      expect(tasks.list("ready")).toEqual(created.slice(3).toReversed());
     });
 
     test("filters by the exact status string", () => {
@@ -50,7 +50,7 @@ describe("Tasks", () => {
       const first = tasks.create("Fix login", "todo");
       const second = tasks.create("Write docs", "todo");
 
-      expect(tasks.search("  ")).toEqual([first, second]);
+      expect(tasks.search("  ")).toEqual([second, first]);
     });
   });
 

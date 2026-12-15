@@ -18,7 +18,7 @@ export function createWorkspaceExtension(tasks: Tasks, pages: Pages) {
     tools: [
       defineTool({
         name: "task_list",
-        description: "The coding agent's tasks, optionally only those in one status.",
+        description: "The coding agent's tasks, newest first, optionally filtered by status.",
         parameters: obj({ status: opt(str()) }),
         execute: async ({ status }) => text(taskLines(tasks.list(status))),
       }),
