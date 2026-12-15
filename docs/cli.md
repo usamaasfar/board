@@ -46,6 +46,20 @@ The Rooms list shows each room’s cost, including its manager and workers. The 
 
 Replace the name with `--all` to target every running Board. To cancel a particular room’s work instead, use `room_stop` through MCP.
 
+## Find models
+
+```sh
+board models
+board models anthropic
+board models sonnet --board acme
+```
+
+`board models [provider or filter] [--board <name>]` lists providers and their model counts, signed-in providers first. An exact provider ID lists that provider’s models; otherwise the filter matches provider IDs, `provider/model` IDs, and model names without regard to case. Copy the exact `provider/model` ID and pick a supported thinking level for [your configuration](configuration.md#manager-and-workers). Each model row shows the context window and base input/output prices in USD per million tokens.
+
+Without `--board`, only environment credentials count. With it, the command also reads that registered Board’s `auth.json`; the Board need not be running. Signed-in providers with account-specific catalogs are refreshed. If a refresh fails, the provider’s row says so and shows the last known catalog, if any.
+
+Start and reload reject unknown model IDs and unsupported thinking levels and tell you what to use instead.
+
 ## Sign-ins and versions
 
 - `board login [name]` signs a Board in to a provider or external MCP service. `board logout [name]` removes a sign-in. Omit the name to choose a Board. It need not be running.

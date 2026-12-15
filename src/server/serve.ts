@@ -11,7 +11,6 @@ import { type Board, openBoard } from "../board/board.ts";
 import { loadConfig, loadEnv } from "../config/load.ts";
 import { boardPaths } from "../config/paths.ts";
 import { Auth } from "../integrations/auth.ts";
-import { loadModels, modelProblems } from "../integrations/models.ts";
 import { mcpHandler } from "../mcp/server.ts";
 import { type Author, authorNote } from "../shared/author.ts";
 import { detail, ndjson } from "./streams.ts";
@@ -139,14 +138,8 @@ export async function serve(path: string, port: number): Promise<void> {
   await writeFile(paths.pid, String(process.pid));
 
   const auth = new Auth(paths.auth);
-  const models = loadModels(auth);
-  const problems = await modelProblems(models, [config.manager, ...config.workers]);
-  if (problems.length > 0) {
-    console.error(problems.join("\n"));
-    await shutdown(1);
-  }
   try {
-    board = await openBoard(config, paths, models, auth);
+    board = await openBoard(config, paths, auth);
     if (!board.author.fromGit) console.error(`Room commits: ${authorNote(board.author, config.cwd)}`);
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);

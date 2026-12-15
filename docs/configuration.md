@@ -48,14 +48,14 @@ Board, worker, status, skill, and MCP server names start with a lowercase letter
 
 Supply a `manager` and a `workers` mapping. Worker keys are role names the manager can select. A role describes what a worker is good at; it does not restrict tool permissions.
 
-| Field          | Meaning                                                                                                    |
-| -------------- | ---------------------------------------------------------------------------------------------------------- |
-| `model`        | Required `provider/model` identifier available to your account.                                            |
-| `thinking`     | Required. Use a level your model supports: `"off"`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`. |
-| `role`         | Required for workers. Optional for the manager, empty by default.                                          |
-| `instructions` | Inline string, or an ordered list of page paths read on each request. Defaults to an empty string.         |
-| `skills`       | Names of pages under `skills/` that the participant can load. Defaults to `[]`.                            |
-| `mcp`          | Names of outgoing MCP servers available to this participant. Defaults to `[]`.                             |
+| Field          | Meaning                                                                                                         |
+| -------------- | --------------------------------------------------------------------------------------------------------------- |
+| `model`        | Required `provider/model` identifier. Find exact IDs with [`board models`](cli.md#find-models).                 |
+| `thinking`     | Required. Find supported levels (`off` through `max`) for your model with [`board models`](cli.md#find-models). |
+| `role`         | Required for workers. Optional for the manager, empty by default.                                               |
+| `instructions` | Inline string, or an ordered list of page paths read on each request. Defaults to an empty string.              |
+| `skills`       | Names of pages under `skills/` that the participant can load. Defaults to `[]`.                                 |
+| `mcp`          | Names of outgoing MCP servers available to this participant. Defaults to `[]`.                                  |
 
 All participants can read every shared page; only your coding agent writes them. Unknown fields are errors.
 
@@ -103,6 +103,8 @@ Run `board reload acme`. Sign in to new providers or services first. A failed re
 | Model and thinking level                       | New rooms for managers, new sessions for workers |
 | Removed worker definition                      | No new sessions; existing ones keep running      |
 | Sandbox settings                               | Next VM; an existing clone does not rerun setup  |
+
+Reload does not change the model IDs of existing sessions. If a provider removes a model from your account, sessions that still use it may no longer be able to run.
 
 `name` and `cwd` cannot change through reload. Neither can who rooms commit as: Board reads your Git `user.name` and `user.email` when it starts, so run `board restart` after changing them. Treat a new name as a different Board, not a way to migrate history. Avoid pointing an existing Board at an unrelated repository.
 

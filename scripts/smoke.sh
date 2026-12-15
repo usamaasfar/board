@@ -18,7 +18,7 @@ ls "$(dirname "$board")"/runtime/pi-env/bin/pi-env-linux-*/pi-env >/dev/null || 
 mkdir "$scratch/repo"
 cd "$scratch/repo"
 git init -q
-printf 'name: smoke\nmanager:\n  model: anthropic/claude-sonnet-5-5\n  thinking: off\nworkers: {}\n' >board.yaml
+printf 'name: smoke\nmanager:\n  model: anthropic/claude-sonnet-5-5\n  thinking: low\nworkers: {}\n' >board.yaml
 git add board.yaml
 git -c user.name=smoke -c user.email=smoke@localhost commit -qm smoke
 

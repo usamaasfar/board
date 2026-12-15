@@ -2,7 +2,7 @@ import * as z from "zod";
 import { PAGE_PATH } from "../shared/pages.ts";
 import type { Status } from "../shared/tasks.ts";
 
-const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
 /** The manager, or a worker from `board.yaml`. */
 export type Worker = {
