@@ -4,15 +4,17 @@ Use a page when knowing something today should change how another room works tom
 
 ## Turn a finding into a reusable procedure
 
-After a startup investigation, ask the manager for the procedure, then write it as `benchmarks/cold-start` yourself. A useful page names the environment, the exact measurement command, what counts as a cold run, and why the team chose that method. Include the baseline revision so a future reader can reproduce it.
+After a startup investigation, have your coding agent ask the manager for the procedure and save it as `benchmarks/cold-start`. A useful page names the environment, the exact measurement command, what counts as a cold run, and why the team chose that method. Include the baseline revision so a future reader can reproduce it.
 
 Use lowercase letters, digits, and hyphens in each path segment. Start each segment with a letter or digit and separate segments with `/`. Folders are implicit. A page is stored in Board, not as a Markdown file in Git. Markdown links stay ordinary Markdown.
 
-## Update without overwriting another room
+## Update without overwriting newer edits
 
-1. Use `page_search` or `page_list` to find an existing page.
-2. Read it with `page_read`. Keep the returned edit token.
-3. Send the complete revised Markdown to `page_write` with that token. If another writer got there first, reread and reconcile the changes.
+Your coding agent updates an existing page in three steps:
+
+1. Find it with `page_search` or `page_list`.
+2. Read it with `page_read` and keep the returned edit token.
+3. Send the complete revised Markdown to `page_write` with that token. If the page has changed since the read, reread it and reconcile the changes.
 
 Pages retain only their current text; deleting a page removes it. Writing the same path again creates a new page. Never put secrets in pages.
 

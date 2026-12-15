@@ -6,11 +6,11 @@ Multi-agent orchestration for coding agents.
 
 Board runs on your machine. Your coding agent connects over MCP and hands work to **rooms**. Each room has a manager that decides how to get the job done, starts workers in an isolated clone and microVM of your repository, and reports back.
 
-The work doesn't depend on the conversation that started it. Close the terminal, and the next session, or a different coding agent, picks up from the Board: open rooms, tracked tasks, and the pages earlier rooms wrote down.
+The work doesn't depend on the conversation that started it. Close the terminal, and the next session, or a different coding agent, picks up from the Board: open rooms and the tasks and pages your coding agent kept.
 
 - **Rooms** run in parallel, each on its own branch. Your checkout is untouched until you push or pull.
 - **Tasks** track what your coding agent has committed to.
-- **Pages** keep what one room learned for the next.
+- **Pages** preserve what your coding agent records for future rooms.
 - **Sandboxes** keep coding tools in a VM. Models, credentials and pages stay in the Board process.
 
 ## Install
