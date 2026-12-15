@@ -1,4 +1,12 @@
-import { type Component, type KeyId, matchesKey, type TUI, truncateToWidth } from "@earendil-works/pi-tui";
+import {
+  type Component,
+  type KeyId,
+  matchesKey,
+  type TUI,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
+  truncateToWidth,
+} from "@earendil-works/pi-tui";
 import { tilde } from "../config/paths.ts";
 import type { BoardView, RoomView, SessionView } from "../shared/overview.ts";
 import { type PageContent, type PageNode, pageNode, pagesUnder } from "../shared/pages.ts";
@@ -6,6 +14,7 @@ import type { FileDiff, SandboxPath } from "../shared/sandbox.ts";
 import type { Transcript } from "../shared/transcript.ts";
 import { type Board, Connection, type Detail, type Followed } from "./connection.ts";
 import { type Column, renderFrame, type Scroll, scrollBy, scrollEnd, scrollTop } from "./frame.ts";
+import { ListViewport } from "./list-viewport.ts";
 import { SPINNER_INTERVAL_MS } from "./style.ts";
 import { clamp } from "./text.ts";
 import { theme } from "./theme.ts";
@@ -64,7 +73,12 @@ export class App implements Component {
   private expanded = false;
   /** The detail's scrolling part. */
   private scroll: Scroll = scrollEnd();
+  private readonly sidebarViewport = new ListViewport();
+  private readonly listViewport = new ListViewport();
+  private readonly workersViewport = new ListViewport();
+  private readonly filesViewport = new ListViewport();
   private readonly connection: Connection;
+  private wheelRegions: { x: number; y: number; width: number; rows: number; wheel: (step: number) => void }[] = [];
   private ticker?: ReturnType<typeof setInterval>;
 
   constructor(
@@ -94,6 +108,7 @@ export class App implements Component {
   invalidate(): void {}
 
   render(width: number): string[] {
+    this.wheelRegions = [];
     if (this.connection.disconnected)
       return [truncateToWidth(`Disconnected from ${this.target.name}. Reconnecting… (q to quit)`, width)];
     const board = this.board;
@@ -101,21 +116,42 @@ export class App implements Component {
     if (!board || !section) return [];
     // Each column's interior: the box takes 4 columns, each divider 3.
     const left = Math.floor((width - 4) / 2);
-    const sidebarWidth = Math.floor(left * 0.4) - 2;
-    const listWidth = left - sidebarWidth - 3;
-    const sidebar = sidebarColumn(board, sections(board), this.section, this.focus === "sidebar", sidebarWidth);
+    const sidebarWidth = Math.max(0, Math.floor(left * 0.4) - 2);
+    const listWidth = Math.max(0, left - sidebarWidth - 3);
+    const sidebar = sidebarColumn(
+      board,
+      sections(board),
+      this.section,
+      this.focus === "sidebar",
+      sidebarWidth,
+      this.sidebarViewport,
+    );
     // A room has no list: its conversation takes the list's place too.
-    const [list, detail] = this.columns(board, section);
+    const [first, detail] = this.columns(board, section);
+    if (!first) return [];
+    const viewport = this.files ? this.filesViewport : this.listViewport;
+    const panel = "render" in first ? { ...first, viewport } : first;
     const frame = renderFrame(
-      detail ? [sidebar, { ...list, width: listWidth } as Column, detail] : [sidebar, list as Column],
+      detail ? [sidebar, { ...panel, width: listWidth }, detail] : [sidebar, panel],
       width,
       this.tui.terminal.rows - 1,
       {
         title: `${theme.strong(`${board.name.charAt(0).toUpperCase()}${board.name.slice(1)}`)} ${theme.dim("·")} ${theme.muted(tilde(board.cwd))}`,
         dropFirst: this.focus !== "sidebar",
+        registerWheel: (x, y, width, rows, wheel) => this.wheelRegions.push({ x, y, width, rows, wheel }),
       },
     );
     return [...frame, ` ${this.keys(section)}`].map((line) => truncateToWidth(line, width, ""));
+  }
+
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (event.type !== "wheel" || !event.wheelDelta) return undefined;
+    const region = this.wheelRegions.find(
+      ({ x, y, width, rows }) => event.x >= x && event.x < x + width && event.y >= y && event.y < y + rows,
+    );
+    if (!region) return undefined;
+    region.wheel(event.wheelDelta);
+    return { handled: true, render: true };
   }
 
   handleInput(data: string): void {
@@ -126,6 +162,7 @@ export class App implements Component {
     }
     if (!this.board) return;
 
+    const before = this.focus;
     if (is("up", "k")) this.move(-1);
     else if (is("down", "j")) this.move(1);
     else if (is("right", "l", "enter")) this.forward();
@@ -139,6 +176,11 @@ export class App implements Component {
       // The Workers list belongs to the manager's conversation: reaching it leaves an open session.
       if (this.focus === "workers" && this.opened) this.closeSession();
     } else return;
+    if (before !== this.focus) {
+      this.focusedList()?.follow();
+      // The focused and collapsed Workers lists have different rows.
+      if (before === "workers") this.workersViewport.follow();
+    }
     this.followSelected();
     this.tui.requestRender();
   }
@@ -230,7 +272,7 @@ export class App implements Component {
       }
       const folder = value as SandboxPath | undefined;
       if (open) return [sandboxFile(room, open, folder, unavailable, this.scroll, focused)];
-      return [sandboxList(room, dir, folder, item, this.focus === "files")];
+      return [sandboxList(room, dir, folder, item, this.focus === "files", this.filesViewport)];
     }
     const transcript = followed?.value as Transcript | undefined;
     const opened = this.people(room).find((session) => session.key === this.opened);
@@ -240,6 +282,7 @@ export class App implements Component {
         room,
         transcript,
         ...(this.focus === "workers" && { selected: this.worker }),
+        workers: this.workersViewport,
         unavailable,
         scroll: this.scroll,
         focused,
@@ -288,9 +331,24 @@ export class App implements Component {
 
   // ── navigation ─────────────────────────────────────────────────────────────
 
+  private focusedList(): ListViewport | undefined {
+    switch (this.focus) {
+      case "sidebar":
+        return this.sidebarViewport;
+      case "list":
+        return this.listViewport;
+      case "workers":
+        return this.workersViewport;
+      case "files":
+        return this.filesViewport;
+      case "detail":
+        return undefined;
+    }
+  }
+
   private move(step: number): void {
-    const kind = this.current()?.kind;
-    if (this.focus === "detail") scrollBy(this.scroll, step, kind === "room" || kind === "rooms" || kind === "worker");
+    this.focusedList()?.follow();
+    if (this.focus === "detail") scrollBy(this.scroll, step);
     else if (this.focus === "workers") this.worker = clamp(this.worker + step, this.roomWorkers().length);
     else if (this.focus === "files" && this.files?.changes !== undefined) {
       this.files.changes = clamp(this.files.changes + step, this.sandboxRoom()?.diff?.files.length ?? 0);
@@ -304,6 +362,7 @@ export class App implements Component {
       this.opened = undefined;
       this.files = undefined;
       this.inside = [];
+      this.listViewport.follow();
       this.resetDetail();
       this.followSelected();
     } else {
@@ -335,6 +394,7 @@ export class App implements Component {
     } else if (this.pageNodes()[this.item]?.below) {
       this.inside.push({ path: this.pageNodes()[this.item]?.path ?? "", item: this.item });
       this.item = 0;
+      this.listViewport.follow();
       this.resetDetail();
     } else if (this.hasDetail()) this.focus = "detail";
   }
@@ -349,6 +409,7 @@ export class App implements Component {
     else if (this.focus === "detail") this.focus = this.current()?.kind === "room" ? "sidebar" : "list";
     else if (this.focus === "list" && this.inside.length) {
       this.item = this.inside.pop()?.item ?? 0;
+      this.listViewport.follow();
       this.resetDetail();
     } else this.focus = "sidebar";
   }
@@ -406,6 +467,7 @@ export class App implements Component {
     this.opened = undefined;
     const room = this.sandboxRoom();
     this.files = this.files || !room ? undefined : { room: room.id, dir: "", item: 0, up: [] };
+    this.filesViewport.follow();
     this.focus = this.files ? "files" : this.current()?.kind === "sandboxes" ? "list" : "detail";
     this.resetDetail();
   }
@@ -426,6 +488,7 @@ export class App implements Component {
     if (!files) return;
     files.open = undefined;
     files.changes = files.changes === undefined ? 0 : undefined;
+    this.filesViewport.follow();
     this.focus = "files";
     this.scroll = scrollTop();
   }
@@ -441,6 +504,7 @@ export class App implements Component {
       files.up.push({ dir: files.dir, item: files.item });
       files.dir = path(row.name);
       files.item = 0;
+      this.filesViewport.follow();
       return;
     }
     this.focus = "detail";
@@ -463,6 +527,7 @@ export class App implements Component {
       return;
     }
     this.focus = "files";
+    this.filesViewport.follow();
   }
 
   /** The sessions of the workers a room's manager runs. */
@@ -480,8 +545,9 @@ export class App implements Component {
    * scrolled up.
    */
   private resetDetail(): void {
+    this.workersViewport.follow();
     const kind = this.current()?.kind;
-    this.scroll = kind === "room" || kind === "rooms" || kind === "worker" ? scrollEnd() : scrollTop();
+    this.scroll = !this.files && (kind === "room" || kind === "rooms" || kind === "worker") ? scrollEnd() : scrollTop();
   }
 
   // ── selection ──────────────────────────────────────────────────────────────

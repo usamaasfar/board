@@ -1,5 +1,9 @@
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import type { ListViewport } from "./list-viewport.ts";
 import { theme } from "./theme.ts";
+
+/** A scrollable span of rows within one rendered column. */
+type RegisterWheel = (start: number, rows: number, wheel: (step: number) => void) => void;
 
 /** A column of the frame: lines to show, or `rows` lines it lays out itself (`fill`), like the detail column. */
 export type Column =
@@ -9,16 +13,19 @@ export type Column =
       render(width: number): string[];
       /** The line to keep in view when the content is taller than the column, like the selected row. */
       scrollTo?: number;
+      viewport?: ListViewport;
       /** Lines pinned below the content when there is room for both. */
-      foot?(width: number): string[];
+      foot?: { render(width: number): string[]; flush?: boolean };
     }
-  | { width: number; fill(width: number, rows: number): string[] };
+  | { width: number; fill(width: number, rows: number, registerWheel: RegisterWheel): string[] };
 
 export interface FrameOptions {
   /** Laid over the top border, at its start. */
   title: string;
   /** Whether the first column may be dropped before the others on a narrow screen. */
   dropFirst: boolean;
+  /** Receives the actual rendered interior rectangles, in screen coordinates. */
+  registerWheel?: (x: number, y: number, width: number, rows: number, wheel: (step: number) => void) => void;
 }
 
 /**
@@ -31,20 +38,33 @@ const MIN_LAST = 30;
  * Columns side by side in one rounded box, with thin dividers between them. The title sits in the top border. Columns that don't fit are dropped: the first one when allowed, then from the right.
  */
 export function renderFrame(all: Column[], width: number, height: number, options: FrameOptions): string[] {
+  if (width < 4) return [];
   const columns = fitting(all, width, options.dropFirst);
   const fixed = sum(columns.slice(0, -1).map((column) => column.width + 3));
   const widths = columns.map((column, i) => (i === columns.length - 1 ? width - 4 - fixed : column.width));
   const rows = Math.max(0, height - 2);
-  const cells = columns.map((column, i) => visibleLines(column, widths[i] ?? 0, rows));
+  let x = 1;
+  const cells = columns.map((column, i) => {
+    const columnWidth = Math.max(0, widths[i] ?? 0);
+    const left = x;
+    x += columnWidth + 3;
+    return visibleLines(column, columnWidth, rows, (start, count, wheel) => {
+      const top = Math.max(0, start);
+      const bottom = Math.min(rows, start + count);
+      if (bottom > top) options.registerWheel?.(left, top + 1, columnWidth + 2, bottom - top, wheel);
+    });
+  });
 
   const rule = (join: string) => widths.map((w) => "─".repeat(w + 2)).join(join);
-  const body = Array.from(
-    { length: rows },
-    (_, row) =>
-      theme.line("│ ") +
-      cells.map((lines, i) => truncateToWidth(lines[row] ?? "", widths[i] ?? 0, "…", true)).join(theme.line(" │ ")) +
-      theme.line(" │"),
-  );
+  const border = theme.line("│");
+  const body = Array.from({ length: rows }, (_, row) => {
+    const inside = cells.map(({ lines, flushFrom }, i) => {
+      const line = lines[row] ?? "";
+      const w = widths[i] ?? 0;
+      return row >= flushFrom ? truncateToWidth(line, w + 2, "…", true) : ` ${truncateToWidth(line, w, "…", true)} `;
+    });
+    return border + inside.join(border) + border;
+  });
   return [overlay(`╭${rule("┬")}╮`, ` ${options.title} `), ...body, theme.line(`╰${rule("┴")}╯`)];
 }
 
@@ -57,18 +77,24 @@ function fitting(all: Column[], width: number, dropFirst: boolean): Column[] {
   return columns;
 }
 
-function visibleLines(column: Column, width: number, rows: number): string[] {
-  if ("fill" in column) return column.fill(width, rows);
+function visibleLines(column: Column, width: number, rows: number, registerWheel: RegisterWheel) {
+  if ("fill" in column) return { lines: column.fill(width, rows, registerWheel), flushFrom: rows };
+  const { viewport, foot } = column;
+  const footer = foot?.render(foot.flush ? width + 2 : width) ?? [];
+  const pinned = footer.length < rows ? footer : [];
+  const bodyRows = rows - pinned.length;
   const lines = column.render(width);
   const at = column.scrollTo ?? 0;
-  const foot = column.foot?.(width);
-  if (!foot?.length || foot.length >= rows) return inView(lines, at, rows);
-  const body = inView(lines, at, rows - foot.length);
-  return [...body, ...Array<string>(rows - body.length - foot.length).fill(""), ...foot];
+  if (viewport) registerWheel(0, rows, viewport.wheel);
+  const body = viewport ? viewport.view(lines, at, bodyRows) : inView(lines, at, bodyRows);
+  return {
+    lines: [...body, ...Array<string>(bodyRows - body.length).fill(""), ...pinned],
+    flushFrom: foot?.flush ? bodyRows : rows,
+  };
 }
 
 /** `rows` of `lines`, starting where `line` is in view. */
-export function inView(lines: string[], line: number, rows: number): string[] {
+function inView(lines: string[], line: number, rows: number): string[] {
   const start = Math.max(0, Math.min(line - rows + 1, lines.length - rows));
   return lines.slice(start, start + rows);
 }
@@ -80,34 +106,40 @@ export function inView(lines: string[], line: number, rows: number): string[] {
 export interface Scroll {
   offset: number | "end";
   max: number;
+  follows: boolean;
 }
 
-export const scrollTop = (): Scroll => ({ offset: 0, max: 0 });
-export const scrollEnd = (): Scroll => ({ offset: "end", max: 0 });
+export const scrollTop = (): Scroll => ({ offset: 0, max: 0, follows: false });
+export const scrollEnd = (): Scroll => ({ offset: "end", max: 0, follows: true });
 
 /** Scrolls by `step` lines; one that followed the newest line follows it again once back at the bottom. */
-export function scrollBy(scroll: Scroll, step: number, follows: boolean): void {
-  const from = scroll.offset === "end" ? scroll.max : scroll.offset;
+export function scrollBy(scroll: Scroll, step: number): void {
+  const from = scroll.offset === "end" ? scroll.max : Math.min(scroll.offset, scroll.max);
   const to = Math.max(0, Math.min(scroll.max, from + step));
-  scroll.offset = follows && to === scroll.max ? "end" : to;
+  scroll.offset = scroll.follows && to === scroll.max ? "end" : to;
 }
 
 /** What a detail column shows: `head` stays at the top, `foot` on the bottom edge, and `body` scrolls between. */
 export interface Detail {
   head: string[];
   body: (width: number) => string[];
-  foot?: string[];
+  foot?: string[] | ((rows: number) => { lines: string[]; wheel: (step: number) => void });
 }
 
 /** The column on the right: `detail` laid out in the rows there are, its body scrolled to `scroll`. */
 export function detailColumn(scroll: Scroll, focused: boolean, detail: (width: number) => Detail | undefined): Column {
   return {
     width: 0,
-    fill: (width, rows) => {
+    fill: (width, rows, registerWheel) => {
       const shown = detail(width);
       if (!shown) return [];
-      const { head, body, foot = [] } = shown;
-      return [...head, ...scrollArea(body, width, rows - head.length - foot.length, scroll, focused), ...foot];
+      const { head, body, foot } = shown;
+      const pane = typeof foot === "function" ? foot(rows - head.length) : undefined;
+      const footer = pane?.lines ?? (Array.isArray(foot) ? foot : []);
+      const footStart = rows - footer.length;
+      if (pane) registerWheel(footStart, footer.length, pane.wheel);
+      registerWheel(0, pane ? footStart : rows, (step) => scrollBy(scroll, step));
+      return [...head, ...scrollArea(body, width, footStart - head.length, scroll, focused), ...footer];
     },
   };
 }
@@ -116,20 +148,27 @@ export function detailColumn(scroll: Scroll, focused: boolean, detail: (width: n
  * Exactly `rows` lines of `render`'s output, from where `scroll` is. When they don't all fit, the text narrows by two
  * columns for a scrollbar on the right: a thumb on a faint track, brighter while the area has focus.
  */
-export function scrollArea(
+function scrollArea(
   render: (width: number) => string[],
   width: number,
   rows: number,
   scroll: Scroll,
   focused: boolean,
 ): string[] {
-  if (rows <= 0) return [];
+  if (rows <= 0) {
+    scroll.max = 0;
+    return [];
+  }
   const all = render(width);
   if (all.length <= rows) {
     scroll.max = 0;
     return [...all, ...Array<string>(rows - all.length).fill("")];
   }
   // Design: the scrollbar only appears when the text overflows, and the text rewraps two columns narrower for it.
+  if (width <= 2) {
+    scroll.max = 0;
+    return all.slice(0, rows);
+  }
   const lines = render(width - 2);
   const max = Math.max(0, lines.length - rows);
   scroll.max = max;

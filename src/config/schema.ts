@@ -39,6 +39,31 @@ const Size = z
   .regex(/^\d+(MiB|GiB)$/, "Use MiB or GiB, like 2GiB")
   .transform((size) => Number.parseInt(size, 10) * (size.endsWith("GiB") ? 1024 : 1));
 
+const Resources = z.strictObject({
+  cpus: z.int().positive().optional(),
+  memory: Size.optional(),
+  disk: Size.optional(),
+});
+
+// Accept the old flat form at the file boundary; the runtime always gets the same template.
+const Sandbox = Resources.extend({
+  image: z.string().min(1),
+  setup: z.string().optional(),
+  resources: Resources.optional(),
+})
+  .refine(
+    ({ resources, cpus, memory, disk }) => !resources || [cpus, memory, disk].every((size) => size === undefined),
+    {
+      path: ["resources"],
+      message: "Use either resources or flat cpus, memory and disk, not both",
+    },
+  )
+  .transform(({ image, setup, resources, ...flat }): Template => {
+    const { cpus = 2, memory = 2048, disk = 8192 } = resources ?? flat;
+    return { image, setup, cpus, memory, disk };
+  })
+  .prefault({ image: "node:24" });
+
 const Hire = z.strictObject({
   model: z.string().regex(/^[^/]+\/.+$/, "Use provider/model, like anthropic/claude-opus-5-5"),
   thinking: z.enum(THINKING),
@@ -63,15 +88,7 @@ export const File = z.strictObject({
       }),
     )
     .optional(),
-  sandbox: z
-    .strictObject({
-      image: z.string().min(1),
-      setup: z.string().optional(),
-      cpus: z.int().positive().default(2),
-      memory: Size.prefault("2GiB"),
-      disk: Size.prefault("8GiB"),
-    })
-    .prefault({ image: "node:24" }),
+  sandbox: Sandbox,
   mcp: z.record(Name, z.strictObject({ url: z.url({ protocol: /^https?$/ }) })).default({}),
 });
 

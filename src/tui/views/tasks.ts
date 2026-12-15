@@ -1,6 +1,6 @@
 import { Markdown, truncateToWidth } from "@earendil-works/pi-tui";
 import type { StatusKind, Task } from "../../shared/tasks.ts";
-import { type Column, type Scroll, scrollArea } from "../frame.ts";
+import { type Column, detailColumn, type Scroll } from "../frame.ts";
 import { markdownTheme, statusGlyph, textStyles } from "../style.ts";
 import { ago, spread } from "../text.ts";
 import { theme } from "../theme.ts";
@@ -26,16 +26,14 @@ export interface TaskDetail {
 
 /** A task as a page: id and status, the title, the description scrolling, and its fields on the bottom edge. */
 export function taskDetail({ task, kind, scroll, focused }: TaskDetail): Column {
-  return {
-    width: 0,
-    fill: (width, rows) => {
-      if (!task) return [];
-      const head = header(task, kind, width, focused);
-      const foot = ["", ...fields(task, width)];
-      const description = (w: number) => ["", ...describe(task, w)];
-      return [...head, ...scrollArea(description, width, rows - head.length - foot.length, scroll, focused), ...foot];
-    },
-  };
+  return detailColumn(scroll, focused, (width) => {
+    if (!task) return undefined;
+    return {
+      head: header(task, kind, width, focused),
+      body: (w) => ["", ...describe(task, w)],
+      foot: ["", ...fields(task, width)],
+    };
+  });
 }
 
 /** `t-12 · ◐ working    2m`, then the title in bold. Both stay put while the task scrolls. */

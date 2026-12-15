@@ -8,10 +8,10 @@ Board runs on your machine. Your coding agent connects over MCP and hands work t
 
 The work doesn't depend on the conversation that started it. Close the terminal, and the next session, or a different coding agent, picks up from the Board: open rooms and the tasks and pages your coding agent kept.
 
-- **Rooms** run in parallel, each on its own branch, from the local default branch’s commit when the room was created. Use `sandbox_pull` to bring in work from another branch.
+- **Rooms** run in parallel, each on its own branch, from the local default branch’s commit when the room was created. Use `sandbox_import` to bring in work from another branch.
 - **Tasks** track what your coding agent has committed to.
 - **Pages** preserve what your coding agent records for future rooms.
-- **Sandboxes** keep coding tools in a VM. Models, credentials and pages stay in the Board process. Review the last reported changes with `sandbox_diff` without starting the VM; use `sandbox_push` to land accepted work.
+- **Sandboxes** keep coding tools in a VM. Models, credentials and pages stay in the Board process. Review the last reported changes with `sandbox_diff` without starting the VM; use `sandbox_export` to put accepted work on a local review branch.
 
 ## Install
 
@@ -23,7 +23,7 @@ curl -fsSL https://raw.githubusercontent.com/usamaasfar/board/main/install.sh | 
 
 ```sh
 board start .        # starts the Board for this repository and prints its MCP URL
-board                # watch it in the terminal
+board open           # watch it in the terminal
 ```
 
 Add the printed URL to your coding agent as an HTTP MCP server, then ask it to call `view`. [Get started](docs/getting-started.md) walks through a first room.

@@ -36,6 +36,7 @@ mcp:
 
 sandbox:
   image: node:24
-  cpus: 1
-  memory: 1GiB
-  disk: 4GiB
+  resources:
+    cpus: 1
+    memory: 1GiB
+    disk: 4GiB

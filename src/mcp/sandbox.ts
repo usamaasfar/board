@@ -33,29 +33,29 @@ export function sandboxTools(server: McpServer, answer: Answer) {
       }),
   );
   server.registerTool(
-    "sandbox_pull",
+    "sandbox_import",
     {
       description:
-        "Merge a repository branch into a room's sandbox. The room's manager is told how it went, in the room.",
+        "Import a local repository branch into a room by merging it in the sandbox. The room's manager is told how it went.",
       inputSchema: z.object({ room, branch: z.string().min(1) }),
     },
     ({ room: id, branch }) =>
       answer(async ({ rooms }) => {
         await rooms.pull(id, branch);
-        return `Pulling ${branch} into #${id}. Its manager will say how it went.`;
+        return `Importing ${branch} into #${id}. Its manager will say how it went.`;
       }),
   );
   server.registerTool(
-    "sandbox_push",
+    "sandbox_export",
     {
       description:
-        "Put a room's work on a repository branch, its own board/<board>/room-<n> by default. Git refuses anything but a fast-forward. The room's manager is told how it went.",
+        "Export a room's work to a local repository branch, its own board/<board>/room-<n> by default. Git refuses anything but a fast-forward. The room's manager is told how it went.",
       inputSchema: z.object({ room, branch: z.string().min(1).optional() }),
     },
     ({ room: id, branch }) =>
       answer(async ({ rooms }) => {
         await rooms.push(id, branch);
-        return `Pushing #${id}'s work${branch ? ` to ${branch}` : ""}. Its manager will say how it went.`;
+        return `Exporting #${id}'s work${branch ? ` to ${branch}` : ""}. Its manager will say how it went.`;
       }),
   );
 }

@@ -3,7 +3,7 @@ import { InMemoryModelsStore } from "@earendil-works/pi-ai";
 import { createRegistry, defineExtension } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import type { BoardPaths } from "../config/paths.ts";
-import type { Config } from "../config/schema.ts";
+import type { Config, Worker } from "../config/schema.ts";
 import type { Auth } from "../integrations/auth.ts";
 import { checkModels, loadModels, refreshModels, splitModel } from "../integrations/models.ts";
 import type { Author } from "../shared/author.ts";
@@ -28,6 +28,8 @@ import { Tasks } from "./tasks.ts";
 export type Board = Awaited<ReturnType<typeof openBoard>>;
 
 const HOUR = 60 * 60 * 1000;
+
+const modelSetting = ({ name, model, thinking }: Worker) => ({ name, model, thinking });
 
 /** Opens one Board's storage, installs what its conversations run with, and resumes unfinished work. */
 export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) {
@@ -149,6 +151,8 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
 
   const opened = stack.move();
   return {
+    /** The settings currently applied to new rooms and sessions. */
+    modelSettings: () => ({ manager: modelSetting(config.manager), workers: config.workers.map(modelSetting) }),
     rooms,
     tasks,
     pages,

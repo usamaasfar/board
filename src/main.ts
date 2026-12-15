@@ -7,9 +7,8 @@ import board from "./cli/index.ts";
 // for: register them as imports the build bundles in instead.
 registerBunOAuthFlows();
 
-// With no command, `board` shows the Board that runs.
 const args = process.argv.slice(2);
-if (args.length === 0) await (await import("./cli/commands/open.ts")).watch();
+if (args.length === 0) await runMain(board, { rawArgs: ["--help"] });
 else if (args.includes("--help") || args.includes("-h")) await runMain(board);
 else {
   // citty would print the whole error, with the source around it: in a compiled binary, a page of minified code.

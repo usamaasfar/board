@@ -2,7 +2,7 @@ import type { BoardView, RoomView, SessionView } from "../../shared/overview.ts"
 import { pageNode, pagesUnder } from "../../shared/pages.ts";
 import type { Status } from "../../shared/tasks.ts";
 import type { Column } from "../frame.ts";
-import { inView } from "../frame.ts";
+import type { ListViewport } from "../list-viewport.ts";
 import { icons, invert, spinner, statusGlyph } from "../style.ts";
 import { spread } from "../text.ts";
 import { theme } from "../theme.ts";
@@ -75,6 +75,7 @@ export function sidebarColumn(
   selected: number,
   focused: boolean,
   width: number,
+  viewport: ListViewport,
 ): Column {
   const top: string[] = [];
   // Design: Workers and Sandboxes sit at the bottom, a glance at what runs.
@@ -84,6 +85,7 @@ export function sidebarColumn(
     const lines = section.kind === "worker" || section.kind === "sandboxes" ? bottom : top;
     // Sandboxes: how many run out of how many there are.
     if (section.kind === "sandboxes") {
+      if (i === selected) selectedLine = top.length + 1 + bottom.length;
       const rooms = sandboxRooms(board);
       const running = rooms.filter((room) => room.sandbox === "running").length;
       const line = spread(theme.strong("Sandboxes"), theme.dim(`${running}/${rooms.length}`), width);
@@ -110,14 +112,16 @@ export function sidebarColumn(
     // The selected row is inverted only while the sidebar has focus.
     const marker = section.kind === "room" && count ? spinner() : i === selected ? "›" : " ";
     const line = spread(`${marker} ${name}`, count, width);
-    if (i === selected && lines === top) selectedLine = lines.length;
+    if (i === selected) selectedLine = lines === top ? lines.length : top.length + 1 + bottom.length;
     lines.push(i === selected && focused ? invert(line, width) : line);
   });
   return {
     width,
-    fill: (_, rows) => {
-      const shown = inView(top, selectedLine, rows - bottom.length - 1);
-      return [...shown, ...Array<string>(Math.max(0, rows - bottom.length - shown.length)).fill(""), ...bottom];
+    fill: (_, rows, registerWheel) => {
+      registerWheel(0, rows, viewport.wheel);
+      if (rows <= bottom.length + 1) return viewport.view([...top, "", ...bottom], selectedLine, rows);
+      const shown = viewport.view(top, selectedLine < top.length ? selectedLine : 0, rows - bottom.length - 1);
+      return [...shown, ...Array<string>(rows - bottom.length - shown.length).fill(""), ...bottom];
     },
   };
 }

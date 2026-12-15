@@ -25,6 +25,7 @@ export type Health = {
   port: number;
   ready: boolean;
   author?: Author;
+  settings?: ReturnType<Board["modelSettings"]>;
 };
 
 /**
@@ -71,7 +72,7 @@ export async function serve(path: string, port: number): Promise<void> {
     pid: process.pid,
     port,
     ready: !!board,
-    ...(board && { author: board.author }),
+    ...(board && { author: board.author, settings: board.modelSettings() }),
   });
 
   const http = Bun.serve({
