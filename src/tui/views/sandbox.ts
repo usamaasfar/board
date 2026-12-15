@@ -52,14 +52,18 @@ export function changesList(diff: Diff | undefined, selected: number, focused: b
   );
 }
 
-/** A folder of the room's sandbox, one row an entry: folders with how many files they hold, then files. */
+/**
+ * A folder of the room's sandbox, one row an entry: folders with how many files they hold, then files. Without
+ * entries, why: loading, empty, or the reason the server gives it can't be read yet.
+ */
 export function sandboxList(
   room: RoomView,
   dir: string,
-  entries: FileEntry[],
+  folder: SandboxPath | undefined,
   selected: number,
   focused: boolean,
 ): Column {
+  const entries = folderEntries(folder);
   return {
     width: 0,
     fill: (width, height) => {
@@ -82,10 +86,15 @@ export function sandboxList(
         const line = `${i === selected ? "›" : " "} ${entryText(entry, width - 2)}`;
         lines.push(i === selected && focused ? invert(line, width) : line);
       });
-      if (!entries.length) lines.push(theme.dim(room.sandbox === "none" ? "  No sandbox." : "  Empty."));
+      if (!entries.length) lines.push(theme.dim(`  ${emptyFolder(folder)}`));
       return [...head, ...inView(lines, at, height - head.length)];
     },
   };
+}
+
+function emptyFolder(folder: SandboxPath | undefined): string {
+  if (folder === undefined) return "Loading…";
+  return folder.kind === "missing" ? folder.reason : "Empty.";
 }
 
 function entryText(row: FileEntry, width: number): string {
