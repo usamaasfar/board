@@ -85,6 +85,7 @@ export class Board {
       {
         models,
         registry,
+        identity: { attribution: { name: "Board", url: "https://github.com/usamaasfar/board" } },
         // Every conversation runs with these; `workerConversation` adds a manager's, a worker's skills and MCP servers.
         // Board's own extension is named here and installed below, before scheduling resumes.
         settings: { extensions: [coding, fit, { name: WORKSPACE }] },
