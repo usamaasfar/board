@@ -330,8 +330,9 @@ remains untested.
 ## Releases
 
 Releases come from Git tags. The tag is the version.
-`release.yml` builds every platform, runs each build on its own
-platform with `scripts/smoke.sh`, and publishes only if all pass.
+`release.yml` builds every platform. Pre-release tags (containing
+`-`) skip smoke tests. Stable tags publish only after every build
+passes `scripts/smoke.sh` on its own platform, including macOS.
 Users install through `install.sh`.
 
 Release an alpha (`v0.1.0-alpha.3`) first, test it on a real
