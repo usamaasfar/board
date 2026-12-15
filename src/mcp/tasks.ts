@@ -1,9 +1,9 @@
 import type { McpServer } from "@modelcontextprotocol/server";
-import * as z from "zod/v4";
-import { ago, taskCard, taskLines } from "../board/format.ts";
+import * as z from "zod";
+import { taskCard, taskLines } from "./format.ts";
 import type { Answer } from "./server.ts";
 
-const TaskId = z.string().describe("t-3");
+const task = z.string().describe("A task's id: t-3.");
 
 /** The coding agent's commitments: only it creates, edits, moves and deletes them. */
 export function taskTools(server: McpServer, answer: Answer) {
@@ -13,45 +13,51 @@ export function taskTools(server: McpServer, answer: Answer) {
       description: "The Board's tasks, or those in one status.",
       inputSchema: z.object({ status: z.string().optional() }),
     },
-    ({ status }) =>
-      answer(async ({ tasks }) => {
-        const statuses = tasks.statuses().map((s) => s.name);
-        return `${taskLines(await tasks.list(status))}\nStatuses: ${statuses.join(", ")}.`;
-      }),
+    ({ status }) => answer(({ tasks }) => taskLines(tasks.list(status))),
+  );
+  server.registerTool(
+    "task_search",
+    {
+      description: "Tasks whose id, title or description contain every word of the query.",
+      inputSchema: z.object({ query: z.string() }),
+    },
+    ({ query }) => answer(({ tasks }) => taskLines(tasks.search(query))),
   );
   server.registerTool(
     "task_read",
-    { description: "A task in full.", inputSchema: z.object({ task: TaskId }) },
-    ({ task }) =>
-      answer(async ({ tasks }) => {
-        const found = await tasks.read(task);
-        return `${taskCard(found)}\n\nCreated ${ago(found.createdAt)}, updated ${ago(found.updatedAt)}.`;
-      }),
+    { description: "A task in full.", inputSchema: z.object({ task }) },
+    ({ task: id }) => answer(({ tasks }) => taskCard(tasks.read(id))),
   );
   server.registerTool(
     "task_create",
     {
-      description: "Track a commitment. It starts in the first status; mention its id to the rooms that work on it.",
-      inputSchema: z.object({ title: z.string().min(1), description: z.string().optional() }),
+      description:
+        "Track a commitment, in the first status or the one you name. Mention its id to the rooms that work on it.",
+      inputSchema: z.object({
+        title: z.string().min(1),
+        description: z.string().optional(),
+        status: z.string().optional(),
+      }),
     },
-    ({ title, description }) => answer(async ({ tasks }) => taskCard(await tasks.create(title, description))),
+    ({ title, description, status }) =>
+      answer(({ tasks }) => taskCard(tasks.create(title, status ?? tasks.firstStatus(), description))),
   );
   server.registerTool(
     "task_update",
     {
       description: "Change a task's title, description or status.",
       inputSchema: z.object({
-        task: TaskId,
+        task,
         title: z.string().min(1).optional(),
         description: z.string().optional(),
         status: z.string().optional(),
       }),
     },
-    ({ task, ...change }) => answer(async ({ tasks }) => taskCard(await tasks.update(task, change))),
+    ({ task: id, ...change }) => answer(({ tasks }) => taskCard(tasks.update(id, change))),
   );
   server.registerTool(
     "task_delete",
-    { description: "Delete a task.", inputSchema: z.object({ task: TaskId }) },
-    ({ task }) => answer(async ({ tasks }) => `Deleted ${(await tasks.delete(task)).id}.`),
+    { description: "Delete a task.", inputSchema: z.object({ task }) },
+    ({ task: id }) => answer(({ tasks }) => `Deleted ${tasks.delete(id).id}.`),
   );
 }

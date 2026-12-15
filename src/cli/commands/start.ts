@@ -1,84 +1,41 @@
+import { openSync } from "node:fs";
 import { defineCommand } from "citty";
-import { boardPaths, mcpUrlOf, tilde } from "../../config/paths.ts";
-import { Auth } from "../../integrations/auth.ts";
-import { cancelled, Screen } from "../../tui/screen.ts";
-import { each, freePort, health, isFree, launch, register, registration, stop } from "../boards.ts";
-import { check, prepare } from "../setup.ts";
+import { loadConfig } from "../../config/load.ts";
+import { boardPaths, mcpUrlOf } from "../../config/paths.ts";
+import { freePort, health, type Registration, register, registration } from "../boards.ts";
 
-export default defineCommand({
-  meta: { name: "start", description: "Start the Board of a board.yaml, or of a directory with one" },
-  args: {
-    path: { type: "positional", required: true, description: "A board.yaml, or a directory with one" },
-    port: { type: "string", description: "The port of its URL; it keeps the one it has, or takes a free one" },
-  },
-  run: async ({ args }) => {
-    if (!(await start(args.path, args.port === undefined ? undefined : Number(args.port)))) process.exitCode = 1;
-  },
-});
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export const restart = defineCommand({
-  meta: { name: "restart", description: "Stop a Board and start it again from its board.yaml, keeping its URL" },
-  args: {
-    name: { type: "positional", required: false, description: "A Board's name" },
-    all: { type: "boolean", description: "Every running Board" },
-  },
-  run: async ({ args }) => {
-    const ok = await each(args.name, args.all === true, async (reg) => {
-      await stop(reg);
-      if (!(await start(reg.file))) throw new Error("didn't start.");
-      return `${reg.name}: restarted.`;
-    });
-    if (!ok) process.exitCode = 1;
-  },
-});
+/** This program run again, as `board serve`: from source it is bun and the script, compiled it is the binary. */
+const self = () => (process.argv[1]?.endsWith(".ts") ? [process.execPath, process.argv[1]] : [process.execPath]);
 
-/**
- * Starts the Board of `path`: checks its `board.yaml`, registers its name (refusing a name another file has), signs it
- * in and pulls its sandbox image, then starts its process on its port and waits until it's ready. A Board that already
- * runs from this file just says where. True when it runs.
- */
-async function start(path: string, port?: number): Promise<boolean> {
-  const screen = new Screen();
-  try {
-    const config = await check(screen, path);
-    if (!config) return false;
-    const known = await registration(config.name);
-    if (known && known.file !== config.file) {
-      screen.fail(
-        `The Board "${config.name}" is ${tilde(known.file)}.`,
-        `Rename one in its board.yaml; if that Board is gone, delete ${tilde(boardPaths(config.name).dir)}.`,
-      );
-      return false;
+/** Runs the Board's process in the background, and waits until it serves. */
+export async function launch(reg: Registration): Promise<void> {
+  const log = openSync(boardPaths(reg.name).log, "a");
+  const child = Bun.spawn([...self(), "serve", reg.file, "--port", String(reg.port)], {
+    stdin: "ignore",
+    stdout: log,
+    stderr: log,
+    detached: true,
+  });
+  child.unref();
+  for (let waited = 0; !(await health(reg))?.ready; waited += 200) {
+    if (child.exitCode !== null || waited > 60_000) {
+      throw new Error(`didn't start. See ${boardPaths(reg.name).log}.`);
     }
-    if (known && (await health(known))) {
-      if (port !== undefined && port !== known.port) {
-        screen.fail(`${config.name} runs on port ${known.port}.`, `Stop it first to move it to ${port}.`);
-        return false;
-      }
-      screen.ok(`${config.name} is running`, mcpUrlOf(known.port));
-      return true;
-    }
-    if (!(await prepare(screen, config, new Auth(boardPaths(config.name).auth)))) return false;
-    const chosen = port ?? known?.port ?? (await freePort());
-    if (!isFree(chosen)) {
-      screen.fail(
-        `Port ${chosen} is in use by another process.`,
-        port === undefined ? `Free it to keep ${config.name}'s URL, or pass --port to move it.` : "Choose another.",
-      );
-      return false;
-    }
-    const reg = { name: config.name, file: config.file, port: chosen };
-    await register(reg);
-    screen.section("Board");
-    const started = await launch(reg);
-    screen.ok(`${config.name} is running`, `pid ${started.pid}`);
-    screen.note(`MCP: ${mcpUrlOf(reg.port)}`);
-    return true;
-  } catch (error) {
-    if (error === cancelled || screen.signal.aborted) screen.note("Cancelled.");
-    else screen.fail(error instanceof Error ? error.message : String(error));
-    return false;
-  } finally {
-    await screen.close();
+    await sleep(200);
   }
 }
+
+export default defineCommand({
+  meta: { name: "start", description: "Start a Board: its process, and its MCP endpoint for your coding agent" },
+  args: { path: { type: "positional", default: ".", description: "A board.yaml, or the directory with one" } },
+  run: async ({ args }) => {
+    const config = await loadConfig(args.path);
+    const known = await registration(config.name);
+    const reg: Registration = { name: config.name, file: config.file, port: known?.port ?? (await freePort()) };
+    await register(reg);
+    if (!(await health(reg))) await launch(reg);
+    console.log(`${reg.name} is running.\nMCP: ${mcpUrlOf(reg.port)}`);
+  },
+});

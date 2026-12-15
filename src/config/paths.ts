@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
  * beside the installed ones. Installation files (`bin/`, `versions/`) live here too; each Board's data lives in
  * `workspaces/<name>/`.
  */
-export const home = resolve(process.env.BOARD_HOME ?? join(homedir(), ".board"));
+const home = resolve(process.env.BOARD_HOME ?? join(homedir(), ".board"));
 
 /** Where Boards are registered: one folder each, by name. */
 export const workspaces = join(home, "workspaces");
@@ -30,7 +30,10 @@ export function boardPaths(name: string) {
     log: join(dir, "board.log"),
     /** Its model and MCP sign-ins. */
     auth: join(dir, "auth.json"),
-    database: join(dir, "durable.sqlite"),
+    /** Board's own data: tasks and pages. */
+    data: join(dir, "board.sqlite"),
+    /** Pi Durable's storage: rooms, workers and their conversations. */
+    durable: join(dir, "durable.sqlite"),
     clones: join(dir, "clones"),
   };
 }

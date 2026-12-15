@@ -28,7 +28,7 @@ Workers in one room share a sandbox. For a genuinely independent review, use ano
 | An interrupted manager still owes an answer         | Use `room_continue` if the original direction stands.            |
 | A result is ready                                   | Read the evidence, then request another pass or review the code. |
 
-Room and session reads return immediately. Check in when there’s a decision to make, not in a loop. If a result looks incomplete, inspect session activity before assuming the manager is finished.
+Room reads return immediately. Check in when there’s a decision to make, not in a loop. If a result looks incomplete, read the room’s workers with `room_read` and its `worker` option before assuming the manager is finished.
 
 ## Return in a new conversation
 

@@ -9,26 +9,28 @@ import {
   LiveDoc,
   type TaskGraph,
   UsageDoc,
+  type WatchHandle,
 } from "@earendil-works/pi-durable";
-import type { Config } from "../config/config.ts";
+import type { Config } from "../config/schema.ts";
 import type { BoardView, RoomView, SessionKey, SessionView } from "../shared/overview.ts";
 import { toolCalls } from "../shared/transcript.ts";
 import { observe, taskGraph } from "./observation.ts";
-import { type Pages, PagesDoc } from "./pages.ts";
-import { OPERATION, type Operation, operationLabel } from "./sandbox/operations.ts";
+import type { Pages } from "./pages.ts";
+import { type createRooms, EXPIRES_AFTER } from "./rooms/rooms.ts";
+import { listWorkers } from "./rooms/sessions.ts";
 import type { Sandboxes } from "./sandbox/sandboxes.ts";
-import { openConversation, type Room, readState, type Session, type State, StateDoc } from "./state.ts";
+import type { Tasks } from "./tasks.ts";
 
 const context = BACKGROUND_CONTEXT;
 
 /** Conversations with a run under way: live work that isn't a background reporter or transfer. */
-export function working(graph: TaskGraph): Set<ConversationId> {
+function working(graph: TaskGraph): Set<ConversationId> {
   return new Set(Object.values(graph.tasks).flatMap((task) => (task.background ? [] : [task.conversationId])));
 }
 
 /**
- * The Board as its observers see it now: each room with its activity, sandbox, Git work under way and cost, and each
- * manager and session with what it's doing, its model, context and cost. Derived on demand from the state, the task
+ * The Board as the terminal sees it now: each room with its activity, sandbox, Git work under way and cost, and each
+ * manager and worker with what it's doing, its model, context and cost. Derived on demand from the rooms, the task
  * graph, Pi's agent, live and usage documents and the sandboxes; nothing here is stored.
  */
 export class Overview {
@@ -37,67 +39,53 @@ export class Overview {
   constructor(
     private readonly harness: Harness,
     private readonly models: Models,
+    private readonly rooms: ReturnType<typeof createRooms>,
     private readonly sandboxes: Sandboxes,
-    private readonly config: () => Config,
+    private readonly tasks: Tasks,
     private readonly pages: Pages,
+    private readonly config: () => Config,
   ) {}
 
   async board(graph?: TaskGraph): Promise<BoardView> {
     const { name, cwd, statuses, workers } = this.config();
-    const state = await readState(this.harness);
     graph ??= await taskGraph(this.harness);
     const operations = await this.operations(graph);
-    const rooms = await Promise.all(state.rooms.map((room) => this.roomView(state, room, graph, operations)));
+    const rooms = await Promise.all(
+      (await this.rooms.all()).map((room) => this.roomView(room, graph, operations.get(room.id) ?? [])),
+    );
     return {
       name,
       cwd,
       statuses,
       workers: workers.map((worker) => worker.name),
       rooms,
-      tasks: state.tasks,
-      pages: await this.pages.list(),
+      tasks: this.tasks.list(),
+      pages: this.pages.list(),
     };
-  }
-
-  async room(room: Room): Promise<RoomView> {
-    const graph = await taskGraph(this.harness);
-    return this.roomView(await readState(this.harness), room, graph, await this.operations(graph));
-  }
-
-  /** The room's manager, then its sessions by number. */
-  async sessions(room: Room): Promise<SessionView[]> {
-    return this.sessionViews(await readState(this.harness), room, await taskGraph(this.harness));
   }
 
   /**
-   * The Board now, then after every change of its state, its live tasks (runs, tools, transfers: their commits also
-   * record usage), its sandboxes, or its configuration.
+   * The Board now, then after every change of its rooms, its live tasks (runs, tools, transfers: their commits also
+   * record usage), its tasks and pages, its sandboxes, or its configuration.
    */
   async *watch(signal: AbortSignal): AsyncGenerator<BoardView> {
-    const state = await this.harness.watchDoc(StateDoc, context);
-    if (!state) throw new Error("The Board has no state.");
-    const pages = await this.harness.watchDoc(PagesDoc, context).catch(async (error) => {
-      await state.stop();
-      throw error;
-    });
-    if (!pages) {
-      await state.stop();
-      throw new Error("The Board has no pages document.");
-    }
+    const rooms = await this.rooms.watch();
     const graph = await this.harness.watchTaskGraph(context).catch(async (error) => {
-      await pages.stop();
-      await state.stop();
+      await rooms.stop();
       throw error;
     });
-    const reconfigured = (changed: () => void) => {
-      this.reconfigurations.add(changed);
-      return () => this.reconfigurations.delete(changed);
-    };
-    yield* observe(
-      [state, pages, graph, (changed) => this.sandboxes.onChange(changed), reconfigured],
-      () => this.board(graph.value),
-      signal,
-    );
+    const sources: Parameters<typeof observe>[0] = [
+      rooms,
+      graph as WatchHandle<unknown>,
+      (changed) => this.tasks.changes.watch(changed),
+      (changed) => this.pages.changes.watch(changed),
+      (changed) => this.sandboxes.onChange(changed),
+      (changed) => {
+        this.reconfigurations.add(changed);
+        return () => this.reconfigurations.delete(changed);
+      },
+    ];
+    yield* observe(sources, () => this.board(graph.value), signal);
   }
 
   /** Tells the watches that `board.yaml` changed: workers, statuses and models show from the next overview. */
@@ -106,56 +94,68 @@ export class Overview {
   }
 
   private async roomView(
-    state: Readonly<State>,
-    room: Room,
+    room: Awaited<ReturnType<typeof this.rooms.all>>[number],
     graph: TaskGraph,
-    operations: Map<number, string[]>,
+    operations: string[],
   ): Promise<RoomView> {
-    const sessions = await this.sessionViews(state, room, graph);
+    const sessions = await this.sessions(room, graph);
     const costs = sessions.map((session) => session.cost);
-    const removeAt = this.sandboxes.removeAt(room);
+    const sandbox = this.sandboxes.state(room.id);
+    const closed = room.state !== "open";
     return {
       id: room.id,
       title: room.title,
       createdAt: room.createdAt,
       activeAt: room.activeAt,
-      ...(room.closedAt !== undefined && { closedAt: room.closedAt }),
+      ...(room.closedAt !== undefined && closed && { closedAt: room.closedAt }),
       waiting: room.waiting === true,
       working: sessions.some((session) => session.working),
-      branch: room.branch,
-      ...this.sandboxes.state(room.id),
-      ...(removeAt !== undefined && { removeAt }),
-      operations: operations.get(room.id) ?? [],
+      branch: this.sandboxes.branch(room.id),
+      ...sandbox,
+      ...(room.closedAt !== undefined &&
+        closed &&
+        sandbox.sandbox !== "none" && { removeAt: room.closedAt + EXPIRES_AFTER }),
+      operations,
       sessions,
       ...(costs.every((cost) => cost !== undefined) && { cost: costs.reduce((total, cost) => total + (cost ?? 0), 0) }),
     };
   }
 
-  private async sessionViews(state: Readonly<State>, room: Room, graph: TaskGraph): Promise<SessionView[]> {
+  /** The room's manager, then its workers by number. */
+  private async sessions(
+    room: Awaited<ReturnType<typeof this.rooms.all>>[number],
+    graph: TaskGraph,
+  ): Promise<SessionView[]> {
     const busy = working(graph);
-    const people: { key: SessionKey; worker: string; conversation: ConversationId; session?: Session }[] = [
-      { key: "manager", worker: "manager", conversation: room.conversation },
-      ...state.sessions
-        .filter((s) => s.room === room.id)
-        .map((s) => ({ key: s.number, worker: s.worker, conversation: s.conversation, session: s })),
+    const people: {
+      key: SessionKey;
+      worker: string;
+      conversation: ConversationId;
+      brief?: { text: string; at: number };
+    }[] = [
+      { key: "manager", worker: "manager", conversation: room.conversationId },
+      ...(await listWorkers(this.harness, room.conversationId, context)).map(({ id, conversationId, brief }) => {
+        const [number = "", ...role] = id.split("-");
+        return { key: Number(number), worker: role.join("-"), conversation: conversationId, ...(brief && { brief }) };
+      }),
     ];
     return Promise.all(
-      people.map(async ({ key, worker, conversation, session }) => {
-        const [agentDoc, usage] = await Promise.all([
+      people.map(async ({ key, worker, conversation, brief }) => {
+        const [agent, usage] = await Promise.all([
           this.harness.snapshot(AgentDoc, conversation, context),
           this.harness.snapshot(UsageDoc, conversation, context),
         ]);
-        const model = agentDoc?.model && this.models.getModel(agentDoc.model.provider, agentDoc.model.modelId);
+        const model = agent?.model && this.models.getModel(agent.model.provider, agent.model.modelId);
         const now = busy.has(conversation);
         return {
           key,
           worker,
           working: now,
           ...(now && { doing: await this.doing(conversation) }),
-          ...(session?.brief && { brief: session.brief }),
-          ...(agentDoc?.model && { model: `${agentDoc.model.provider}/${agentDoc.model.modelId}` }),
-          ...(agentDoc?.thinkingLevel && { thinking: agentDoc.thinkingLevel }),
-          ...(room.closedAt === undefined && { context: await this.contextUse(conversation, model?.contextWindow) }),
+          ...(brief && { brief }),
+          ...(agent?.model && { model: `${agent.model.provider}/${agent.model.modelId}` }),
+          ...(agent?.thinkingLevel && { thinking: agent.thinkingLevel }),
+          ...(room.state === "open" && { context: await this.contextUse(conversation, model?.contextWindow) }),
           cost: costOf(usage),
         } satisfies SessionView;
       }),
@@ -166,12 +166,12 @@ export class Overview {
   private async operations(graph: TaskGraph): Promise<Map<number, string[]>> {
     const operations = new Map<number, string[]>();
     for (const node of Object.values(graph.tasks)) {
-      if (node.kind !== OPERATION) continue;
+      if (node.kind !== "board.transfer" && node.kind !== "board.close") continue;
       const task = await this.harness.getTask(node.id, context);
-      // Every task of this kind was created with an `Operation` as its input.
-      const operation = task?.input as Operation | undefined;
-      if (operation)
-        operations.set(operation.room, [...(operations.get(operation.room) ?? []), operationLabel(operation)]);
+      const input = task?.input as { room: number; direction?: string; branch?: string } | undefined;
+      if (!input) continue;
+      const label = node.kind === "board.close" ? "close" : [input.direction, input.branch].filter(Boolean).join(" ");
+      operations.set(input.room, [...(operations.get(input.room) ?? []), label]);
     }
     return operations;
   }
@@ -182,7 +182,9 @@ export class Overview {
     const running = live?.tools?.find((slot) => slot.status !== "done");
     if (!running) return "thinking…";
     // Its call is in the answer before the round's results.
-    const { items } = await (await openConversation(this.harness, conversation)).entries({}, 20, undefined, context);
+    const { items } = (await (
+      await this.harness.conversation(conversation, context)
+    )?.entries({}, 20, undefined, context)) ?? { items: [] };
     return items.flatMap(toolCalls).find((call) => call.id === running.callId)?.line ?? running.name;
   }
 
@@ -192,7 +194,9 @@ export class Overview {
    */
   private async contextUse(conversation: ConversationId, window: number | undefined): Promise<number | undefined> {
     if (!window) return undefined;
-    const { items } = await (await openConversation(this.harness, conversation)).entries({}, 30, undefined, context);
+    const { items } = (await (
+      await this.harness.conversation(conversation, context)
+    )?.entries({}, 30, undefined, context)) ?? { items: [] };
     for (const entry of items) {
       if (CompactionEntry.is(entry)) return undefined;
       const message = entry.model?.[0];

@@ -8,6 +8,7 @@
         "@earendil-works/chord": "1.10.0",
         "@earendil-works/pi-ai": "1.10.0",
         "@earendil-works/pi-durable": "1.10.0",
+        "@earendil-works/pi-env": "1.10.0",
         "@earendil-works/pi-mcp": "1.10.0",
         "@earendil-works/pi-schema": "1.10.0",
         "@earendil-works/pi-tui": "1.10.0",
@@ -99,6 +100,8 @@
     "@earendil-works/pi-codemode": ["@earendil-works/pi-codemode@1.10.0", "", { "dependencies": { "quickjs-wasi": "3.6.2" } }, "sha512-IRnv8LrzH/6W7Eb84MZpOMZiMazBX6BrOvOeOGOoFVF09Aan7nAvv4RuFJ68PB33Jpt+GeZsdWKLqdA0ymXXBA=="],
 
     "@earendil-works/pi-durable": ["@earendil-works/pi-durable@1.10.0", "", { "dependencies": { "@earendil-works/chord": "1.10.0", "@earendil-works/pi-ai": "1.10.0", "@earendil-works/pi-codemode": "1.10.0", "@earendil-works/pi-images": "0.1.1", "@earendil-works/pi-schema": "1.10.0", "@earendil-works/pi-telemetry": "1.10.0", "@silvia-odwyer/photon": "0.3.3", "diff": "8.0.4" } }, "sha512-CrKWDomWRsxL+ees2uGbxNr31buKq+Pe1e4+dXMUwuH+MJfWloUQ+hB4Kb4ZmiclHG8UJYWBnwn25bV8mJA3bQ=="],
+
+    "@earendil-works/pi-env": ["@earendil-works/pi-env@1.10.0", "", { "dependencies": { "@earendil-works/chord": "1.10.0", "@earendil-works/pi-durable": "1.10.0" } }, "sha512-fAcnNifV7dR/glxukumXCOtFKEjKH2+ToX66oCZwwZypAuZ9eekLTJnxw5wVOkTN3zk83s2uqRLSoVLJvPV59w=="],
 
     "@earendil-works/pi-images": ["@earendil-works/pi-images@0.1.1", "", {}, "sha512-VJ9BmagUew162uPN8fpHbqeCwNmAzrolbrTtssw8L+Lt+U6MKPjadfGywrLrj1XMxLD56kEXID+2fS6sQYjmvw=="],
 

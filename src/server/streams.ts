@@ -1,5 +1,4 @@
 import type { Board } from "../board/board.ts";
-import { BoardError } from "../board/state.ts";
 
 /**
  * A private read-only stream: newline-delimited JSON, one value per line, each the whole current value. Values are
@@ -21,7 +20,6 @@ export function ndjson(watch: (signal: AbortSignal) => AsyncGenerator<unknown>):
           else sink.enqueue(encoder.encode(`${JSON.stringify(next.value)}\n`));
         } catch (error) {
           if (controller.signal.aborted) return;
-          if (!(error instanceof BoardError)) console.error(error);
           sink.enqueue(
             encoder.encode(`${JSON.stringify({ error: error instanceof Error ? error.message : String(error) })}\n`),
           );
@@ -39,7 +37,7 @@ export function ndjson(watch: (signal: AbortSignal) => AsyncGenerator<unknown>):
 }
 
 /**
- * What the TUI follows besides the overview, one at a time: a manager's or session's conversation view, a page's
+ * What the terminal follows besides the overview, one at a time: a manager's or worker's conversation, a page's
  * current text, a folder or file in a room's clone, or one file's changes.
  */
 export async function* detail(board: Board, params: URLSearchParams, signal: AbortSignal): AsyncGenerator<unknown> {
@@ -49,21 +47,18 @@ export async function* detail(board: Board, params: URLSearchParams, signal: Abo
   switch (kind) {
     case "conversation": {
       const session = params.get("session") ?? "manager";
-      yield* board.history.watch(
-        await board.rooms.who(room, session === "manager" ? "manager" : Number(session)),
-        signal,
-      );
+      yield* await board.transcript(room, session === "manager" ? "manager" : Number(session), signal);
       return;
     }
     case "page":
       yield* board.pages.watch(path, signal);
       return;
     case "files":
-      yield* board.sandboxes.files(await board.rooms.get(room), path, signal);
+      yield* board.sandboxes.files(room, path, signal);
       return;
     case "patch":
-      yield* board.sandboxes.changes(await board.rooms.get(room), path, signal);
+      yield* board.sandboxes.changes(room, path, signal);
       return;
   }
-  throw new BoardError(`No detail "${kind}".`);
+  throw new Error(`No detail "${kind}".`);
 }

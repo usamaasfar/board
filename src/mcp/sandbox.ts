@@ -1,38 +1,34 @@
 import type { McpServer } from "@modelcontextprotocol/server";
-import * as z from "zod/v4";
-import { RoomId } from "./rooms/read.ts";
+import * as z from "zod";
 import type { Answer } from "./server.ts";
 
-const Branch = z.string().min(1).describe("A branch of your repository: main, review/login");
+const room = z.number().int().positive().describe("The room's number: 3 for #3.");
 
-/** Moving work between the repository and a room's sandbox: explicit, durable, reported in the room. */
 export function sandboxTools(server: McpServer, answer: Answer) {
   server.registerTool(
     "sandbox_pull",
     {
       description:
-        "Merge a branch of your repository into the room's sandbox, its pending work committed first. Conflicts are an error and stay in the sandbox for the manager to resolve. If still under way, read the result in the room's history.",
-      inputSchema: z.object({ room: RoomId, branch: Branch }),
+        "Merge a repository branch into a room's sandbox. The room's manager is told how it went, in the room.",
+      inputSchema: z.object({ room, branch: z.string().min(1) }),
     },
-    ({ room, branch }) =>
-      answer(
-        async ({ rooms }) =>
-          (await rooms.transfer(room, "pull", branch)) ??
-          `Pulling ${branch} into #${room}: still under way. room_read shows the result.`,
-      ),
+    ({ room: id, branch }) =>
+      answer(async ({ rooms }) => {
+        await rooms.pull(id, branch);
+        return `Pulling ${branch} into #${id}. Its manager will say how it went.`;
+      }),
   );
   server.registerTool(
     "sandbox_push",
     {
       description:
-        "Put the room's work on a branch of your repository, its pending work committed first: creates the branch or fast-forwards it. Never changes your checkout. If the target has commits the room doesn't, pull it first or push to a new branch. If still under way, read the result in the room's history.",
-      inputSchema: z.object({ room: RoomId, branch: Branch }),
+        "Put a room's work on a repository branch, its own board/<board>/room-<n> by default. Git refuses anything but a fast-forward. The room's manager is told how it went.",
+      inputSchema: z.object({ room, branch: z.string().min(1).optional() }),
     },
-    ({ room, branch }) =>
-      answer(
-        async ({ rooms }) =>
-          (await rooms.transfer(room, "push", branch)) ??
-          `Pushing #${room} to ${branch}: still under way. room_read shows the result.`,
-      ),
+    ({ room: id, branch }) =>
+      answer(async ({ rooms }) => {
+        await rooms.push(id, branch);
+        return `Pushing #${id}'s work${branch ? ` to ${branch}` : ""}. Its manager will say how it went.`;
+      }),
   );
 }

@@ -1,6 +1,6 @@
 import type { Models } from "@earendil-works/pi-ai";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
-import type { Worker } from "../config/config.ts";
+import type { Worker } from "../config/schema.ts";
 import type { Auth } from "./auth.ts";
 
 /** Every built-in provider, signed in with the Board's logins, or API keys from the environment. */

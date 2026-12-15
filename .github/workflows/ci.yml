@@ -32,7 +32,6 @@ jobs:
       - name: Check unused files, exports and dependencies
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun run knip
-      # No tests yet; `bun test` fails when it finds none. Turn this on with the first test.
-      # - name: Run unit tests
-      #   if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-      #   run: bun test
+      - name: Run unit tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun test

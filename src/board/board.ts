@@ -1,200 +1,145 @@
-import { mkdir, realpath } from "node:fs/promises";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
-import { createRegistry, Harness } from "@earendil-works/pi-durable";
-import { createFitImagesExtension } from "@earendil-works/pi-durable/images/fit";
-import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { createCodingTools } from "@earendil-works/pi-durable/tools";
-import type { Config, Worker } from "../config/config.ts";
+import { createRegistry, defineExtension } from "@earendil-works/pi-durable";
+import { CodingTools } from "@earendil-works/pi-durable/tools";
 import type { BoardPaths } from "../config/paths.ts";
-import { Auth } from "../integrations/auth.ts";
-import { loadModels, modelProblems } from "../integrations/models.ts";
-import { managerExtension } from "./extensions/manager.ts";
-import { McpServers } from "./extensions/mcp.ts";
-import { skillsExtension } from "./extensions/skills.ts";
-import { WORKSPACE, workspaceExtension } from "./extensions/tools.ts";
+import type { Config } from "../config/schema.ts";
+import { splitModel } from "../integrations/models.ts";
+import { skillProblem } from "../shared/pages.ts";
+import { openDatabase } from "./database.ts";
+import { createExtensions } from "./extensions/index.ts";
+import { openHarness } from "./harness.ts";
 import { Overview } from "./overview.ts";
-import { migratePages, Pages } from "./pages.ts";
-import { History } from "./rooms/history.ts";
-import { imageFitter } from "./rooms/images.ts";
-import { Anchor, reporter } from "./rooms/reporter.ts";
-import { Rooms } from "./rooms/rooms.ts";
-import { regrant, Sessions } from "./rooms/sessions.ts";
-import { requireHostGit } from "./sandbox/git.ts";
-import { sandboxOperation } from "./sandbox/operations.ts";
+import { Pages } from "./pages.ts";
+import { createCloseTask } from "./rooms/close.ts";
+import { watchTranscript } from "./rooms/history.ts";
+import { reporterTasks } from "./rooms/reporter.ts";
+import { createRooms, roomTasks } from "./rooms/rooms.ts";
+import { sandboxEnv } from "./sandbox/env.ts";
+import { createMicrosandbox } from "./sandbox/microsandbox.ts";
+import { Repository } from "./sandbox/repository.ts";
 import { Sandboxes } from "./sandbox/sandboxes.ts";
-import { BoardError, readState, whoIs } from "./state.ts";
+import { createTransferTask } from "./sandbox/transfer.ts";
 import { Tasks } from "./tasks.ts";
 
-const context = BACKGROUND_CONTEXT;
-const DAY = 24 * 60 * 60 * 1000;
+export type Board = Awaited<ReturnType<typeof openBoard>>;
 
-/**
- * One Board: its Harness, where every room's manager and every session is a conversation, and the
- * capabilities that own them. MCP and the private streams use the capabilities; this only opens, reconfigures and
- * closes them together.
- */
-export class Board {
-  private constructor(
-    /** `board.yaml` as it applies now: every capability reads it through `config()`, so a reload reaches them all. */
-    private readonly settings: { config: Config },
-    private readonly harness: Harness,
-    private readonly models: Models,
-    private readonly mcp: McpServers,
-    readonly rooms: Rooms,
-    readonly history: History,
-    readonly overview: Overview,
-    readonly tasks: Tasks,
-    readonly pages: Pages,
-    readonly sandboxes: Sandboxes,
-  ) {}
+const HOUR = 60 * 60 * 1000;
 
-  private readonly sweeper = setInterval(() => this.sweep(), DAY);
-  private sweeping = Promise.resolve();
-  private reloading = Promise.resolve();
+/** Opens one Board's storage, installs what its conversations run with, and resumes unfinished work. */
+export async function openBoard(initial: Config, paths: BoardPaths, models: Models) {
+  // The server holds the workspace lock before anything is opened.
+  await using stack = new AsyncDisposableStack();
+  const db = stack.adopt(openDatabase(paths.data), (database) => database.close());
 
-  get config(): Config {
-    return this.settings.config;
+  // What `reload` replaces. Everything reads it when it needs it, so a reload applies from the next request.
+  let config = initial;
+  const tasks = new Tasks(db, () => config.statuses);
+  const pages = new Pages(db);
+  let extensions = createExtensions(config.workers, tasks, pages);
+
+  const sandboxes = new Sandboxes(
+    createMicrosandbox(),
+    new Repository(config.cwd),
+    paths.clones,
+    () => config.sandbox,
+    config.name,
+  );
+  stack.defer(() => sandboxes.close());
+  const transfer = createTransferTask(sandboxes);
+  const close = createCloseTask(sandboxes);
+
+  const registry = createRegistry();
+  for (const extension of [
+    CodingTools,
+    extensions.workspace,
+    extensions.manager,
+    ...extensions.roles,
+    reporterTasks,
+    roomTasks,
+    defineExtension({ name: "board-jobs", tasks: [transfer, close] }),
+  ]) {
+    registry.install(extension);
   }
 
-  /**
-   * Opens the Board of `config`. Every extension is installed before pending work resumes, and a room whose first
-   * message wasn't admitted yet gets it. Throws what keeps it from running: Git, a sign-in, an MCP server.
-   */
-  static async open(initial: Config, paths: BoardPaths): Promise<Board> {
-    await requireHostGit();
-    const settings = { config: initial };
-    const config = () => settings.config;
-    const auth = new Auth(paths.auth);
-    const models = loadModels(auth);
-    await checkModels(models, initial);
+  const harness = stack.adopt(
+    await openHarness(paths.durable, {
+      models,
+      registry,
+      env: sandboxEnv(sandboxes),
+      settings: () => ({ extensions: [CodingTools, extensions.workspace] }),
+    }),
+    (opened) => opened.close(BACKGROUND_CONTEXT),
+  );
 
-    const registry = createRegistry();
-    const mcp = await McpServers.connect(initial.mcp, auth, registry);
-    await mkdir(paths.clones, { recursive: true });
-    const sandboxes = new Sandboxes(await realpath(paths.clones), initial.cwd, () => config().sandbox);
-    const images = await createNodePiImages();
-    const coding = createCodingTools({ images });
-    const fit = createFitImagesExtension(images);
-    registry.install(coding);
-    registry.install(fit);
+  const rooms = createRooms(
+    harness,
+    () => {
+      const { model, thinking } = config.manager;
+      const [provider, modelId] = splitModel(model);
+      return { model: { provider, modelId }, thinkingLevel: thinking, extensions: { add: [extensions.manager] } };
+    },
+    { sandboxes, transfer, close },
+  );
 
-    const harness = await Harness.open(
-      await openNodeSqliteStorage(paths.database),
-      {
-        models,
-        registry,
-        identity: { attribution: { name: "Board", url: "https://github.com/usamaasfar/board" } },
-        // Every conversation runs with these; `workerConversation` adds a manager's, a worker's skills and MCP servers.
-        // Board's own extension is named here and installed below, before scheduling resumes.
-        settings: { extensions: [coding, fit, { name: WORKSPACE }] },
-        env: async ({ conversationId, read }) => {
-          const who = whoIs(await readState(read), conversationId);
-          return who && sandboxes.env(who.room);
-        },
-        onReport: (report) => console.error(`[${report.kind}]`, report.error),
-      },
-      context,
-    );
-    // The Board's own conversation owns its sandbox operations, outside every room's abort.
-    await harness.root(context);
-    await migratePages(harness);
+  const view = new Overview(harness, models, rooms, sandboxes, tasks, pages, () => config);
 
-    const fitImages = imageFitter(models, images);
-    const history = new History(harness);
-    const pages = new Pages(harness);
-    const tasks = new Tasks(harness, () => config().statuses);
-    const overview = new Overview(harness, models, sandboxes, config, pages);
-    const operation = sandboxOperation(sandboxes);
-    const report = reporter(history, fitImages, config);
-    const rooms = new Rooms(harness, config, fitImages, operation);
-    const sessions = new Sessions(harness, report, config);
-    registry.install(workspaceExtension({ config, pages, tasks, sandboxes, durable: [Anchor, report, operation] }));
-    registry.install(managerExtension({ config, rooms, sessions, overview, pages }));
-    registry.install(skillsExtension(config, pages));
+  harness.resume();
+  await rooms.expire();
+  const expiry = setInterval(() => void rooms.expire().catch(() => {}), HOUR);
+  stack.defer(() => clearInterval(expiry));
 
-    await regrant(harness, initial);
-    await rooms.recover();
-    harness.resume();
-
-    // Every room's sandbox is known before the Board is ready; removing expired ones can take longer.
-    const { rooms: all } = await readState(harness);
-    await Promise.all(all.map((room) => sandboxes.refresh(room)));
-    const board = new Board(settings, harness, models, mcp, rooms, history, overview, tasks, pages, sandboxes);
-    board.sweep();
-    return board;
-  }
-
-  /** Stops scheduling and closes storage: pending work stays pending until the Board opens again. */
-  async close(): Promise<void> {
-    clearInterval(this.sweeper);
-    await this.sweeping;
-    await this.harness.close(context);
-    await this.mcp.close();
-  }
-
-  /** Removes the sandboxes of rooms closed for 32 days, a sweep at a time: closing waits for the one under way. */
-  private sweep(): void {
-    this.sweeping = this.sweeping
-      .then(async () => this.sandboxes.sweep((await readState(this.harness)).rooms))
-      .catch((error) => console.error(`Sweeping sandboxes: ${error instanceof Error ? error.message : error}`));
-  }
-
-  /**
-   * Applies a changed `board.yaml`, or throws why it can't and keeps the old one. The new MCP servers connect first
-   * and the providers must be signed in, so a failure changes nothing. Returns what changed.
-   */
-  reload(config: Config): Promise<string[]> {
-    // One at a time: each starts from what the last one left.
-    const reloaded = this.reloading.then(async () => {
-      const old = this.config;
-      if (config.name !== old.name) throw new BoardError(`The name changed to "${config.name}": that's another Board.`);
-      if (config.cwd !== old.cwd) throw new BoardError("cwd changed: board restart applies it.");
-      await checkModels(this.models, config);
-      await this.mcp.update(config.mcp);
-      this.settings.config = config;
-      await regrant(this.harness, config);
-      this.overview.reconfigured();
-      return describeChanges(old, config);
-    });
-    this.reloading = reloaded.then(
-      () => {},
-      () => {},
-    );
-    return reloaded;
-  }
-}
-
-/** Refuses a configuration whose workers can't run: an unknown model, a provider that isn't signed in. */
-async function checkModels(models: Models, config: Config): Promise<void> {
-  const problems = await modelProblems(models, [config.manager, ...config.workers]);
-  if (problems.length) throw new BoardError(problems.join("\n"));
-}
-
-/** What a reload changed, and when each change applies. */
-function describeChanges(old: Config, next: Config): string[] {
-  const changes: string[] = [];
-  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-  const byName = (workers: Worker[]) => new Map(workers.map((worker) => [worker.name, worker]));
-  const before = byName([old.manager, ...old.workers]);
-  const after = byName([next.manager, ...next.workers]);
-  for (const [name, worker] of after) {
-    const was = before.get(name);
-    if (!was) changes.push(`${name}: new worker, for new sessions.`);
-    else {
-      if (was.model !== worker.model || was.thinking !== worker.thinking)
-        changes.push(
-          `${name}: ${worker.model} (${worker.thinking}) for new ${name === "manager" ? "rooms" : "sessions"}.`,
-        );
-      const { model: _m, thinking: _t, ...rest } = worker;
-      const { model: _wm, thinking: _wt, ...wasRest } = was;
-      if (!same(rest, wasRest)) changes.push(`${name}: role, instructions, skills or MCP, from its next request.`);
+  /** Applies a changed `board.yaml`, or changes nothing and says why. Reloads apply one at a time. */
+  async function apply(next: Config): Promise<void> {
+    if (next.name !== config.name || next.cwd !== config.cwd) throw new Error("A changed name or cwd needs a restart.");
+    const kept = new Set(next.statuses.map(({ name }) => name));
+    for (const task of tasks.list()) {
+      if (!kept.has(task.status))
+        throw new Error(`Status "${task.status}" still has tasks, such as ${task.id}. Move them first.`);
     }
+
+    // A skill a role lists must be a page with a description, as skills are.
+    for (const worker of [next.manager, ...next.workers]) {
+      for (const skill of worker.skills) {
+        const problem = skillProblem(skill, pages.list());
+        if (problem) throw new Error(`${problem}.`);
+      }
+    }
+
+    const replaced = createExtensions(next.workers, tasks, pages);
+    const removed = extensions.roles.filter(({ name }) => !replaced.roles.some((role) => role.name === name));
+    for (const extension of [replaced.workspace, replaced.manager, ...replaced.roles]) registry.install(extension);
+    for (const extension of removed) registry.uninstall(extension);
+    extensions = replaced;
+    config = next;
+    view.reconfigured();
   }
-  for (const name of before.keys()) if (!after.has(name)) changes.push(`${name}: removed; its sessions keep running.`);
-  if (!same(old.statuses, next.statuses)) changes.push("statuses: now.");
-  if (!same(old.sandbox, next.sandbox)) changes.push("sandbox: from each room's next VM.");
-  if (!same(old.mcp, next.mcp)) changes.push("MCP servers: connected now.");
-  return changes;
+  let reloading: Promise<void> = Promise.resolve();
+
+  const opened = stack.move();
+  return {
+    rooms,
+    tasks,
+    pages,
+    sandboxes,
+    /** The Board as the terminal follows it: now, then after every change. */
+    watch: (signal: AbortSignal) => view.watch(signal),
+    /** A manager's or worker's conversation as the terminal follows it. */
+    async transcript(room: number, session: "manager" | number, signal: AbortSignal) {
+      const { conversationId, worker } = await rooms.conversation(room, session);
+      return watchTranscript(harness, conversationId, worker, signal);
+    },
+    /** What is on the Board now, for coding agents. */
+    overview: async () => ({
+      rooms: await rooms.list(),
+      tasks: tasks.list().map(({ id, status, title }) => ({ id, status, title })),
+      pages: pages.list(),
+    }),
+    reload(next: Config): Promise<void> {
+      const reload = reloading.then(() => apply(next));
+      reloading = reload.catch(() => {});
+      return reload;
+    },
+    close: () => opened.disposeAsync(),
+  };
 }
