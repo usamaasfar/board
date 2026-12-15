@@ -8,7 +8,7 @@ You set direction and decide what lands. Your **coding agent** understands the c
 
 Each **room** is an ongoing conversation with a **manager**. The manager chooses an approach, can enlist workers, and decides when a result is ready to hand back. A room can start with a question and later implement the answer. Give unrelated work its own room so it can progress independently.
 
-A **worker** is a role defined in `board.yaml`. A **session** is a particular instance of that worker in one room. Two engineers in different rooms can share a role without sharing a conversation. Workers report to their manager. Your coding agent can read a worker’s history but directs the manager.
+A **worker** is a role defined in `board.yaml`. A **session** is a particular instance of that worker in one room. Two engineers in different rooms can share a role without sharing a conversation. Workers report to their manager. Your coding agent can read a worker’s history but directs the manager. Board gives every manager and worker a built-in instruction on how to brief, delegate, review and report; a role’s `role`, `instructions` and `skills` in `board.yaml` add to it.
 
 ## What should the next session know?
 
