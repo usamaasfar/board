@@ -6,10 +6,10 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { Template } from "../../config/schema.ts";
 import type { Diff, FileDiff, SandboxPath } from "../../shared/sandbox.ts";
 import { observe } from "../observation.ts";
-import { exportBranch, mergeBundle, seedClone } from "./clones.ts";
+import { exportBranch, mergeBundle, seedClone, setAuthor } from "./clones.ts";
 import { connectExecution } from "./execution.ts";
 import { type Observation, observation, observeScript, readPath } from "./files.ts";
-import { checkBranch, type Repository } from "./repository.ts";
+import { checkBranch, type Identity, type Repository } from "./repository.ts";
 import type { Vm } from "./vm.ts";
 
 const IDLE = 5 * 60_000;
@@ -42,6 +42,8 @@ export class Sandboxes {
     private readonly template: () => Template,
     /** The Board's name: in every VM and branch name, so Boards don't meet. */
     private readonly board: string,
+    /** Who the rooms' commits are by: the developer's Git identity, read when the Board starts, or Board's. */
+    readonly author: Identity,
   ) {}
 
   /** The room's execution environment: starts its VM, and clones the repository into it the first time. */
@@ -158,11 +160,17 @@ export class Sandboxes {
     const template = this.template();
     await mkdir(clone, { recursive: true });
     await this.vm.start(name, template, clone);
-    if (!existsSync(join(clone, ".git"))) {
+    if (existsSync(join(clone, ".git"))) {
+      // A room made before the author changed commits as the current one.
+      await setAuthor(this.vm, name, this.author);
+    } else {
       const bundle = join(this.directory, `room-${room}.bundle`);
       try {
         await this.repository.bundle(bundle);
-        await Bun.write(this.base(room), await seedClone(this.vm, name, bundle, this.branch(room), template));
+        await Bun.write(
+          this.base(room),
+          await seedClone(this.vm, name, bundle, this.branch(room), template, this.author),
+        );
       } finally {
         await rm(bundle, { force: true });
       }

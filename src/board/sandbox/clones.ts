@@ -1,4 +1,5 @@
 import type { Template } from "../../config/schema.ts";
+import type { Identity } from "./repository.ts";
 import type { Vm } from "./vm.ts";
 
 const SEED = "/tmp/seed.bundle";
@@ -6,8 +7,8 @@ const PULL = "/tmp/pull.bundle";
 const PUSH = "/tmp/push.bundle";
 
 /**
- * Clones a bundle of the repository into the VM's `/work` on `branch`, and runs the template's setup there. Returns the
- * commit the room starts from: what its changes are measured against.
+ * Clones a bundle of the repository into the VM's `/work` on `branch`, sets the author, and runs setup there. Returns
+ * the commit the room starts from: what its changes are measured against.
  */
 export async function seedClone(
   vm: Vm,
@@ -15,14 +16,27 @@ export async function seedClone(
   bundle: string,
   branch: string,
   template: Template,
+  author: Identity,
 ): Promise<string> {
   await vm.upload(name, bundle, SEED);
   const output = await vm.run(
     name,
-    `git clone -q ${SEED} /work && rm ${SEED} && cd /work && git config user.name Board && git config user.email board@localhost && git checkout -q -b ${branch} && git rev-parse HEAD`,
+    `git clone -q ${SEED} /work && rm ${SEED} && cd /work && git checkout -q -b ${branch} && git rev-parse HEAD`,
   );
+  await setAuthor(vm, name, author);
   if (template.setup) await vm.run(name, `cd /work && ${template.setup}`);
   return output.split("\n").at(-1) ?? "";
+}
+
+/** A value as one shell word. */
+const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+
+/** Makes the room's commits by `author`. */
+export async function setAuthor(vm: Vm, name: string, author: Identity): Promise<void> {
+  await vm.run(
+    name,
+    `cd /work && git config user.name ${quote(author.name)} && git config user.email ${quote(author.email)}`,
+  );
 }
 
 /** Merges `branch`, from a bundle of the repository, into the room's branch. A conflict leaves the clone as it was. */

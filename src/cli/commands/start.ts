@@ -1,7 +1,8 @@
 import { openSync } from "node:fs";
 import { defineCommand } from "citty";
 import { loadConfig } from "../../config/load.ts";
-import { boardPaths, mcpUrlOf } from "../../config/paths.ts";
+import { boardPaths, mcpUrlOf, tilde } from "../../config/paths.ts";
+import { authorNote } from "../../shared/author.ts";
 import { freePort, health, type Registration, register, registration } from "../boards.ts";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -36,6 +37,8 @@ export default defineCommand({
     const reg: Registration = { name: config.name, file: config.file, port: known?.port ?? (await freePort()) };
     await register(reg);
     if (!(await health(reg))) await launch(reg);
+    const running = await health(reg);
     console.log(`${reg.name} is running.\nMCP: ${mcpUrlOf(reg.port)}`);
+    if (running?.author) console.log(`Commits: ${authorNote(running.author, tilde(running.cwd))}`);
   },
 });

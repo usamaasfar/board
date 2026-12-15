@@ -104,6 +104,6 @@ Run `board reload acme`. Sign in to new providers or services first. A failed re
 | Removed worker definition                      | No new sessions; existing ones keep running      |
 | Sandbox settings                               | Next VM; an existing clone does not rerun setup  |
 
-`name` and `cwd` cannot change through reload. Treat a new name as a different Board, not a way to migrate history. Avoid pointing an existing Board at an unrelated repository.
+`name` and `cwd` cannot change through reload. Neither can who rooms commit as: Board reads your Git `user.name` and `user.email` when it starts, so run `board restart` after changing them. Treat a new name as a different Board, not a way to migrate history. Avoid pointing an existing Board at an unrelated repository.
 
 [CLI reference](cli.md) · [Board’s own configuration](../board.yaml)

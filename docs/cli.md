@@ -10,9 +10,9 @@ board status
 board status acme
 ```
 
-`board start <path> [--port N]` accepts a directory containing `board.yaml` or a YAML file. The first start registers its name, prepares sign-ins and the image, and chooses a free port unless you supply one. Subsequent starts reuse the port. Starting the same running Board shows its address.
+`board start <path> [--port N]` accepts a directory containing `board.yaml` or a YAML file. The first start registers its name, prepares sign-ins and the image, and chooses a free port unless you supply one. Subsequent starts reuse the port. Starting the same running Board shows its address. It also shows who rooms commit as: your Git `user.name` and `user.email` for that repository, or `Board <board@localhost>` with a hint if either is missing.
 
-`board status [name]` lists registered Boards, including stopped ones, or shows a specific Board. Use the name from the YAML, not the directory name.
+`board status [name]` lists registered Boards, including stopped ones, or shows a specific Board. Use the name from the YAML, not the directory name. A running Board without your Git identity says so, with who its rooms commit as.
 
 To change ports, stop the Board, start it with `--port`, then update the URL in your coding agent.
 

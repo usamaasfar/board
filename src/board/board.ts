@@ -6,6 +6,7 @@ import type { BoardPaths } from "../config/paths.ts";
 import type { Config } from "../config/schema.ts";
 import type { Auth } from "../integrations/auth.ts";
 import { splitModel } from "../integrations/models.ts";
+import type { Author } from "../shared/author.ts";
 import { skillProblem } from "../shared/pages.ts";
 import { openDatabase } from "./database.ts";
 import { createExtensions } from "./extensions/index.ts";
@@ -19,7 +20,7 @@ import { reporterTasks } from "./rooms/reporter.ts";
 import { createRooms, roomTasks } from "./rooms/rooms.ts";
 import { sandboxEnv } from "./sandbox/env.ts";
 import { createMicrosandbox } from "./sandbox/microsandbox.ts";
-import { Repository } from "./sandbox/repository.ts";
+import { BOARD_IDENTITY, Repository } from "./sandbox/repository.ts";
 import { Sandboxes } from "./sandbox/sandboxes.ts";
 import { createTransferTask } from "./sandbox/transfer.ts";
 import { Tasks } from "./tasks.ts";
@@ -40,12 +41,16 @@ export async function openBoard(initial: Config, paths: BoardPaths, models: Mode
   const pages = new Pages(db);
   let extensions = createExtensions(config.manager, config.workers, tasks, pages);
 
+  const repository = new Repository(config.cwd);
+  const identity = await repository.identity();
+  const author = identity ?? BOARD_IDENTITY;
   const sandboxes = new Sandboxes(
     createMicrosandbox(),
-    new Repository(config.cwd),
+    repository,
     paths.clones,
     () => config.sandbox,
     config.name,
+    author,
   );
   stack.defer(() => sandboxes.close());
   const transfer = createTransferTask(sandboxes);
@@ -135,6 +140,8 @@ export async function openBoard(initial: Config, paths: BoardPaths, models: Mode
     tasks,
     pages,
     sandboxes,
+    /** Who rooms' commits are by, read when the Board opened: the developer's Git identity, or Board's without one. */
+    author: { ...author, fromGit: identity !== undefined } satisfies Author,
     /** The Board as the terminal follows it: now, then after every change. */
     watch: (signal: AbortSignal) => view.watch(signal),
     /** A manager's or worker's conversation as the terminal follows it. */
