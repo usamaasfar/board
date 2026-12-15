@@ -1,4 +1,4 @@
-import { Markdown, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { Markdown, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { RoomView, SessionView } from "../../shared/overview.ts";
 import type { Diff } from "../../shared/sandbox.ts";
 import type { Message, Transcript } from "../../shared/transcript.ts";
@@ -18,13 +18,19 @@ const GROUP_MS = 5 * 60_000;
 const sessionName = (session: SessionView) =>
   session.key === "manager" ? "manager" : `#${session.key} ${session.worker}`;
 
-/** The session's own model ID and thinking level, when known. */
-const sessionSettings = (session: SessionView | undefined) => {
-  if (!session) return "";
-  const model = session.model?.slice(session.model.indexOf("/") + 1);
-  const settings = [model, session.thinking].filter(Boolean).join(" · ");
-  return settings ? theme.muted(settings) : "";
-};
+/** Keep the title identifiable and the session settings together as the header narrows. The cost is the last fact. */
+function transcriptHeader(title: string, session: SessionView | undefined, facts: string[], width: number): string {
+  const minTitle = Math.min(visibleWidth(title), 8);
+  let right = facts.join("   ");
+  for (let i = 1; right && visibleWidth(right) + 2 + minTitle > width; i++) right = facts.slice(i).join("   ");
+  const id = session?.model;
+  const model = id?.slice(id.indexOf("/") + 1);
+  const settings = [model, session?.thinking].filter(Boolean).join(" · ");
+  const titleRoom = width - (right ? visibleWidth(right) + 2 : 0) - visibleWidth(settings) - 3;
+  const left =
+    settings && titleRoom >= minTitle ? `${truncateToWidth(title, titleRoom, "…")} · ${theme.muted(settings)}` : title;
+  return spread(left, right, width);
+}
 
 /** Dollars, or a dash when unknown: nothing ran yet, or its model has no prices. */
 const dollars = (cost: number | undefined) => (cost === undefined ? "$–" : `$${cost.toFixed(2)}`);
@@ -71,9 +77,10 @@ function roomTotals(rooms: RoomView[], width: number): string[] {
   const cost = rooms.every((room) => room.cost !== undefined)
     ? rooms.reduce((sum, room) => sum + (room.cost ?? 0), 0)
     : undefined;
-  const counts = theme.dim(`${rooms.length - closed} open · ${closed} closed`);
-  const usage = theme.dim(`${compactTokens.format(tokens).replace("K", "k")} tokens · ${dollars(cost)}`);
-  return [theme.line("─".repeat(Math.max(0, width))), spread(counts, usage, width)];
+  const counts = `${rooms.length - closed} open · ${closed} closed`;
+  const usage = `${compactTokens.format(tokens).replace("K", "k")} tokens · ${dollars(cost)}`;
+  const left = counts.length + usage.length + 2 <= width ? counts : counts.replace(" · ", " ");
+  return [theme.line("─".repeat(Math.max(0, width))), spread(theme.dim(left), theme.dim(usage), width)];
 }
 
 export interface RoomDetail {
@@ -110,8 +117,9 @@ export function roomDetail({
     const liveActivity = items?.some((item) => "steps" in item && item.live);
     return {
       head: [
-        spread(
-          [theme.strong(`#${room.id} ${room.title}`), sessionSettings(room.sessions[0])].filter(Boolean).join(" · "),
+        transcriptHeader(
+          theme.strong(`#${room.id} ${room.title}`),
+          room.sessions[0],
           roomStatus(room, room.sessions[0]),
           width,
         ),
@@ -201,17 +209,12 @@ export function sessionDetail(
   return detailColumn(scroll, focused, (width) => {
     const items = transcript && timeline(transcript, name);
     const state = session.working ? `${spinner()} ${theme.muted("working")}` : theme.dim("idle");
-    const facts = [contextUse(session), dollars(session.cost)];
     return {
       head: [
-        spread(
-          [
-            `${theme.strong(`#${room.id}`)} ${theme.dim("›")} ${theme.strong(`${session.key}-${session.worker}`)}`,
-            sessionSettings(session),
-          ]
-            .filter(Boolean)
-            .join(" · "),
-          `${state}   ${theme.muted(facts.filter(Boolean).join(" · "))}`,
+        transcriptHeader(
+          `${theme.strong(`#${room.id}`)} ${theme.dim("›")} ${theme.strong(`${session.key}-${session.worker}`)}`,
+          session,
+          [state, theme.muted(`${contextUse(session)} · ${dollars(session.cost)}`)],
           width,
         ),
         "",
@@ -228,7 +231,7 @@ export function sessionDetail(
  * The room's sandbox, its work against the commit it opened on, Git work under way, how full its manager's context
  * is, and what the room has cost.
  */
-function roomStatus(room: RoomView, manager: SessionView | undefined): string {
+function roomStatus(room: RoomView, manager: SessionView | undefined): string[] {
   // Design: the sandbox is a dot, green while its VM runs, gray otherwise; its state needs no word.
   return [
     `${room.sandbox === "running" ? theme.green("●") : theme.dim("●")} ${theme.muted("Sandbox")}`,
@@ -236,7 +239,7 @@ function roomStatus(room: RoomView, manager: SessionView | undefined): string {
     ...room.operations.map((operation) => `${spinner()} ${theme.muted(operation)}`),
     ...(manager && !room.closedAt ? [theme.muted(contextUse(manager))] : []),
     theme.muted(dollars(room.cost)),
-  ].join("   ");
+  ];
 }
 
 /** `+12 −3 · 4 files`, or `no changes`. */

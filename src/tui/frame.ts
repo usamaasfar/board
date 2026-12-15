@@ -94,7 +94,7 @@ function visibleLines(column: Column, width: number, rows: number, registerWheel
 }
 
 /** `rows` of `lines`, starting where `line` is in view. */
-export function inView(lines: string[], line: number, rows: number): string[] {
+function inView(lines: string[], line: number, rows: number): string[] {
   const start = Math.max(0, Math.min(line - rows + 1, lines.length - rows));
   return lines.slice(start, start + rows);
 }
