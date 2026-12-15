@@ -1,5 +1,5 @@
 import type { Template } from "../../config/schema.ts";
-import type { Identity } from "./repository.ts";
+import type { Identity, RoomBase } from "./repository.ts";
 import type { Vm } from "./vm.ts";
 
 const SEED = "/tmp/seed.bundle";
@@ -17,12 +17,18 @@ export async function seedClone(
   branch: string,
   template: Template,
   author: Identity,
+  base: RoomBase | null,
 ): Promise<string> {
   await vm.upload(name, bundle, SEED);
-  const output = await vm.run(
-    name,
-    `git clone -q ${SEED} /work && rm ${SEED} && cd /work && git checkout -q -b ${branch} && git rev-parse HEAD`,
-  );
+  const steps = [`git clone -q --no-checkout ${SEED} /work`, `rm ${SEED}`, "cd /work"];
+  if (base) {
+    const missing = `Pinned commit ${base.commit} is no longer in the bundle from ${base.branch}. Restore the branch history or create a new room.`;
+    steps.push(
+      `(git cat-file -e ${quote(`${base.commit}^{commit}`)} 2>/dev/null || { echo ${quote(missing)} >&2; exit 1; })`,
+    );
+  }
+  steps.push(`git checkout -q -b ${branch} ${quote(base?.commit ?? "HEAD")}`, "git rev-parse HEAD");
+  const output = await vm.run(name, steps.join(" && "));
   await setAuthor(vm, name, author);
   if (template.setup) await vm.run(name, `cd /work && ${template.setup}`);
   return output.split("\n").at(-1) ?? "";

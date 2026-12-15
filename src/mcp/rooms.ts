@@ -13,7 +13,7 @@ export function roomTools(server: McpServer, answer: Answer) {
     "room_create",
     {
       description:
-        "Open a room with its own manager and give it the outcome you want. The manager answers in the room; read it with room_read. The title defaults to the message's first line.",
+        "Open a room at the current commit of the local default branch and brief its manager. Use sandbox_pull to bring in another branch. The title defaults to the message's first line.",
       inputSchema: z.object({ message: z.string().min(1), title: z.string().min(1).max(80).optional() }),
     },
     ({ message, title }) =>
@@ -26,7 +26,7 @@ export function roomTools(server: McpServer, answer: Answer) {
     "room_read",
     {
       description:
-        "A room now, and its manager's latest final answer. With worker, page or limit, an exchange instead, newest first; each page names the next. worker reads one of its workers, like 2-coder.",
+        "A room now, its starting commit, and its manager's latest final answer. With worker, page or limit, an exchange instead, newest first; each page names the next. worker reads one of its workers, like 2-coder.",
       inputSchema: z.object({
         room,
         worker: z.string().optional(),
@@ -40,8 +40,11 @@ export function roomTools(server: McpServer, answer: Answer) {
           const { messages, next } = await rooms.history(id, { worker, limit, page });
           return `${messages.map(transcript).join("\n\n") || "Nothing yet."}${next ? `\n\nEarlier: page ${next}` : ""}`;
         }
-        const { latestAnswer, ...room } = await rooms.read(id);
-        return `${roomLine(room)}\n\n${latestAnswer ?? "No answer yet."}`;
+        const { base, latestAnswer, ...room } = await rooms.read(id);
+        const startingPoint = base
+          ? `${base.commit.slice(0, 7)} (${base.branch})`
+          : "unknown (created before bases were recorded)";
+        return `${roomLine(room)}\nbase ${startingPoint}\n\n${latestAnswer ?? "No answer yet."}`;
       }),
   );
   server.registerTool(

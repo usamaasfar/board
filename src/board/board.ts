@@ -20,7 +20,7 @@ import { reporterTasks } from "./rooms/reporter.ts";
 import { createRooms, roomTasks } from "./rooms/rooms.ts";
 import { sandboxEnv } from "./sandbox/env.ts";
 import { createMicrosandbox } from "./sandbox/microsandbox.ts";
-import { BOARD_IDENTITY, Repository } from "./sandbox/repository.ts";
+import { BOARD_IDENTITY, Repository, type RoomBase } from "./sandbox/repository.ts";
 import { Sandboxes } from "./sandbox/sandboxes.ts";
 import { createTransferTask } from "./sandbox/transfer.ts";
 import { Tasks } from "./tasks.ts";
@@ -57,6 +57,7 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
     () => config.sandbox,
     config.name,
     author,
+    (room): Promise<RoomBase | null> => rooms.base(room),
   );
   stack.defer(() => sandboxes.close());
   const transfer = createTransferTask(sandboxes);
@@ -90,6 +91,7 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
 
   const rooms = createRooms(
     harness,
+    repository,
     () => {
       const { model, thinking } = config.manager;
       const [provider, modelId] = splitModel(model);

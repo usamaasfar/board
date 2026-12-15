@@ -9,7 +9,7 @@ import { observe } from "../observation.ts";
 import { exportBranch, mergeBundle, seedClone, setAuthor } from "./clones.ts";
 import { connectExecution } from "./execution.ts";
 import { type Observation, observation, observeScript, readPath } from "./files.ts";
-import { checkBranch, type Identity, type Repository } from "./repository.ts";
+import { checkBranch, type Identity, type Repository, type RoomBase } from "./repository.ts";
 import type { Vm } from "./vm.ts";
 
 const IDLE = 5 * 60_000;
@@ -44,6 +44,8 @@ export class Sandboxes {
     private readonly board: string,
     /** Who the rooms' commits are by: the developer's Git identity, read when the Board starts, or Board's. */
     readonly author: Identity,
+    /** Reads the room's pinned base, null only for rooms made before bases were recorded. */
+    private readonly roomBase: (room: number) => Promise<RoomBase | null>,
   ) {}
 
   /** The room's execution environment: starts its VM, and clones the repository into it the first time. */
@@ -158,18 +160,28 @@ export class Sandboxes {
     const name = this.name(room);
     const clone = this.clone(room);
     const template = this.template();
+    const base = await this.roomBase(room);
+    const cloned = existsSync(join(clone, ".git"));
+    const seeded = cloned && (!base || existsSync(this.base(room)));
+    if (cloned && !seeded) {
+      // The pin's checkout or setup didn't finish. Don't reuse the partial clone.
+      await this.vm.stop(name);
+      await rm(clone, { recursive: true, force: true });
+    }
+    if (!seeded) await rm(this.base(room), { force: true });
     await mkdir(clone, { recursive: true });
     await this.vm.start(name, template, clone);
-    if (existsSync(join(clone, ".git"))) {
+    if (seeded) {
       // A room made before the author changed commits as the current one.
       await setAuthor(this.vm, name, this.author);
     } else {
       const bundle = join(this.directory, `room-${room}.bundle`);
       try {
-        await this.repository.bundle(bundle);
+        // Keep HEAD seeding for legacy rooms that never started.
+        await this.repository.bundle(bundle, base ? `refs/heads/${base.branch}` : "HEAD");
         await Bun.write(
           this.base(room),
-          await seedClone(this.vm, name, bundle, this.branch(room), template, this.author),
+          await seedClone(this.vm, name, bundle, this.branch(room), template, this.author, base),
         );
       } finally {
         await rm(bundle, { force: true });
