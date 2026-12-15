@@ -200,8 +200,8 @@ days after the room closes.
 
 Moving work between the repository and a sandbox is explicit, and
 nothing else writes to the repository:
-`sandbox_pull` merges a repository branch into the room,
-`sandbox_push` puts the room's work on a repository branch. Each is
+`sandbox_import` merges a repository branch into the room,
+`sandbox_export` puts the room's work on a repository branch. Each is
 a durable task that reports in the room's history. Reading a room
 never starts its VM or changes Git state.
 

@@ -22,7 +22,7 @@ Room IDs are positive numbers, not strings like `"#3"`. Titles are nonempty and 
 | `room_close(room)`                        | Stops room work and its VM. Starts the 32-day retention period. Does not write to your repository.                                         |
 | `room_reopen(room)`                       | Returns a closed room to the open list without starting a run.                                                                             |
 
-A new room starts from the commit on the local default branch when `room_create` is called, regardless of what is checked out. Board uses the local branch named by `origin/HEAD`, or looks for `main` then `master` if `origin/HEAD` is unavailable. Board doesn’t fetch. If the default branch can’t be resolved locally, creation fails. The local branch must still contain that commit when the room’s sandbox first starts; if the branch was rewritten and no longer contains it, startup fails rather than using a different commit. To bring in another branch, use `sandbox_pull`.
+A new room starts from the commit on the local default branch when `room_create` is called, regardless of what is checked out. Board uses the local branch named by `origin/HEAD`, or looks for `main` then `master` if `origin/HEAD` is unavailable. Board doesn’t fetch. If the default branch can’t be resolved locally, creation fails. The local branch must still contain that commit when the room’s sandbox first starts; if the branch was rewritten and no longer contains it, startup fails rather than using a different commit. To bring in another branch, use `sandbox_import`.
 
 Creation and messaging acknowledge acceptance; they don’t wait for a model answer. A message also reopens a closed room. If closing is still underway, reopening and delivery follow cleanup. **After 32 days continuously closed the sandbox is deleted and the room can’t reopen.** History remains readable.
 
@@ -68,8 +68,8 @@ Both take a room number and a local repository branch name, such as `"review/sta
 
 | Tool                         | Result                                                                                             |
 | ---------------------------- | -------------------------------------------------------------------------------------------------- |
-| `sandbox_push(room, branch)` | Commits pending sandbox changes and creates or fast-forwards the target branch in your repository. |
-| `sandbox_pull(room, branch)` | Merges the repository branch into an open room. Conflicts stay in the sandbox.                     |
+| `sandbox_export(room, branch?)` | Room → local repository. Commits pending room changes and creates or fast-forwards the target branch (the room branch by default). |
+| `sandbox_import(room, branch)` | Local repository → room. Merges the local branch into an open room. Conflicts stay in the sandbox. |
 
 A transfer can finish before the call returns or be acknowledged as pending. Known failures return MCP tool errors, including conflicts. For pending operations, read room history for the outcome before retrying or relying on the result. Stopping a room doesn’t cancel an independent transfer.
 

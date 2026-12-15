@@ -3,8 +3,8 @@
 The room’s branch lives inside its clone. A manager can commit there without changing your repository. Your coding agent uses two MCP tools to move code explicitly:
 
 ```text
-room sandbox  ── sandbox_push ──▶  local repository branch
-room sandbox  ◀── sandbox_pull ──  local repository branch
+room sandbox  ── sandbox_export ──▶  local repository branch
+room sandbox  ◀── sandbox_import ──  local repository branch
 ```
 
 Neither tool publishes to a remote. The following example assumes room 3, base `main`, and a new local review branch.
@@ -17,13 +17,13 @@ If the result falls short, send concrete feedback to the manager and review agai
 
 ## 2. Transfer accepted work
 
-Once the work is accepted and the developer agrees, call `sandbox_push` with `{"room":3,"branch":"review/startup"}`. It commits pending changes and creates or fast-forwards the local branch, which must not be checked out. If the transfer is pending, check `room_read` history for the outcome; an existing branch alone doesn’t prove success.
+Once the work is accepted and the developer agrees, export it with `sandbox_export` with `{"room":3,"branch":"review/startup"}`. It commits pending changes and creates or fast-forwards the local branch, which must not be checked out. If the transfer is pending, check `room_read` history for the outcome; an existing branch alone doesn’t prove success.
 
 Verify the branch tip and its diff against the intended base, and run relevant checks on that revision in a separate worktree if needed. Make sure it matches what was accepted. For independent review of a specific revision, give the reviewer its commit ID and ensure their room has the code.
 
 ## 3. Handle changes on the repository side
 
-If `main` has advanced, ask the coding agent to call `sandbox_pull` with `{"room":3,"branch":"main"}`. This commits pending sandbox work and merges local `main` into the room. It doesn’t fetch from a remote.
+If `main` has advanced, ask the coding agent to call `sandbox_import` with `{"room":3,"branch":"main"}`. This import commits pending sandbox work and merges local `main` into the room. It doesn’t fetch from a remote.
 
 If a push is refused because the review branch has commits the room lacks, pull **that branch** into the room or choose a fresh review branch. A conflicting pull returns a tool error and leaves conflicts in the room for the manager. Verify the resolution and rerun checks before pushing again.
 
