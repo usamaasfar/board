@@ -3,6 +3,7 @@ import type { RoomView, SessionView } from "../../shared/overview.ts";
 import type { Diff } from "../../shared/sandbox.ts";
 import type { Message, Transcript } from "../../shared/transcript.ts";
 import { type Column, detailColumn, type Scroll } from "../frame.ts";
+import type { ListViewport } from "../list-viewport.ts";
 import { invert, MUTED_OPEN, messageTheme, spinner, textStyles } from "../style.ts";
 import { ago, clock, dayLabel, duration, sameDay, spread } from "../text.ts";
 import { theme } from "../theme.ts";
@@ -57,7 +58,7 @@ export function roomList(rooms: RoomView[], selected: number, focused: boolean):
       const right = [`${status}  ${timedCost}`, timedCost].find((facts) => facts.length <= factsWidth) ?? cost;
       return spread(`${number}${title}`, theme.dim(right), width);
     },
-    { foot: (width) => roomTotals(rooms, width) },
+    { foot: { render: (width) => roomTotals(rooms, width), flush: true } },
   );
 }
 
@@ -70,7 +71,7 @@ function roomTotals(rooms: RoomView[], width: number): string[] {
   const cost = rooms.every((room) => room.cost !== undefined)
     ? rooms.reduce((sum, room) => sum + (room.cost ?? 0), 0)
     : undefined;
-  const counts = theme.dim(`  ${rooms.length - closed} open · ${closed} closed`);
+  const counts = theme.dim(`${rooms.length - closed} open · ${closed} closed`);
   const usage = theme.dim(`${compactTokens.format(tokens).replace("K", "k")} tokens · ${dollars(cost)}`);
   return [theme.line("─".repeat(Math.max(0, width))), spread(counts, usage, width)];
 }
@@ -80,6 +81,7 @@ export interface RoomDetail {
   transcript?: Transcript;
   /** The selected session, while the Workers list has focus. */
   selected?: number;
+  workers: ListViewport;
   unavailable: boolean;
   scroll: Scroll;
   focused: boolean;
@@ -91,7 +93,16 @@ export interface RoomDetail {
  * A room as a conversation, live, under its header: what the coding agent and the sessions sent its manager, the
  * manager's activity, and its answers. Its Workers list sits at the bottom.
  */
-export function roomDetail({ room, transcript, selected, unavailable, scroll, focused, expanded }: RoomDetail): Column {
+export function roomDetail({
+  room,
+  transcript,
+  selected,
+  workers,
+  unavailable,
+  scroll,
+  focused,
+  expanded,
+}: RoomDetail): Column {
   const working = room.sessions[0]?.working;
   return detailColumn(scroll, focused, (width) => {
     const items = transcript && timeline(transcript, "manager");
@@ -111,7 +122,10 @@ export function roomDetail({ room, transcript, selected, unavailable, scroll, fo
         ...(working && !liveActivity ? ["", managerWorking()] : []),
         ...(unavailable ? ["", theme.dim("Room disconnected. Reselect it to retry.")] : []),
       ],
-      foot: workerList(room.sessions.slice(1), selected, width),
+      foot: (rows) => ({
+        lines: workerList(room.sessions.slice(1), selected, width, rows, workers),
+        wheel: workers.wheel,
+      }),
     };
   });
 }
@@ -120,11 +134,17 @@ export function roomDetail({ room, transcript, selected, unavailable, scroll, fo
  * Each session as one row: its name, what it's doing now, and how long it has worked and what it cost. Finished ones
  * fold into one line with what they cost together, unless the list has focus.
  */
-function workerList(sessions: SessionView[], selected: number | undefined, width: number): string[] {
-  if (!sessions.length) return [];
+function workerList(
+  sessions: SessionView[],
+  selected: number | undefined,
+  width: number,
+  rows: number,
+  viewport: ListViewport,
+): string[] {
+  if (!sessions.length || rows < 2) return [];
   const shown = selected === undefined ? sessions.filter((session) => session.working) : sessions;
   const done = sessions.filter((session) => !shown.includes(session));
-  const rows = shown.map((session, i) => {
+  const lines = shown.map((session, i) => {
     const line = sessionRow(session, width - 3);
     const last = i === shown.length - 1 && !done.length;
     return theme.line(last ? "╰─ " : "├─ ") + (i === selected ? invert(line, width - 3) : line);
@@ -132,17 +152,16 @@ function workerList(sessions: SessionView[], selected: number | undefined, width
   const total = done.every((session) => session.cost !== undefined)
     ? done.reduce((sum, session) => sum + (session.cost ?? 0), 0)
     : undefined;
-  return [
-    "",
-    theme.muted("Workers"),
-    ...rows,
-    ...(done.length
-      ? [
-          theme.line("╰─ ") +
-            spread(`${theme.green("✓")} ${theme.dim(`${done.length} done`)}`, theme.dim(dollars(total)), width - 3),
-        ]
-      : []),
-  ];
+  if (done.length)
+    lines.push(
+      theme.line("╰─ ") +
+        spread(`${theme.green("✓")} ${theme.dim(`${done.length} done`)}`, theme.dim(dollars(total)), width - 3),
+    );
+  const header = rows >= 4 ? ["", theme.muted("Workers")] : [theme.muted("Workers")];
+  // Keep some transcript visible when the Workers list itself overflows.
+  const capacity =
+    lines.length + header.length < rows ? lines.length : Math.max(1, Math.floor((rows - header.length) / 2));
+  return [...header, ...viewport.view(lines, selected ?? 0, capacity)];
 }
 
 /** Every session of one worker, each under its room's number. */

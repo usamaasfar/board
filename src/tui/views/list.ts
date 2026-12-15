@@ -23,7 +23,10 @@ export function listColumn<T>(
   focused: boolean,
   empty: string,
   row: Row<T>,
-  { head, foot }: { head?: (width: number) => string; foot?: (width: number) => string[] } = {},
+  {
+    head,
+    foot,
+  }: { head?: (width: number) => string; foot?: { render(width: number): string[]; flush?: boolean } } = {},
 ): Column {
   return {
     width: 0,

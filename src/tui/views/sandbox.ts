@@ -1,6 +1,7 @@
 import type { RoomView } from "../../shared/overview.ts";
 import type { Diff, FileEntry, SandboxPath } from "../../shared/sandbox.ts";
-import { type Column, detailColumn, inView, type Scroll } from "../frame.ts";
+import { type Column, detailColumn, type Scroll } from "../frame.ts";
+import type { ListViewport } from "../list-viewport.ts";
 import { invert } from "../style.ts";
 import { spread, until } from "../text.ts";
 import { theme } from "../theme.ts";
@@ -62,11 +63,12 @@ export function sandboxList(
   folder: SandboxPath | undefined,
   selected: number,
   focused: boolean,
+  viewport: ListViewport,
 ): Column {
   const entries = folderEntries(folder);
   return {
     width: 0,
-    fill: (width, height) => {
+    fill: (width, height, registerWheel) => {
       const where = dir ? `sandbox › ${dir}` : "sandbox";
       const head = [
         spread(
@@ -87,7 +89,8 @@ export function sandboxList(
         lines.push(i === selected && focused ? invert(line, width) : line);
       });
       if (!entries.length) lines.push(theme.dim(`  ${emptyFolder(folder)}`));
-      return [...head, ...inView(lines, at, height - head.length)];
+      registerWheel(0, height, viewport.wheel);
+      return [...head, ...viewport.view(lines, at, height - head.length)];
     },
   };
 }
