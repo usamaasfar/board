@@ -7,7 +7,6 @@ manager:
   thinking: high
   mcp: [context7]
   skills: [principle-imp, principle-bug, blunt-code, review, research, manage-board-tasks]
-  instructions: [instructions/team, instructions/manager]
 
 workers:
   coder:
@@ -19,7 +18,6 @@ workers:
       Coder. Builds one change at a time in the room's sandbox: the code, its docs, and the board skill when a tool
       changes. Follows AGENTS.md. Done means bun typecheck, bun format and bun knip pass and the change was tried for
       real.
-    instructions: [instructions/team, instructions/coder]
 
   reviewer:
     model: openai-codex/gpt-6.1-terra
@@ -28,7 +26,6 @@ workers:
     role: |
       Reviewer. Reads the diff in the room's sandbox, runs the checks, tries the change, and reports findings with
       file:line, bugs first. Holds the change to AGENTS.md and the docs. Doesn't edit code.
-    instructions: [instructions/team, instructions/reviewer]
 
   researcher:
     model: openai-codex/gpt-6.1-terra
@@ -38,7 +35,6 @@ workers:
     role: |
       Researcher. Reads library docs and the web, compares how other tools solve a problem, and reports findings with
       sources for the manager to decide on. Writes no code.
-    instructions: [instructions/team, instructions/researcher]
 
 statuses: # in order; new tasks start in the first
   backlog:
