@@ -17,6 +17,14 @@ const GROUP_MS = 5 * 60_000;
 const sessionName = (session: SessionView) =>
   session.key === "manager" ? "manager" : `#${session.key} ${session.worker}`;
 
+/** The session's own model ID and thinking level, when known. */
+const sessionSettings = (session: SessionView | undefined) => {
+  if (!session) return "";
+  const model = session.model?.slice(session.model.indexOf("/") + 1);
+  const settings = [model, session.thinking].filter(Boolean).join(" · ");
+  return settings ? theme.muted(settings) : "";
+};
+
 /** Dollars, or a dash when unknown: nothing ran yet, or its model has no prices. */
 const dollars = (cost: number | undefined) => (cost === undefined ? "$–" : `$${cost.toFixed(2)}`);
 
@@ -90,7 +98,14 @@ export function roomDetail({ room, transcript, selected, unavailable, scroll, fo
     // The transcript and overview arrive independently; live activity labels itself even if the overview lags.
     const liveActivity = items?.some((item) => "steps" in item && item.live);
     return {
-      head: [spread(theme.strong(`#${room.id} ${room.title}`), roomStatus(room, room.sessions[0]), width), ""],
+      head: [
+        spread(
+          [theme.strong(`#${room.id} ${room.title}`), sessionSettings(room.sessions[0])].filter(Boolean).join(" · "),
+          roomStatus(room, room.sessions[0]),
+          width,
+        ),
+        "",
+      ],
       body: (w) => [
         ...(items ? conversation(items, w, "coding agent", expanded, managerWorking) : [theme.dim("Loading…")]),
         ...(working && !liveActivity ? ["", managerWorking()] : []),
@@ -167,15 +182,16 @@ export function sessionDetail(
   return detailColumn(scroll, focused, (width) => {
     const items = transcript && timeline(transcript, name);
     const state = session.working ? `${spinner()} ${theme.muted("working")}` : theme.dim("idle");
-    const facts = [
-      session.model && `${session.model} ${session.thinking ?? ""}`.trim(),
-      contextUse(session),
-      dollars(session.cost),
-    ];
+    const facts = [contextUse(session), dollars(session.cost)];
     return {
       head: [
         spread(
-          `${theme.strong(`#${room.id}`)} ${theme.dim("›")} ${theme.strong(name)}`,
+          [
+            `${theme.strong(`#${room.id}`)} ${theme.dim("›")} ${theme.strong(`${session.key}-${session.worker}`)}`,
+            sessionSettings(session),
+          ]
+            .filter(Boolean)
+            .join(" · "),
           `${state}   ${theme.muted(facts.filter(Boolean).join(" · "))}`,
           width,
         ),
