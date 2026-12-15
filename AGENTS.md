@@ -330,9 +330,16 @@ remains untested.
 ## Releases
 
 Releases come from Git tags. The tag is the version.
-`release.yml` builds and publishes it. Users install through
-`install.sh`.
+`release.yml` builds every platform, runs each build on its own
+platform with `scripts/smoke.sh`, and publishes only if all pass.
+Users install through `install.sh`.
 
-Keep `package.json` at `0.0.0` on main. Never reuse a version.
+Release an alpha (`v0.1.0-alpha.3`) first, test it on a real
+machine, then tag the stable version. Keep `package.json` at
+`0.0.0` on main. Never reuse a version.
+
+A user's `durable.sqlite` outlives each version. Once a release is
+out, change what a durable task or document stores only with a new
+`version` and its migration, and upgrade Pi Durable deliberately.
 
 Follow the attribution instructions in `CLAUDE.md`.

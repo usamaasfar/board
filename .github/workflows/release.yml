@@ -2,7 +2,7 @@ name: Release
 
 # Push a tag: `git tag v0.1.0-alpha.1 && git push --tags`. The tag is the version: this job writes it into package.json
 # before building, and commits nothing, so package.json stays 0.0.0 on main. A version with a `-` is a pre-release,
-# which install.sh skips once a full release exists.
+# which install.sh skips once a full release exists. Nothing is published until every build has run on its platform.
 on:
   push:
     tags: ["v*"]
@@ -11,7 +11,7 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -25,17 +25,54 @@ jobs:
       - run: bun run format:check
       - run: bun run typecheck
       - run: bun run knip
+      - run: bun test
       # Bun compiles for every platform from one machine; microsandbox's runtime for each comes from npm.
       - run: |
           bun run build darwin-arm64
           bun run build linux-x64
           bun run build linux-arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: builds
+          path: dist/board-*.tar.gz
+          if-no-files-found: error
+
+  smoke:
+    needs: build
+    strategy:
+      matrix:
+        include:
+          - { platform: darwin-arm64, runner: macos-14 }
+          - { platform: linux-x64, runner: ubuntu-latest }
+          - { platform: linux-arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: builds
+          path: dist
+      - name: Unpack
+        run: mkdir build && tar xzf "dist/board-${{ matrix.platform }}.tar.gz" -C build
+      - run: scripts/smoke.sh build
+
+  publish:
+    needs: smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: builds
+          path: dist
       - name: Checksums
         working-directory: dist
         run: sha256sum board-*.tar.gz > checksums.txt
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           flags=$([ "${GITHUB_REF_NAME#*-}" != "$GITHUB_REF_NAME" ] && echo --prerelease || true)
-          gh release create "$GITHUB_REF_NAME" dist/board-*.tar.gz dist/checksums.txt --generate-notes $flags
+          gh release create "$GITHUB_REF_NAME" dist/board-*.tar.gz dist/checksums.txt --generate-notes --verify-tag $flags
