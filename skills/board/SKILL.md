@@ -12,7 +12,7 @@ A room can keep working after this conversation ends. Leave the next coding agen
 
 ## Start with the workspace
 
-Call `view`. Look for decisions waiting on you, work already in progress, and commitments still open. Read the relevant rooms with `room_read` before starting another.
+Call `view`. Look for work already in progress and commitments still open. Read the relevant rooms with `room_read` before starting another.
 
 If Board's tools are missing, use `board status` to find the right URL. If needed, help the developer start the project with `board start <path>` and connect the printed HTTP MCP endpoint. Each endpoint selects one Board.
 
@@ -46,7 +46,7 @@ Use the least detail that answers your question. These examples assume room 3; u
 | What came before that?                               | `room_read({ room: 3, page: 2, limit: 6 })`           |
 | What did a worker conclude?                          | `room_read({ room: 3, worker: "1-coder", limit: 6 })` |
 
-Default reads show activity and the latest final answer. A room is working while its manager or any of its workers is. An earlier answer may predate the latest request. Check the room's activity and any request for input before calling work complete.
+Default reads show activity and the latest final answer. A room is working while its manager or any of its workers is. An earlier answer may predate the latest request. Check the room's activity and whether the answer asks for a decision before calling work complete.
 
 Passing either `page` or `limit` switches to history. Even `limit: 1` can return your own message instead of the manager's answer. Page 1 is newest; items within a page run oldest to newest. Keep the same limit when paging back. Queued inputs show delivery time. Passive notices show creation time, may appear later, and don't call for an answer.
 

@@ -128,8 +128,9 @@ history survive the coding agent that opened it. Rooms are numbered
 The coding agent gives the manager direction through MCP. The
 manager's final answers are what the coding agent reads. A room is
 open or closed (its lifecycle), and working or idle (its activity):
-working while its manager or any worker has a run. Idle isn't done.
-A manager asks for a decision explicitly.
+working while its manager or any worker has a run. Idle isn't done:
+the manager's latest answer says where it stands, including any
+decision it needs.
 
 The coding agent's messages steer the manager's run, or follow it
 up. `room_read` shows a room now and its manager's latest final

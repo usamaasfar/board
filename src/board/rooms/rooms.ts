@@ -1,4 +1,4 @@
-import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   type AgentChange,
   type ConversationId,
@@ -10,7 +10,6 @@ import {
   LiveDoc,
   ROOT_CONVERSATION_ID,
   type TaskId,
-  type ToolExecutionApi,
   type Tx,
 } from "@earendil-works/pi-durable";
 import { ABORTED, COMPLETED } from "../outcomes.ts";
@@ -38,8 +37,6 @@ type Room = {
   closedAt?: number;
   /** The task of its latest close: a message or reopen waits until it's done. */
   closing?: TaskId;
-  /** Its manager asked the coding agent for a decision; the coding agent's next message clears it. */
-  waiting?: boolean;
 };
 
 const Rooms = defineDoc<{ rooms: Room[] }>({
@@ -65,15 +62,6 @@ const Start = defineTask<{ text: string }, { phase: "send" }, null>({
   },
   abort: (_task, runtime, context) => runtime.commit(() => ABORTED, context),
 });
-
-/** Marks the calling manager's room as waiting for the coding agent's decision. */
-export async function requestInput(api: ToolExecutionApi, context: Context): Promise<void> {
-  await api.commit(async (tx) => {
-    const room = (await tx.doc(Rooms)).rooms.find((known) => known.conversationId === api.conversationId);
-    if (!room) throw new Error("This conversation isn't a room's manager.");
-    room.waiting = true;
-  }, context);
-}
 
 export const roomTasks = defineExtension({ name: "board-rooms", tasks: [Start] });
 
@@ -132,14 +120,14 @@ export function createRooms(
    * Opens the room, unless it is over, in one commit with `change`. While a close is under way, waits for it first, so
    * nothing sent after a close is stopped by it.
    */
-  async function open(id: number, change: (tx: Tx, room: Room) => Promise<void>): Promise<void> {
+  async function open(id: number, change?: (tx: Tx) => Promise<void>): Promise<void> {
     for (;;) {
       const closing = await harness.commit(async (tx) => {
         const room = (await tx.doc(Rooms)).rooms.find((known) => known.id === id);
         if (!room) throw new Error(`No room #${id}.`);
         if (room.closing && (await underway(tx, room.closing))) return room.closing;
         if (room.state === "expired") throw new Error(`Room #${id} is over: its sandbox was removed.`);
-        await change(tx, room);
+        await change?.(tx);
         room.state = "open";
         room.activeAt = Date.now();
         delete room.closing;
@@ -204,9 +192,8 @@ export function createRooms(
     /** Steers the manager's run, or starts one; with `followUp`, waits for the current answer first. Reopens a closed room. */
     async send(id: number, message: string, { followUp = false } = {}): Promise<void> {
       const conversation = await manager(await find(id));
-      await open(id, async (tx, room) => {
+      await open(id, async (tx) => {
         await conversation.admit(tx, input("coding agent", message, { whenBusy: followUp ? "followUp" : "steer" }));
-        delete room.waiting;
       });
     },
 
@@ -230,7 +217,7 @@ export function createRooms(
     },
 
     async reopen(id: number): Promise<void> {
-      await open(id, async () => {});
+      await open(id);
     },
 
     /** Whether the room's manager or any of its workers has a run under way. */
