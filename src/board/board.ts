@@ -4,10 +4,12 @@ import { createRegistry, defineExtension } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import type { BoardPaths } from "../config/paths.ts";
 import type { Config } from "../config/schema.ts";
+import type { Auth } from "../integrations/auth.ts";
 import { splitModel } from "../integrations/models.ts";
 import { skillProblem } from "../shared/pages.ts";
 import { openDatabase } from "./database.ts";
 import { createExtensions } from "./extensions/index.ts";
+import { McpServers, mcpExtensionName } from "./extensions/mcp.ts";
 import { openHarness } from "./harness.ts";
 import { Overview } from "./overview.ts";
 import { Pages } from "./pages.ts";
@@ -27,7 +29,7 @@ export type Board = Awaited<ReturnType<typeof openBoard>>;
 const HOUR = 60 * 60 * 1000;
 
 /** Opens one Board's storage, installs what its conversations run with, and resumes unfinished work. */
-export async function openBoard(initial: Config, paths: BoardPaths, models: Models) {
+export async function openBoard(initial: Config, paths: BoardPaths, models: Models, auth: Auth) {
   // The server holds the workspace lock before anything is opened.
   await using stack = new AsyncDisposableStack();
   const db = stack.adopt(openDatabase(paths.data), (database) => database.close());
@@ -36,7 +38,7 @@ export async function openBoard(initial: Config, paths: BoardPaths, models: Mode
   let config = initial;
   const tasks = new Tasks(db, () => config.statuses);
   const pages = new Pages(db);
-  let extensions = createExtensions(config.workers, tasks, pages);
+  let extensions = createExtensions(config.manager, config.workers, tasks, pages);
 
   const sandboxes = new Sandboxes(
     createMicrosandbox(),
@@ -50,6 +52,9 @@ export async function openBoard(initial: Config, paths: BoardPaths, models: Mode
   const close = createCloseTask(sandboxes);
 
   const registry = createRegistry();
+  // The MCP servers `board.yaml` gives workers: connected now, so a missing sign-in stops the start, not a worker.
+  const mcp = await McpServers.connect(initial.mcp, auth, registry);
+  stack.defer(() => mcp.close());
   for (const extension of [
     CodingTools,
     extensions.workspace,
@@ -77,11 +82,18 @@ export async function openBoard(initial: Config, paths: BoardPaths, models: Mode
     () => {
       const { model, thinking } = config.manager;
       const [provider, modelId] = splitModel(model);
-      return { model: { provider, modelId }, thinkingLevel: thinking, extensions: { add: [extensions.manager] } };
+      const { manager } = config;
+      return {
+        model: { provider, modelId },
+        thinkingLevel: thinking,
+        // The manager's own MCP servers come with it, as a worker's come with its role.
+        extensions: { add: [extensions.manager, ...manager.mcp.map((name) => ({ name: mcpExtensionName(name) }))] },
+      };
     },
     { sandboxes, transfer, close },
   );
 
+  sandboxes.keepWhileBusy((room) => rooms.busy(room));
   const view = new Overview(harness, models, rooms, sandboxes, tasks, pages, () => config);
 
   harness.resume();
@@ -106,7 +118,8 @@ export async function openBoard(initial: Config, paths: BoardPaths, models: Mode
       }
     }
 
-    const replaced = createExtensions(next.workers, tasks, pages);
+    await mcp.update(next.mcp);
+    const replaced = createExtensions(next.manager, next.workers, tasks, pages);
     const removed = extensions.roles.filter(({ name }) => !replaced.roles.some((role) => role.name === name));
     for (const extension of [replaced.workspace, replaced.manager, ...replaced.roles]) registry.install(extension);
     for (const extension of removed) registry.uninstall(extension);

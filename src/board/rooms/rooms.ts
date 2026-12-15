@@ -218,6 +218,12 @@ export function createRooms(
       }, context);
     },
 
+    /** Whether the room's manager or any of its workers has a run under way. */
+    async busy(id: number): Promise<boolean> {
+      const { activity, workers } = await summary(await find(id));
+      return activity === "working" || workers.some((worker) => worker.activity === "working");
+    },
+
     /** The rooms document now, then after each change, for the terminal's overview. */
     async watch() {
       // The document exists once something has read it in a commit: a Board with no rooms yet has none.

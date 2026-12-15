@@ -24,7 +24,7 @@ Each room has a manager. You and your coding agent decide what a good result loo
 
 Rooms work in parallel, each in an isolated copy of your repository. Your checkout stays yours. You can follow progress in the terminal, review changes on a local branch, and decide what lands.
 
-The next session can see which commitments are still open, read the reasoning behind a change, and return to the manager who made it. Shared pages carry what one room learns into the next. Pages keep only their current text. Everyone can read them; managers can edit them, including instructions and skills.
+The next session can see which commitments are still open, read the reasoning behind a change, and return to the manager who made it. Shared pages carry what one room learns into the next. Pages keep only their current text. Everyone can read them; your coding agent writes them, including instructions and skills.
 
 ## Get started
 

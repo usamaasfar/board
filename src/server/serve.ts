@@ -120,11 +120,17 @@ export async function serve(path: string, port: number): Promise<void> {
   await writeFile(paths.token, token, { mode: 0o600 });
   await writeFile(paths.pid, String(process.pid));
 
-  const models = loadModels(new Auth(paths.auth));
+  const auth = new Auth(paths.auth);
+  const models = loadModels(auth);
   const problems = await modelProblems(models, [config.manager, ...config.workers]);
   if (problems.length > 0) {
     console.error(problems.join("\n"));
     await shutdown(1);
   }
-  board = await openBoard(config, paths, models);
+  try {
+    board = await openBoard(config, paths, models, auth);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
+    await shutdown(1);
+  }
 }

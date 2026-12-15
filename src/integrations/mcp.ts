@@ -21,7 +21,7 @@ export class McpSignInRequired extends Error {
     readonly server: McpServer,
     readonly challenge?: OAuthChallenge,
   ) {
-    super(`${server.name} isn't signed in.`);
+    super(`${server.name} isn't signed in. Run board login.`);
   }
 }
 
