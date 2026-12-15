@@ -4,9 +4,9 @@ Use a page when knowing something today should change how another room works tom
 
 ## Turn a finding into a reusable procedure
 
-After a startup investigation, ask the manager to write `benchmarks/cold-start`. A useful page names the environment, the exact measurement command, what counts as a cold run, and why the team chose that method. Include the baseline revision so a future reader can reproduce it.
+After a startup investigation, ask the manager for the procedure, then write it as `benchmarks/cold-start` yourself. A useful page names the environment, the exact measurement command, what counts as a cold run, and why the team chose that method. Include the baseline revision so a future reader can reproduce it.
 
-Use lowercase letters, digits, and hyphens in each path segment. Start each segment with a letter or digit and separate segments with `/`. Folders are implicit. A page is stored in Board, not as a Markdown file in Git. Normal Markdown links remain Markdown. The old `[[path]]` syntax is no longer a Board reference; stored text is unchanged.
+Use lowercase letters, digits, and hyphens in each path segment. Start each segment with a letter or digit and separate segments with `/`. Folders are implicit. A page is stored in Board, not as a Markdown file in Git. Markdown links stay ordinary Markdown.
 
 ## Update without overwriting another room
 
@@ -37,6 +37,6 @@ and the individual timings alongside the median.
 
 The frontmatter needs a description. If present, the name must match the skill. Pages below the skill path can hold supporting material. These workspace skills are separate from the [Board skill for your coding agent](../../skills/board/SKILL.md).
 
-Managers can write any page, including instructions and skills. Workers read pages but don’t write them. Trust managers with this access: edits to instructions and skills can shape future requests.
+Only your coding agent writes pages. Managers and workers read them. A page used as instructions or a skill can shape future requests, so review what you write there.
 
 [Manager and worker configuration](../configuration.md#manager-and-workers) · [Page tools](../mcp.md#pages)

@@ -10,6 +10,7 @@ import {
 } from "@earendil-works/pi-durable";
 import type { Worker } from "../../config/schema.ts";
 import { splitModel } from "../../integrations/models.ts";
+import { mcpExtensionName } from "../extensions/mcp.ts";
 import { shareSandbox } from "../sandbox/env.ts";
 import { Anchor, Reporter, type WorkerRef } from "./reporter.ts";
 
@@ -55,7 +56,7 @@ export async function createWorker(
       model: { provider, modelId },
       thinkingLevel: role.thinking,
       // Replaces the selection copied from the manager, so a worker has no manager tools.
-      extensions: { add: [{ name: roleExtensionName(role) }] },
+      extensions: { add: [roleExtensionName(role), ...role.mcp.map(mcpExtensionName)].map((name) => ({ name })) },
     });
     const worker = { id, conversationId: conversation.id };
     await shareSandbox(tx, api.conversationId, conversation.id);

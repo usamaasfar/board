@@ -21,18 +21,7 @@ export class Tasks {
   constructor(
     private readonly db: Database,
     private readonly statuses: () => readonly { name: string }[],
-  ) {
-    db.run(`
-      CREATE TABLE IF NOT EXISTS tasks (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        title TEXT NOT NULL,
-        description TEXT NOT NULL,
-        status TEXT NOT NULL,
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL
-      )
-    `);
-  }
+  ) {}
 
   private check(status: string): void {
     const names = this.statuses().map(({ name }) => name);

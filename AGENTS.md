@@ -179,18 +179,9 @@ Pages are shared Markdown documents addressed by path; folders are
 implicit. Only current text is retained, with an opaque edit token
 for optional stale-write detection.
 
-Everyone reads them. Managers write any valid page path.
-The coding agent writes and deletes. A deleted page leaves listings
+Everyone reads them. Only the coding agent writes and deletes. A deleted page leaves listings
 and search; writing the path again creates a new page. Instructions
 and skills can be pages.
-
-### Images
-
-The coding agent, managers and workers send images with their
-messages as native image content. Images a participant received are
-labelled with references, so it forwards them without copying their
-data. `share_image` attaches a sandbox file or a received image to
-the participant's next answer.
 
 ### Sandboxes
 

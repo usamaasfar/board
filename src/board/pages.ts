@@ -17,17 +17,7 @@ const fields = "path, content, token, created_at AS createdAt, updated_at AS upd
 export class Pages {
   readonly changes = new Changes();
 
-  constructor(private readonly db: Database) {
-    db.run(`
-      CREATE TABLE IF NOT EXISTS pages (
-        path TEXT PRIMARY KEY NOT NULL,
-        content TEXT NOT NULL,
-        token TEXT NOT NULL,
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL
-      )
-    `);
-  }
+  constructor(private readonly db: Database) {}
 
   list(): PageView[] {
     return this.db

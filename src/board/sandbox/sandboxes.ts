@@ -31,6 +31,7 @@ export class Sandboxes {
   private readonly reporting = new Map<number, Timer>();
   private readonly observations = new Map<number, Observation>();
   private readonly listeners = new Set<() => void>();
+  private busy: (room: number) => Promise<boolean> = async () => false;
 
   constructor(
     private readonly vm: Vm,
@@ -55,6 +56,11 @@ export class Sandboxes {
     const { env } = await connection;
     this.scheduleReport(room);
     return env;
+  }
+
+  /** Tells the sandboxes how to ask whether a room still has work: its VM is never stopped for idleness while it does. */
+  keepWhileBusy(busy: (room: number) => Promise<boolean>): void {
+    this.busy = busy;
   }
 
   /** What the overview shows of the room's sandbox. Never starts its VM. */
@@ -234,7 +240,11 @@ export class Sandboxes {
     clearTimeout(this.idle.get(room));
     this.idle.set(
       room,
-      setTimeout(() => void this.stop(room), IDLE),
+      setTimeout(async () => {
+        // Quiet for five minutes isn't idle while a manager or worker is still working: look again later.
+        if (await this.busy(room).catch(() => true)) this.restartIdle(room);
+        else await this.stop(room);
+      }, IDLE),
     );
   }
 
