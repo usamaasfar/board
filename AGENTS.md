@@ -127,8 +127,9 @@ history survive the coding agent that opened it. Rooms are numbered
 
 The coding agent gives the manager direction through MCP. The
 manager's final answers are what the coding agent reads. A room is
-open or closed (its lifecycle), and working or idle (its activity).
-Idle isn't done. A manager asks for a decision explicitly.
+open or closed (its lifecycle), and working or idle (its activity):
+working while its manager or any worker has a run. Idle isn't done.
+A manager asks for a decision explicitly.
 
 The coding agent's messages steer the manager's run, or follow it
 up. `room_read` shows a room now and its manager's latest final
@@ -147,10 +148,10 @@ the Board's own conversation, outside every room's abort. The room
 leaves the open lists but remains readable. `room_reopen` returns
 it without sending anything, and sending a message reopens it too.
 A message or reopen that arrives while the close is still under way
-waits with the room, and the close task reopens the room and
-delivers it once it's done, so nothing sent after a close is
-stopped by it. Thirty-two days after its last close, a room is
-over: its sandbox is removed, and it can't open again.
+waits for the close task, then reopens the room, so nothing sent
+after a close is stopped by it. Thirty-two days after its last
+close, a room is over: its sandbox is removed, and it can't open
+again.
 
 Stopping the Board closes its Harness without aborting anything;
 starting it resumes what was pending.
@@ -169,9 +170,9 @@ instance of a worker in one room, numbered within the room. The
 manager is addressed as `manager`.
 
 The manager briefs sessions and receives their final answers as
-input, once, even across a restart. A background reporter task per
-message delivers each answer. Workers communicate through their
-manager.
+input, once, even across a restart; a stop leaves an answer queued
+for its next run. A background reporter task per message delivers
+each answer. Workers communicate through their manager.
 
 ### Pages
 

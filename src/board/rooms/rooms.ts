@@ -9,6 +9,7 @@ import {
   type Harness,
   LiveDoc,
   ROOT_CONVERSATION_ID,
+  type TaskId,
   type ToolExecutionApi,
   type Tx,
 } from "@earendil-works/pi-durable";
@@ -35,6 +36,8 @@ type Room = {
   /** When it last got a message, was closed or opened. */
   activeAt: number;
   closedAt?: number;
+  /** The task of its latest close: a message or reopen waits until it's done. */
+  closing?: TaskId;
   /** Its manager asked the coding agent for a decision; the coding agent's next message clears it. */
   waiting?: boolean;
 };
@@ -76,6 +79,12 @@ export const roomTasks = defineExtension({ name: "board-rooms", tasks: [Start] }
 
 const activity = (working: boolean): "working" | "idle" => (working ? "working" : "idle");
 
+/** Whether a task still has work to do. */
+async function underway(tx: Tx, id: TaskId): Promise<boolean> {
+  const status = (await tx.task(id))?.state.status;
+  return status !== undefined && status !== "completing" && status !== "terminal";
+}
+
 /** The Board's own durable tasks: owned by its root conversation, so no room's stop reaches them. */
 const BOARD_OWNED = {
   ownership: { kind: "conversation" },
@@ -104,9 +113,12 @@ export function createRooms(
     return conversation;
   }
 
+  /** A room works while its manager or any of its workers has a run. */
   async function summary(room: Room) {
-    const working = (await harness.snapshot(LiveDoc, room.conversationId, context))?.run !== undefined;
     const workers = await listWorkers(harness, room.conversationId, context);
+    const working =
+      workers.some((worker) => worker.working) ||
+      (await harness.snapshot(LiveDoc, room.conversationId, context))?.run !== undefined;
     return {
       id: room.id,
       title: room.title,
@@ -116,11 +128,25 @@ export function createRooms(
     } as const;
   }
 
-  /** Opens the room in a commit, unless it is over. `admit` joins that commit when a message reopens it. */
-  async function open(tx: Tx, id: number): Promise<void> {
-    const room = (await tx.doc(Rooms)).rooms.find((known) => known.id === id);
-    if (room?.state === "expired") throw new Error(`Room #${id} is over: its sandbox was removed.`);
-    if (room) room.state = "open";
+  /**
+   * Opens the room, unless it is over, in one commit with `change`. While a close is under way, waits for it first, so
+   * nothing sent after a close is stopped by it.
+   */
+  async function open(id: number, change: (tx: Tx, room: Room) => Promise<void>): Promise<void> {
+    for (;;) {
+      const closing = await harness.commit(async (tx) => {
+        const room = (await tx.doc(Rooms)).rooms.find((known) => known.id === id);
+        if (!room) throw new Error(`No room #${id}.`);
+        if (room.closing && (await underway(tx, room.closing))) return room.closing;
+        if (room.state === "expired") throw new Error(`Room #${id} is over: its sandbox was removed.`);
+        await change(tx, room);
+        room.state = "open";
+        room.activeAt = Date.now();
+        delete room.closing;
+      }, context);
+      if (closing === undefined) return;
+      await harness.waitForTask(closing, context);
+    }
   }
 
   /** Stops the room's work: the manager's run and all its workers. The room stays open. */
@@ -177,17 +203,11 @@ export function createRooms(
 
     /** Steers the manager's run, or starts one; with `followUp`, waits for the current answer first. Reopens a closed room. */
     async send(id: number, message: string, { followUp = false } = {}): Promise<void> {
-      const room = await find(id);
-      const conversation = await manager(room);
-      await harness.commit(async (tx) => {
+      const conversation = await manager(await find(id));
+      await open(id, async (tx, room) => {
         await conversation.admit(tx, input("coding agent", message, { whenBusy: followUp ? "followUp" : "steer" }));
-        await open(tx, id);
-        const stored = (await tx.doc(Rooms)).rooms.find((known) => known.id === id);
-        if (stored) {
-          stored.activeAt = Date.now();
-          delete stored.waiting;
-        }
-      }, context);
+        delete room.waiting;
+      });
     },
 
     stop,
@@ -205,23 +225,17 @@ export function createRooms(
         if (stored?.state !== "open") return;
         stored.state = "closed";
         stored.closedAt = stored.activeAt = Date.now();
-        await tx.createTask(jobs.close, { room: id, manager: room.conversationId }, BOARD_OWNED);
+        stored.closing = await tx.createTask(jobs.close, { room: id, manager: room.conversationId }, BOARD_OWNED);
       }, context);
     },
 
     async reopen(id: number): Promise<void> {
-      await find(id);
-      await harness.commit(async (tx) => {
-        await open(tx, id);
-        const stored = (await tx.doc(Rooms)).rooms.find((known) => known.id === id);
-        if (stored) stored.activeAt = Date.now();
-      }, context);
+      await open(id, async () => {});
     },
 
     /** Whether the room's manager or any of its workers has a run under way. */
     async busy(id: number): Promise<boolean> {
-      const { activity, workers } = await summary(await find(id));
-      return activity === "working" || workers.some((worker) => worker.activity === "working");
+      return (await summary(await find(id))).activity === "working";
     },
 
     /** The rooms document now, then after each change, for the terminal's overview. */

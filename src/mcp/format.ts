@@ -12,13 +12,13 @@ function ago(time: number): string {
   return `${Math.floor(seconds / 86400)}d ago`;
 }
 
+/** `#3  Cold start  (open, idle)` */
+export const roomLine = ({ id, title, state, activity }: Room) =>
+  `#${id}  ${title}  (${state === "open" ? `open, ${activity}` : state})`;
+
 export const roomLines = (rooms: Room[]) =>
   rooms
-    .map(({ id, title, state, activity, workers }) => {
-      const status = state === "open" ? `open, ${activity}` : state;
-      const team = workers.map((worker) => `\n    ${worker.id}  ${worker.activity}`).join("");
-      return `#${id}  ${title}  (${status})${team}`;
-    })
+    .map((room) => roomLine(room) + room.workers.map((worker) => `\n    ${worker.id}  ${worker.activity}`).join(""))
     .join("\n") || "No rooms.";
 
 export const taskLines = (tasks: Pick<Task, "id" | "status" | "title">[]) =>

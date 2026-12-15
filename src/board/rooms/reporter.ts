@@ -1,6 +1,5 @@
 import {
   AssistantEntry,
-  ConversationBusy,
   type ConversationId,
   defineExtension,
   defineTask,
@@ -15,8 +14,7 @@ const SETTLED = "settled";
 
 export type WorkerRef = { id: string; conversationId: ConversationId };
 
-/** Without `text`, the worker continues from where it is. */
-type Brief = { worker: WorkerRef; text?: string };
+type Brief = { worker: WorkerRef; text: string };
 
 /**
  * Owns a worker's conversation. A background task of the manager's conversation, so the manager never waits for the
@@ -43,19 +41,9 @@ export const Reporter = defineTask<Brief, { phase: "deliver" | "report" }, null>
       const worker = await runtime.conversation(task.input.worker.conversationId, context);
       if (!worker) throw new Error(`Worker ${task.input.worker.id} has no conversation.`);
       const notify = { taskId: runtime.taskId, key: SETTLED };
-      const { text } = task.input;
       await runtime.commit(async (tx) => {
-        try {
-          await worker.admit(
-            tx,
-            // A busy worker takes a message at its next step; an idle one starts on it.
-            text === undefined ? { type: "continue", notify } : input("manager", text, { notify }),
-          );
-        } catch (error) {
-          // Only a continue is refused: the worker started a run since, and that run's reporter brings its answer.
-          if (error instanceof ConversationBusy) return COMPLETED;
-          throw error;
-        }
+        // A busy worker takes the message at its next step; an idle one starts on it.
+        await worker.admit(tx, input("manager", task.input.text, { notify }));
         return { status: "sleeping", signals: [SubmissionSettled.key(SETTLED)], checkpoint: { phase: "report" } };
       }, context);
     },
@@ -80,7 +68,10 @@ export const Reporter = defineTask<Brief, { phase: "deliver" | "report" }, null>
 /** Installs the tasks, so unfinished ones resume after a restart. */
 export const reporterTasks = defineExtension({ name: "board-reporter", tasks: [Anchor, Reporter] });
 
-/** What the manager reads when a worker's submission settles, with the request ID that delivers it once. */
+/**
+ * What the manager reads when a worker's submission settles, with the request ID that delivers it once. A stop
+ * doesn't withdraw it: the manager reads it in its next run.
+ */
 async function managerInput(tx: Tx, worker: WorkerRef, settled: SettledSubmissionRecord) {
   let text = `(no answer: ${settled.status === "unanswered" ? settled.reason : settled.status})`;
   let requestId = `unanswered-${settled.id}`;
@@ -92,5 +83,5 @@ async function managerInput(tx: Tx, worker: WorkerRef, settled: SettledSubmissio
     // Messages steered into one run share its answer.
     requestId = `answer-${worker.id}-${settled.answer}`;
   }
-  return input(workerLabel(worker.id), text, { requestId });
+  return input(workerLabel(worker.id), text, { requestId, onAbort: "keep" });
 }
