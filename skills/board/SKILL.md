@@ -12,7 +12,7 @@ A room can keep working after this conversation ends. Leave the next coding agen
 
 ## Start with the workspace
 
-Call `view`. Look for decisions waiting on you, work already in progress, and commitments still open. Read the relevant rooms with `room_read` before starting another.
+Call `view`. Look for work already in progress and commitments still open. Read the relevant rooms with `room_read` before starting another.
 
 If Board's tools are missing, use `board status` to find the right URL. If needed, help the developer start the project with `board start <path>` and connect the printed HTTP MCP endpoint. Each endpoint selects one Board.
 
@@ -46,7 +46,7 @@ Use the least detail that answers your question. These examples assume room 3; u
 | What came before that?                               | `room_read({ room: 3, page: 2, limit: 6 })`           |
 | What did a worker conclude?                          | `room_read({ room: 3, worker: "1-coder", limit: 6 })` |
 
-Default reads show activity and the latest final answer. An idle manager can still have workers working. An earlier answer may predate the latest request. Check the room's activity and any request for input before calling work complete.
+Default reads show activity and the latest final answer. A room is working while its manager or any of its workers is. An earlier answer may predate the latest request. Check the room's activity and whether the answer asks for a decision before calling work complete.
 
 Passing either `page` or `limit` switches to history. Even `limit: 1` can return your own message instead of the manager's answer. Page 1 is newest; items within a page run oldest to newest. Keep the same limit when paging back. Queued inputs show delivery time. Passive notices show creation time, may appear later, and don't call for an answer.
 
@@ -55,7 +55,7 @@ Passing either `page` or `limit` switches to history. Even `limit: 1` can return
 - **Change course now:** `room_send({ room: 3, message: "Measure a cold start with an empty cache too." })` steers a busy manager or starts an idle one.
 - **Wait for the current answer first:** add `followUp: true` to the send. The follow-up queues; your tool call doesn't wait for the answer.
 - **Stop the work:** `room_stop` cancels the manager and its background work without closing the room. If it says stopping, check that it settled before starting fresh work.
-- **Resume an unanswered turn:** use `room_continue` after a stop or interruption when the original direction still stands. It doesn't send another message or revive cancelled workers. Use `room_send` for new direction.
+- **Resume after a stop or interruption:** `room_send` the manager to carry on. Stopped workers stay idle until the manager messages them again.
 
 Answer the manager yourself when the developer's intent already settles the question. Otherwise, bring the developer the choice, the trade-off, and your recommendation. Send the decision back to the room that needs it.
 

@@ -33,3 +33,4 @@ Add the printed URL to your coding agent as an HTTP MCP server, then ask it to c
 [Concepts](docs/concepts.md) · [Configuration](docs/configuration.md) · [MCP tools](docs/mcp.md) · [CLI](docs/cli.md) · [Security](docs/security.md) · [All docs](docs/README.md)
 
 [Contributing](CONTRIBUTING.md) · [MIT License](LICENSE) · Built on [Pi Durable](https://github.com/earendil-works/pi/tree/main/packages/durable)
+❤️

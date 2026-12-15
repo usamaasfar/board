@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
 import type { Said } from "../board/rooms/history.ts";
+import { roomLine } from "./format.ts";
 import type { Answer } from "./server.ts";
 
 const room = z.number().int().positive().describe("The room's number: 3 for #3.");
@@ -39,8 +40,8 @@ export function roomTools(server: McpServer, answer: Answer) {
           const { messages, next } = await rooms.history(id, { worker, limit, page });
           return `${messages.map(transcript).join("\n\n") || "Nothing yet."}${next ? `\n\nEarlier: page ${next}` : ""}`;
         }
-        const { title, state, activity, latestAnswer } = await rooms.read(id);
-        return `#${id}  ${title}  (${state === "open" ? `open, ${activity}` : state})\n\n${latestAnswer ?? "No answer yet."}`;
+        const { latestAnswer, ...room } = await rooms.read(id);
+        return `${roomLine(room)}\n\n${latestAnswer ?? "No answer yet."}`;
       }),
   );
   server.registerTool(
@@ -78,18 +79,6 @@ export function roomTools(server: McpServer, answer: Answer) {
       answer(async ({ rooms }) => {
         await rooms.stop(id);
         return `Stopped #${id}.`;
-      }),
-  );
-  server.registerTool(
-    "room_continue",
-    {
-      description: "Continue a stopped room's manager from where it was, without a new message.",
-      inputSchema: z.object({ room }),
-    },
-    ({ room: id }) =>
-      answer(async ({ rooms }) => {
-        await rooms.resume(id);
-        return `Continued #${id}.`;
       }),
   );
   server.registerTool(

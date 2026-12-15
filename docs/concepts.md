@@ -26,7 +26,7 @@ Pages are shared Markdown documents containing their current text. Everyone can 
 
 Closing a chat or quitting the terminal view has no effect on running work. Stopping the Board process pauses progress until the next start. Stopping a **room** cancels its manager and workers but keeps the room open.
 
-Open and closed describe a room’s lifecycle. Working and idle describe its activity. An idle room may have finished, encountered an error, or asked for a decision. Read the manager’s answer before deciding what to do.
+Open and closed describe a room’s lifecycle. Working and idle describe its activity: a room is working while its manager or any of its workers is. An idle room may have finished, encountered an error, or asked for a decision. Read the manager’s answer before deciding what to do.
 
 ## What happens to the code?
 

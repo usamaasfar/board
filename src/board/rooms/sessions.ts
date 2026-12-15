@@ -96,13 +96,6 @@ export async function stopWorker(api: ToolExecutionApi, id: string, context: Con
   await conversation?.abort(context);
 }
 
-/** Continues an idle worker without a new message. Its answer comes to the manager as input. */
-export async function resumeWorker(api: ToolExecutionApi, id: string, context: Context): Promise<void> {
-  const worker = await findWorker(api, api.conversationId, id, context);
-  if (await isWorking(api, worker, context)) throw new Error(`${id} is working. Its answer will come to you.`);
-  await api.commit((tx) => tx.createTask(Reporter, { worker }, background(api.conversationId)), context);
-}
-
 /** How a manager's workers' tasks are owned: by its conversation, outside its own run. */
 function background(manager: ConversationId) {
   return { ownership: { kind: "conversation" }, conversationId: manager, background: true } as const;

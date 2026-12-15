@@ -19,7 +19,6 @@ Room IDs are positive numbers, not strings like `"#3"`. Titles are nonempty and 
 | `room_send(room, message, followUp?)`     | Steers the current run, or starts one if idle. `followUp: true` queues the input after the current answer.                       |
 | `room_read(room, worker?, page?, limit?)` | Shows the room, its workers and the latest manager answer, or an exchange by page. `worker` reads one worker, such as `2-coder`. |
 | `room_stop(room)`                         | Cancels the manager and background workers. Leaves the room open.                                                                |
-| `room_continue(room)`                     | Resumes an unanswered manager turn without adding input.                                                                         |
 | `room_close(room)`                        | Stops room work and its VM. Starts the 32-day retention period. Does not write to your repository.                               |
 | `room_reopen(room)`                       | Returns a closed room to the open list without starting a run.                                                                   |
 

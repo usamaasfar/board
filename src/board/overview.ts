@@ -108,7 +108,6 @@ export class Overview {
       createdAt: room.createdAt,
       activeAt: room.activeAt,
       ...(room.closedAt !== undefined && closed && { closedAt: room.closedAt }),
-      waiting: room.waiting === true,
       working: sessions.some((session) => session.working),
       branch: this.sandboxes.branch(room.id),
       ...sandbox,

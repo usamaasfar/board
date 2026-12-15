@@ -30,8 +30,6 @@ export type RoomView = {
   createdAt: number;
   activeAt: number;
   closedAt?: number;
-  /** Its manager asked the coding agent for a decision. */
-  waiting: boolean;
   working: boolean;
   /** Its work's branch: `board/<board>/room-<n>`. */
   branch: string;

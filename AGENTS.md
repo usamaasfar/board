@@ -127,8 +127,10 @@ history survive the coding agent that opened it. Rooms are numbered
 
 The coding agent gives the manager direction through MCP. The
 manager's final answers are what the coding agent reads. A room is
-open or closed (its lifecycle), and working or idle (its activity).
-Idle isn't done. A manager asks for a decision explicitly.
+open or closed (its lifecycle), and working or idle (its activity):
+working while its manager or any worker has a run. Idle isn't done:
+the manager's latest answer says where it stands, including any
+decision it needs.
 
 The coding agent's messages steer the manager's run, or follow it
 up. `room_read` shows a room now and its manager's latest final
@@ -138,7 +140,7 @@ first, by Pi Durable's own cursors.
 `room_stop` aborts the manager's ownership tree with its background
 work: its run, its reporters, and its sessions, each owned by an
 anchor task in that tree, as Pi's background subagents are. The
-room stays open. `room_continue` is Pi's native continue.
+room stays open; a message starts it again.
 
 Closing a room stops its work the same way and its VM, in a durable
 task that reports in the room's history; nothing is written to the
@@ -147,10 +149,10 @@ the Board's own conversation, outside every room's abort. The room
 leaves the open lists but remains readable. `room_reopen` returns
 it without sending anything, and sending a message reopens it too.
 A message or reopen that arrives while the close is still under way
-waits with the room, and the close task reopens the room and
-delivers it once it's done, so nothing sent after a close is
-stopped by it. Thirty-two days after its last close, a room is
-over: its sandbox is removed, and it can't open again.
+waits for the close task, then reopens the room, so nothing sent
+after a close is stopped by it. Thirty-two days after its last
+close, a room is over: its sandbox is removed, and it can't open
+again.
 
 Stopping the Board closes its Harness without aborting anything;
 starting it resumes what was pending.
@@ -169,9 +171,9 @@ instance of a worker in one room, numbered within the room. The
 manager is addressed as `manager`.
 
 The manager briefs sessions and receives their final answers as
-input, once, even across a restart. A background reporter task per
-message delivers each answer. Workers communicate through their
-manager.
+input, once, even across a restart; a stop leaves an answer queued
+for its next run. A background reporter task per message delivers
+each answer. Workers communicate through their manager.
 
 ### Pages
 
@@ -328,9 +330,16 @@ remains untested.
 ## Releases
 
 Releases come from Git tags. The tag is the version.
-`release.yml` builds and publishes it. Users install through
-`install.sh`.
+`release.yml` builds every platform, runs each build on its own
+platform with `scripts/smoke.sh`, and publishes only if all pass.
+Users install through `install.sh`.
 
-Keep `package.json` at `0.0.0` on main. Never reuse a version.
+Release an alpha (`v0.1.0-alpha.3`) first, test it on a real
+machine, then tag the stable version. Keep `package.json` at
+`0.0.0` on main. Never reuse a version.
+
+A user's `durable.sqlite` outlives each version. Once a release is
+out, change what a durable task or document stores only with a new
+`version` and its migration, and upgrade Pi Durable deliberately.
 
 Follow the attribution instructions in `CLAUDE.md`.

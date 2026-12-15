@@ -31,7 +31,11 @@ export function createTransferTask(sandboxes: Sandboxes) {
         }
         const conversation = await runtime.conversation(manager, context);
         await conversation?.submit(
-          input("board", `[sandbox] ${report}`, { whenBusy: "followUp", requestId: `transfer-${task.id}` }),
+          input("board", `[sandbox] ${report}`, {
+            whenBusy: "followUp",
+            requestId: `transfer-${task.id}`,
+            onAbort: "keep",
+          }),
           context,
         );
         await runtime.commit(() => COMPLETED, context);

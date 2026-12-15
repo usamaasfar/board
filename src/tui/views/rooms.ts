@@ -66,9 +66,6 @@ export function roomDetail({ room, transcript, selected, unavailable, scroll, fo
       body: (w) => [
         ...(items ? conversation(items, w, "coding agent", expanded, managerWorking) : [theme.dim("Loading…")]),
         ...(working && !liveActivity ? ["", managerWorking()] : []),
-        ...(room.waiting && !working && !liveActivity
-          ? ["", `  ${theme.text("?")} ${theme.dim("waiting for your decision")}`]
-          : []),
         ...(unavailable ? ["", theme.dim("Room disconnected. Reselect it to retry.")] : []),
       ],
       foot: workerList(room.sessions.slice(1), selected, width),
