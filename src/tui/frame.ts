@@ -2,6 +2,8 @@ import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { theme } from "./theme.ts";
 
 /** A column of the frame: lines to show, or `rows` lines it lays out itself (`fill`), like the detail column. */
+type RegisterWheel = (start: number, rows: number, wheel: (step: number) => void) => void;
+
 export type Column =
   | {
       /** Interior width. Ignored for the last column, which fills the rest. */
@@ -12,13 +14,15 @@ export type Column =
       /** Lines pinned below the content when there is room for both. */
       foot?(width: number): string[];
     }
-  | { width: number; fill(width: number, rows: number): string[] };
+  | { width: number; fill(width: number, rows: number, registerWheel: RegisterWheel): string[] };
 
 export interface FrameOptions {
   /** Laid over the top border, at its start. */
   title: string;
   /** Whether the first column may be dropped before the others on a narrow screen. */
   dropFirst: boolean;
+  /** Receives the actual rendered interior rectangles, in screen coordinates. */
+  registerWheel?: (x: number, y: number, width: number, rows: number, wheel: (step: number) => void) => void;
 }
 
 /**
@@ -35,7 +39,17 @@ export function renderFrame(all: Column[], width: number, height: number, option
   const fixed = sum(columns.slice(0, -1).map((column) => column.width + 3));
   const widths = columns.map((column, i) => (i === columns.length - 1 ? width - 4 - fixed : column.width));
   const rows = Math.max(0, height - 2);
-  const cells = columns.map((column, i) => visibleLines(column, widths[i] ?? 0, rows));
+  let x = 2;
+  const cells = columns.map((column, i) => {
+    const columnWidth = Math.max(0, widths[i] ?? 0);
+    const left = x;
+    x += columnWidth + 3;
+    return visibleLines(column, columnWidth, rows, (start, count, wheel) => {
+      const top = Math.max(0, start);
+      const bottom = Math.min(rows, start + count);
+      if (bottom > top && columnWidth > 0) options.registerWheel?.(left, top + 1, columnWidth, bottom - top, wheel);
+    });
+  });
 
   const rule = (join: string) => widths.map((w) => "─".repeat(w + 2)).join(join);
   const body = Array.from(
@@ -57,8 +71,8 @@ function fitting(all: Column[], width: number, dropFirst: boolean): Column[] {
   return columns;
 }
 
-function visibleLines(column: Column, width: number, rows: number): string[] {
-  if ("fill" in column) return column.fill(width, rows);
+function visibleLines(column: Column, width: number, rows: number, registerWheel: RegisterWheel): string[] {
+  if ("fill" in column) return column.fill(width, rows, registerWheel);
   const lines = column.render(width);
   const at = column.scrollTo ?? 0;
   const foot = column.foot?.(width);
@@ -80,10 +94,11 @@ export function inView(lines: string[], line: number, rows: number): string[] {
 export interface Scroll {
   offset: number | "end";
   max: number;
+  follows: boolean;
 }
 
-export const scrollTop = (): Scroll => ({ offset: 0, max: 0 });
-export const scrollEnd = (): Scroll => ({ offset: "end", max: 0 });
+export const scrollTop = (): Scroll => ({ offset: 0, max: 0, follows: false });
+export const scrollEnd = (): Scroll => ({ offset: "end", max: 0, follows: true });
 
 /** Scrolls by `step` lines; one that followed the newest line follows it again once back at the bottom. */
 export function scrollBy(scroll: Scroll, step: number, follows: boolean): void {
@@ -103,10 +118,11 @@ export interface Detail {
 export function detailColumn(scroll: Scroll, focused: boolean, detail: (width: number) => Detail | undefined): Column {
   return {
     width: 0,
-    fill: (width, rows) => {
+    fill: (width, rows, registerWheel) => {
       const shown = detail(width);
       if (!shown) return [];
       const { head, body, foot = [] } = shown;
+      registerWheel(0, rows - foot.length, (step) => scrollBy(scroll, step, scroll.follows));
       return [...head, ...scrollArea(body, width, rows - head.length - foot.length, scroll, focused), ...foot];
     },
   };
@@ -116,7 +132,7 @@ export function detailColumn(scroll: Scroll, focused: boolean, detail: (width: n
  * Exactly `rows` lines of `render`'s output, from where `scroll` is. When they don't all fit, the text narrows by two
  * columns for a scrollbar on the right: a thumb on a faint track, brighter while the area has focus.
  */
-export function scrollArea(
+function scrollArea(
   render: (width: number) => string[],
   width: number,
   rows: number,

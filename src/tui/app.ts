@@ -1,4 +1,12 @@
-import { type Component, type KeyId, matchesKey, type TUI, truncateToWidth } from "@earendil-works/pi-tui";
+import {
+  type Component,
+  type KeyId,
+  matchesKey,
+  type TUI,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
+  truncateToWidth,
+} from "@earendil-works/pi-tui";
 import { tilde } from "../config/paths.ts";
 import type { BoardView, RoomView, SessionView } from "../shared/overview.ts";
 import { type PageContent, type PageNode, pageNode, pagesUnder } from "../shared/pages.ts";
@@ -65,6 +73,7 @@ export class App implements Component {
   /** The detail's scrolling part. */
   private scroll: Scroll = scrollEnd();
   private readonly connection: Connection;
+  private wheelRegions: { x: number; y: number; width: number; rows: number; wheel: (step: number) => void }[] = [];
   private ticker?: ReturnType<typeof setInterval>;
 
   constructor(
@@ -94,6 +103,7 @@ export class App implements Component {
   invalidate(): void {}
 
   render(width: number): string[] {
+    this.wheelRegions = [];
     if (this.connection.disconnected)
       return [truncateToWidth(`Disconnected from ${this.target.name}. Reconnecting… (q to quit)`, width)];
     const board = this.board;
@@ -113,9 +123,20 @@ export class App implements Component {
       {
         title: `${theme.strong(`${board.name.charAt(0).toUpperCase()}${board.name.slice(1)}`)} ${theme.dim("·")} ${theme.muted(tilde(board.cwd))}`,
         dropFirst: this.focus !== "sidebar",
+        registerWheel: (x, y, width, rows, wheel) => this.wheelRegions.push({ x, y, width, rows, wheel }),
       },
     );
     return [...frame, ` ${this.keys(section)}`].map((line) => truncateToWidth(line, width, ""));
+  }
+
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (event.type !== "wheel" || !event.wheelDelta) return undefined;
+    const region = this.wheelRegions.find(
+      ({ x, y, width, rows }) => event.x >= x && event.x < x + width && event.y >= y && event.y < y + rows,
+    );
+    if (!region) return undefined;
+    region.wheel(event.wheelDelta);
+    return { handled: true, render: true };
   }
 
   handleInput(data: string): void {
@@ -289,8 +310,7 @@ export class App implements Component {
   // ── navigation ─────────────────────────────────────────────────────────────
 
   private move(step: number): void {
-    const kind = this.current()?.kind;
-    if (this.focus === "detail") scrollBy(this.scroll, step, kind === "room" || kind === "rooms" || kind === "worker");
+    if (this.focus === "detail") scrollBy(this.scroll, step, this.scroll.follows);
     else if (this.focus === "workers") this.worker = clamp(this.worker + step, this.roomWorkers().length);
     else if (this.focus === "files" && this.files?.changes !== undefined) {
       this.files.changes = clamp(this.files.changes + step, this.sandboxRoom()?.diff?.files.length ?? 0);
@@ -481,7 +501,7 @@ export class App implements Component {
    */
   private resetDetail(): void {
     const kind = this.current()?.kind;
-    this.scroll = kind === "room" || kind === "rooms" || kind === "worker" ? scrollEnd() : scrollTop();
+    this.scroll = !this.files && (kind === "room" || kind === "rooms" || kind === "worker") ? scrollEnd() : scrollTop();
   }
 
   // ── selection ──────────────────────────────────────────────────────────────
