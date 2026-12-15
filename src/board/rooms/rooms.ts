@@ -199,11 +199,6 @@ export function createRooms(
 
     stop,
 
-    /** Starts a run on the manager's conversation as it is, without a new message. */
-    async resume(id: number): Promise<void> {
-      await (await manager(await find(id))).submit({ type: "continue" }, context);
-    },
-
     /** Closes the room and, in a task of the Board's own, stops its work and its VM. */
     async close(id: number): Promise<void> {
       const room = await find(id);

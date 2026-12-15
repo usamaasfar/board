@@ -140,7 +140,7 @@ first, by Pi Durable's own cursors.
 `room_stop` aborts the manager's ownership tree with its background
 work: its run, its reporters, and its sessions, each owned by an
 anchor task in that tree, as Pi's background subagents are. The
-room stays open. `room_continue` is Pi's native continue.
+room stays open; a message starts it again.
 
 Closing a room stops its work the same way and its VM, in a durable
 task that reports in the room's history; nothing is written to the

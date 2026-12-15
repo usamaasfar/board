@@ -82,18 +82,6 @@ export function roomTools(server: McpServer, answer: Answer) {
       }),
   );
   server.registerTool(
-    "room_continue",
-    {
-      description: "Continue a stopped room's manager from where it was, without a new message.",
-      inputSchema: z.object({ room }),
-    },
-    ({ room: id }) =>
-      answer(async ({ rooms }) => {
-        await rooms.resume(id);
-        return `Continued #${id}.`;
-      }),
-  );
-  server.registerTool(
     "room_close",
     {
       description:
