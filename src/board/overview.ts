@@ -9,6 +9,7 @@ import {
   LiveDoc,
   type TaskGraph,
   UsageDoc,
+  type UsageState,
   type WatchHandle,
 } from "@earendil-works/pi-durable";
 import type { Config } from "../config/schema.ts";
@@ -29,9 +30,9 @@ function working(graph: TaskGraph): Set<ConversationId> {
 }
 
 /**
- * The Board as the terminal sees it now: each room with its activity, sandbox, Git work under way and cost, and each
- * manager and worker with what it's doing, its model, context and cost. Derived on demand from the rooms, the task
- * graph, Pi's agent, live and usage documents and the sandboxes; nothing here is stored.
+ * The Board as the terminal sees it now: each room with its activity, sandbox, Git work under way, tokens and cost,
+ * and each manager and worker with what it's doing, its model, context, tokens and cost. Derived on demand from
+ * the rooms, the task graph, Pi's agent, live and usage documents and the sandboxes; nothing here is stored.
  */
 export class Overview {
   private readonly reconfigurations = new Set<() => void>();
@@ -116,6 +117,7 @@ export class Overview {
         sandbox.sandbox !== "none" && { removeAt: room.closedAt + EXPIRES_AFTER }),
       operations,
       sessions,
+      tokens: sessions.reduce((total, session) => total + session.tokens, 0),
       ...(costs.every((cost) => cost !== undefined) && { cost: costs.reduce((total, cost) => total + (cost ?? 0), 0) }),
     };
   }
@@ -155,7 +157,7 @@ export class Overview {
           ...(agent?.model && { model: `${agent.model.provider}/${agent.model.modelId}` }),
           ...(agent?.thinkingLevel && { thinking: agent.thinkingLevel }),
           ...(room.state === "open" && { context: await this.contextUse(conversation, model?.contextWindow) }),
-          cost: costOf(usage),
+          ...modelUsage(usage),
         } satisfies SessionView;
       }),
     );
@@ -207,9 +209,13 @@ export class Overview {
   }
 }
 
-/** Dollars a conversation spent; unknown before it ran, or when a model it used has no prices. */
-function costOf(usage: { models: Record<string, { totalTokens: number; cost: { total: number } }> } | undefined) {
+/** Model tokens and dollars a conversation spent; cost is unknown before it ran or when a model has no prices. */
+function modelUsage(usage: UsageState | undefined) {
   const models = Object.values(usage?.models ?? {});
-  if (!models.length || models.some((m) => m.totalTokens > 0 && m.cost.total === 0)) return undefined;
-  return models.reduce((sum, m) => sum + m.cost.total, 0);
+  const tokens = models.reduce((sum, model) => sum + model.totalTokens, 0);
+  const cost =
+    !models.length || models.some((model) => model.totalTokens > 0 && model.cost.total === 0)
+      ? undefined
+      : models.reduce((sum, model) => sum + model.cost.total, 0);
+  return { tokens, cost };
 }

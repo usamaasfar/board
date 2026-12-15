@@ -13,7 +13,8 @@ export const rowText = (text: string) => theme.text(text);
 
 /**
  * The middle column: one line per item, `›` on the selected one, inverted while the column has focus, under a `head`
- * line when given. Its width comes from the layout (`App.render`), the same in every section.
+ * line or above pinned `foot` lines when given. Its width comes from the layout (`App.render`), the same in every
+ * section.
  * Design: one shared width, not one per section; per-section widths (34/36/40) made the divider jump.
  */
 export function listColumn<T>(
@@ -22,11 +23,12 @@ export function listColumn<T>(
   focused: boolean,
   empty: string,
   row: Row<T>,
-  head?: (width: number) => string,
+  { head, foot }: { head?: (width: number) => string; foot?: (width: number) => string[] } = {},
 ): Column {
   return {
     width: 0,
     scrollTo: selected + (head ? 1 : 0),
+    foot,
     render: (width) => {
       const top = head ? [head(width)] : [];
       if (!items.length) return [...top, theme.dim(`  ${empty}`)];

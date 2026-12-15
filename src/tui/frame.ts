@@ -9,6 +9,8 @@ export type Column =
       render(width: number): string[];
       /** The line to keep in view when the content is taller than the column, like the selected row. */
       scrollTo?: number;
+      /** Lines pinned below the content when there is room for both. */
+      foot?(width: number): string[];
     }
   | { width: number; fill(width: number, rows: number): string[] };
 
@@ -57,7 +59,12 @@ function fitting(all: Column[], width: number, dropFirst: boolean): Column[] {
 
 function visibleLines(column: Column, width: number, rows: number): string[] {
   if ("fill" in column) return column.fill(width, rows);
-  return inView(column.render(width), column.scrollTo ?? 0, rows);
+  const lines = column.render(width);
+  const at = column.scrollTo ?? 0;
+  const foot = column.foot?.(width);
+  if (!foot?.length || foot.length >= rows) return inView(lines, at, rows);
+  const body = inView(lines, at, rows - foot.length);
+  return [...body, ...Array<string>(rows - body.length - foot.length).fill(""), ...foot];
 }
 
 /** `rows` of `lines`, starting where `line` is in view. */
