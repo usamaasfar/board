@@ -19,6 +19,8 @@ export type SessionView = {
   thinking?: string;
   /** Share of its model's context window its latest request used, 0–1; unknown after a compaction or before a run. */
   context?: number;
+  /** Model tokens used, including input, output and cache. */
+  tokens: number;
   /** Dollars spent; unknown when it hasn't run or its model has no prices. */
   cost?: number;
 };
@@ -46,6 +48,8 @@ export type RoomView = {
   operations: string[];
   /** The manager first, then the sessions by number. */
   sessions: SessionView[];
+  /** Model tokens used by the manager and workers, including input, output and cache. */
+  tokens: number;
   cost?: number;
 };
 

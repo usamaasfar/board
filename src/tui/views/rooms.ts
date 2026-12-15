@@ -25,18 +25,46 @@ const contextUse = ({ context }: SessionView) =>
   `context ${context === undefined ? "–" : `${Math.round(context * 100)}%`}`;
 
 /**
- * Every room: `#n title`, then how many run in it and when it was last used. Closed rooms are dim.
+ * Every room: `#n title`, then status, when it was last used, and what it cost. Closed rooms are dim.
  * Design: numbers pad to the widest (`#1 ` vs `#12`), so titles line up; the number is dim.
  */
 export function roomList(rooms: RoomView[], selected: number, focused: boolean): Column {
   const digits = Math.max(0, ...rooms.map((room) => String(room.id).length)) + 1;
-  return listColumn(rooms, selected, focused, "No rooms", (room, width) => {
-    const number = theme.dim(`#${room.id}`.padEnd(digits + 1));
-    const title = room.closedAt ? theme.dim(room.title) : theme.text(room.title);
-    const n = room.sessions.filter((session) => session.working).length;
-    const right = theme.dim(`${room.closedAt ? "closed" : n ? String(n) : ""}  ${ago(room.activeAt).padStart(3)}`);
-    return spread(`${number}${title}`, right, width);
-  });
+  const costWidth = Math.max(0, ...rooms.map((room) => dollars(room.cost).length));
+  return listColumn(
+    rooms,
+    selected,
+    focused,
+    "No rooms",
+    (room, width) => {
+      const id = `#${room.id}`;
+      const number = theme.dim(id.padEnd(digits + 1));
+      const title = room.closedAt ? theme.dim(room.title) : theme.text(room.title);
+      const n = room.sessions.filter((session) => session.working).length;
+      const status = room.closedAt ? "closed" : n ? String(n) : "";
+      const cost = dollars(room.cost);
+      const timedCost = `${ago(room.activeAt).padStart(3)}  ${cost.padStart(costWidth)}`;
+      // Keep the room identifiable and its cost legible before adding status or age.
+      const factsWidth = width - id.length - "…  ".length;
+      const right = [`${status}  ${timedCost}`, timedCost].find((facts) => facts.length <= factsWidth) ?? cost;
+      return spread(`${number}${title}`, theme.dim(right), width);
+    },
+    { foot: (width) => roomTotals(rooms, width) },
+  );
+}
+
+const compactTokens = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
+
+/** Counts and usage for all rooms in the list, even when some are scrolled out of view. */
+function roomTotals(rooms: RoomView[], width: number): string[] {
+  const closed = rooms.filter((room) => room.closedAt).length;
+  const tokens = rooms.reduce((sum, room) => sum + room.tokens, 0);
+  const cost = rooms.every((room) => room.cost !== undefined)
+    ? rooms.reduce((sum, room) => sum + (room.cost ?? 0), 0)
+    : undefined;
+  const counts = theme.dim(`  ${rooms.length - closed} open · ${closed} closed`);
+  const usage = theme.dim(`${compactTokens.format(tokens).replace("K", "k")} tokens · ${dollars(cost)}`);
+  return [theme.line("─".repeat(Math.max(0, width))), spread(counts, usage, width)];
 }
 
 export interface RoomDetail {

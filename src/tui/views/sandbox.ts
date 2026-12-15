@@ -48,7 +48,7 @@ export function changesList(diff: Diff | undefined, selected: number, focused: b
       const shown = path.length <= fits ? path : `…${path.slice(path.length - fits + 1)}`;
       return `${(STATUS_COLORS[status] ?? theme.muted)(status.padEnd(2))} ${theme.text(shown)}`;
     },
-    (width) => spread(theme.muted("Changes"), diff ? diffSummary(diff) : "", width),
+    { head: (width) => spread(theme.muted("Changes"), diff ? diffSummary(diff) : "", width) },
   );
 }
 

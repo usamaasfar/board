@@ -22,6 +22,8 @@ Run `board`. With one running Board you go straight in; with several you can cho
 
 The terminal is read-only. Select a room to see its conversation and workers. Follow the key hints at the bottom; they depend on the focused panel.
 
+The Rooms list shows each room’s cost, including its manager and workers. The footer totals open and closed rooms, model tokens (including cached tokens), and cost across the list. If a room’s cost is unknown, both its row and the total show `$–`.
+
 | Keys               | Action                                     |
 | ------------------ | ------------------------------------------ |
 | ↑ / ↓ or `k` / `j` | Select or scroll                           |
