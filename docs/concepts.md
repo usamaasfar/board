@@ -20,7 +20,7 @@ A **worker** is a role defined in `board.yaml`. A **session** is a particular in
 
 A task doesn’t start work. Your coding agent tracks it, mentioning its ID in the briefs of any rooms involved. Only the coding agent changes tasks. Managers and workers can read them.
 
-Pages are shared Markdown documents containing their current text. Everyone can read them. Managers can write any valid path, including instructions and skills; workers cannot write pages.
+Pages are shared Markdown documents containing their current text. Everyone can read them. Only your coding agent writes them, including instructions and skills.
 
 ## What happens when you leave?
 

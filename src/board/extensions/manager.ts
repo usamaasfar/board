@@ -1,8 +1,10 @@
 import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
 import type { Worker } from "../../config/schema.ts";
+import type { Pages } from "../pages.ts";
 import { requestInput } from "../rooms/rooms.ts";
 import { createWorker, listWorkers, resumeWorker, sendWorker, stopWorker } from "../rooms/sessions.ts";
+import { briefing } from "./roles.ts";
 
 const BOARD_MANAGER_INSTRUCTION = `You manage this room.
 You own the outcome the coding agent asked for.
@@ -11,17 +13,24 @@ clear goal, the context it needs, and what a good result looks like.
 Worker answers come back to you automatically. Review them before reporting
 back. Use worker_send when you have new direction, or worker_resume to
 continue an idle worker without a new message.
-Ask the coding agent when you need a decision only they can make. Otherwise,
-keep going. In your final answer, say what you did, what you verified, and
+Ask the coding agent when you need a decision only they can make: call
+request_input, then ask in your final answer. Otherwise, keep going. In your final answer, say what you did, what you verified, and
 what remains open.`;
 
-export function createManagerExtension(roles: readonly Worker[]) {
+export function createManagerExtension(manager: Worker, roles: readonly Worker[], pages: Pages) {
   return defineExtension({
     name: "board-manager",
     sections: [
-      section(
-        "manager",
-        () => `${BOARD_MANAGER_INSTRUCTION}\n\nWorker roles: ${roles.map(({ name }) => name).join(", ") || "none"}.`,
+      // Built on every request, so a page's latest text applies.
+      section("manager", () =>
+        [
+          BOARD_MANAGER_INSTRUCTION,
+          `Worker roles: ${roles.map(({ name }) => name).join(", ") || "none"}.`,
+          manager.role,
+          ...briefing(manager, pages),
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
       ),
     ],
     tools: [

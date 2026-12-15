@@ -1,4 +1,11 @@
-import { ensureRuntime, MiB, Sandbox, SandboxNotFoundError, SandboxNotRunningError } from "microsandbox";
+import {
+  ensureRuntime,
+  MiB,
+  Sandbox,
+  SandboxNotFoundError,
+  SandboxNotRunningError,
+  SandboxStillRunningError,
+} from "microsandbox";
 import type { Vm } from "./vm.ts";
 
 export function createMicrosandbox(): Vm {
@@ -13,7 +20,13 @@ export function createMicrosandbox(): Vm {
       handles.set(name, sandbox);
       return sandbox;
     } catch (error) {
-      if (error instanceof SandboxNotRunningError || error instanceof SandboxNotFoundError) return undefined;
+      // A VM that is shutting down is as good as stopped: there is nothing left to use or to stop.
+      if (
+        error instanceof SandboxNotRunningError ||
+        error instanceof SandboxNotFoundError ||
+        error instanceof SandboxStillRunningError
+      )
+        return undefined;
       throw error;
     }
   }
@@ -46,9 +59,16 @@ export function createMicrosandbox(): Vm {
 
     async remove(name) {
       handles.delete(name);
-      await Sandbox.remove(name).catch((error) => {
-        if (!(error instanceof SandboxNotFoundError)) throw error;
-      });
+      // A VM that is still shutting down can't be removed yet: wait for it.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await Sandbox.remove(name);
+        } catch (error) {
+          if (error instanceof SandboxNotFoundError) return;
+          if (!(error instanceof SandboxStillRunningError) || attempt >= 50) throw error;
+          await new Promise((resolve) => setTimeout(resolve, 200));
+        }
+      }
     },
 
     async run(name, script) {
