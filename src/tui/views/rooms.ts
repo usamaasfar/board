@@ -59,12 +59,16 @@ export function roomDetail({ room, transcript, selected, unavailable, scroll, fo
   const working = room.sessions[0]?.working;
   return detailColumn(scroll, focused, (width) => {
     const items = transcript && timeline(transcript, "manager");
+    // The transcript and overview arrive independently; live activity labels itself even if the overview lags.
+    const liveActivity = items?.some((item) => "steps" in item && item.live);
     return {
       head: [spread(theme.strong(`#${room.id} ${room.title}`), roomStatus(room, room.sessions[0]), width), ""],
       body: (w) => [
-        ...(items ? conversation(items, w, "coding agent", expanded) : [theme.dim("Loading…")]),
-        ...(working ? ["", `  ${spinner()} ${theme.text("manager")} ${theme.dim("is working")}`] : []),
-        ...(room.waiting && !working ? ["", `  ${theme.text("?")} ${theme.dim("waiting for your decision")}`] : []),
+        ...(items ? conversation(items, w, "coding agent", expanded, managerWorking) : [theme.dim("Loading…")]),
+        ...(working && !liveActivity ? ["", managerWorking()] : []),
+        ...(room.waiting && !working && !liveActivity
+          ? ["", `  ${theme.text("?")} ${theme.dim("waiting for your decision")}`]
+          : []),
         ...(unavailable ? ["", theme.dim("Room disconnected. Reselect it to retry.")] : []),
       ],
       foot: workerList(room.sessions.slice(1), selected, width),
@@ -182,6 +186,8 @@ export function diffSummary({ files, added, removed }: Diff): string {
   return `${theme.green(`+${added}`)} ${theme.red(`−${removed}`)} ${theme.dim(`· ${count}`)}`;
 }
 
+const managerWorking = () => `${spinner()} ${theme.text("manager")} ${theme.dim("is working")}`;
+
 /**
  * Messages like Slack: every author as `◆ name  time`, a few minutes of one author under one header, and a divider
  * between days. The messages of `lead`, who the conversation works for (the coding agent in a room, the manager in a
@@ -192,6 +198,7 @@ function conversation(
   width: number,
   lead: string,
   expanded: boolean,
+  liveLabel?: () => string,
 ): string[] {
   const lines: string[] = [];
   const first = items.find((item): item is Message => "at" in item && !item.notice);
@@ -201,7 +208,11 @@ function conversation(
   for (const item of items) {
     if (!("at" in item)) {
       if (lines.length) lines.push("");
-      lines.push(...("steps" in item ? activityLines(item, width, expanded) : compactionLines(item, width)));
+      if ("steps" in item && item.live && liveLabel) {
+        lines.push(liveLabel(), ...activityLines(item, width - 2, expanded).map((line) => `  ${line}`));
+      } else {
+        lines.push(...("steps" in item ? activityLines(item, width, expanded) : compactionLines(item, width)));
+      }
       prev = undefined;
       continue;
     }
