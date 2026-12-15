@@ -26,10 +26,10 @@ trap 'rm -f "$index"' EXIT
 cp .git/index "$index" 2>/dev/null || true
 export GIT_INDEX_FILE="$index"
 git add --all --intent-to-add
-git diff --no-renames -z --numstat "$1"; printf '%s' "$2"
-git diff --no-renames -z --name-status "$1"; printf '%s' "$2"
+git diff --no-renames --no-ext-diff --no-color --submodule=short -z --numstat "$1"; printf '%s' "$2"
+git diff --no-renames --no-ext-diff --no-color --submodule=short -z --name-status "$1"; printf '%s' "$2"
 git ls-files -z --cached; printf '%s' "$2"
-git -c core.quotePath=false diff --no-renames "$1"`;
+git -c core.quotePath=false diff --no-renames --no-ext-diff --no-color --submodule=short "$1"; printf '%s' "$2"`;
 
 /** The script that reports a clone's work against `base`, its parts apart by `separator`. */
 export const observeScript = (base: string, separator: string) =>
@@ -39,13 +39,11 @@ export const observeScript = (base: string, separator: string) =>
 export function observation(output: string, separator: string): Observation {
   const [numstat = "", status = "", listed = "", patch = ""] = output.split(separator);
   const diff = diffFrom(numstat, status);
-  const patches: Record<string, string> = {};
-  // Sections come in path order, one per changed file: `diff --git a/<path> b/<path>`, the path written twice.
-  for (const section of patch.split(/^(?=diff --git )/m)) {
-    const header = section.slice("diff --git ".length, section.indexOf("\n"));
-    const path = header.slice(2, 2 + (header.length - 5) / 2);
-    if (header === `a/${path} b/${path}`) patches[path] = section;
-  }
+  // Git emits the same path order for numstat and patches, including quoted or unusual names.
+  const sections = patch.split(/(?<=\n)(?=diff --git )/).filter(Boolean);
+  const patches = Object.fromEntries(
+    sections.length === diff.files.length ? diff.files.map((file, i) => [file.path, sections[i] as string]) : [],
+  );
   return { at: Date.now(), diff, files: listed.split("\0").filter(Boolean), patches };
 }
 
@@ -58,7 +56,11 @@ function diffFrom(numstat: string, status: string): Diff {
     .split("\0")
     .filter(Boolean)
     .map((line) => {
-      const [added = "", removed = "", path = ""] = line.split("\t");
+      const first = line.indexOf("\t");
+      const second = line.indexOf("\t", first + 1);
+      const added = line.slice(0, first),
+        removed = line.slice(first + 1, second),
+        path = line.slice(second + 1);
       return { path, status: statuses.get(path) ?? "M", added: Number(added) || 0, removed: Number(removed) || 0 };
     });
   const sum = (key: "added" | "removed") => files.reduce((total, file) => total + file[key], 0);

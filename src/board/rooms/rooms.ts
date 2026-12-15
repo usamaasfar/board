@@ -260,6 +260,12 @@ export function createRooms(
       return { conversationId: worker.conversationId, worker: worker.id };
     },
 
+    /** The room's last reported changes, without starting its VM. */
+    async diff(id: number, path?: string) {
+      await find(id);
+      return jobs.sandboxes.diff(id, path);
+    },
+
     /** Merges a repository branch into the room's sandbox. The manager is told how it went. */
     async pull(id: number, branch: string): Promise<void> {
       const room = await find(id);

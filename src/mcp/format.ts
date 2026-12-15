@@ -26,3 +26,21 @@ export const taskLines = (tasks: Pick<Task, "id" | "status" | "title">[]) =>
 
 export const taskCard = ({ id, status, title, description, createdAt, updatedAt }: Task) =>
   `${id}  ${status}  ${title}\n\n${description || "(no description)"}\n\nCreated ${ago(createdAt)}, updated ${ago(updatedAt)}.`;
+
+/** The VM's last report, against the room's base. */
+export function sandboxDiff(room: number, base: string, at: number, diff: import("../shared/sandbox.ts").Diff): string {
+  const seconds = Math.max(0, Math.floor((Date.now() - at) / 1000));
+  const age = seconds < 60 ? `${seconds}s ago` : ago(at);
+  const header = `#${room} · base ${base.slice(0, 7)} · reported ${age}`;
+  if (!diff.files.length) return `${header}\nNo changes.`;
+  const paths = diff.files.map((file) =>
+    file.path.trim() !== file.path || file.path.includes('"') || [...file.path].some((char) => char.charCodeAt(0) < 32)
+      ? JSON.stringify(file.path)
+      : file.path,
+  );
+  const width = paths.reduce((max, path) => Math.max(max, path.length), 0);
+  const lines = diff.files.map(
+    (file, i) => `  ${file.status} ${(paths[i] ?? "").padEnd(width)}    +${file.added} −${file.removed}`,
+  );
+  return `${header}\nChanges  +${diff.added} −${diff.removed}\n${lines.join("\n")}`;
+}

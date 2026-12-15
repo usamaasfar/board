@@ -97,8 +97,26 @@ export class Sandboxes {
       if (!observed) return { patch: "" };
       const file = await readPath(this.clone(room), observed.files, path);
       const text = file.kind === "file" ? file.text : undefined;
-      return { patch: observed.patches[path] ?? "", ...(text !== undefined && { text }) };
+      return {
+        patch: Object.hasOwn(observed.patches, path) ? (observed.patches[path] ?? "") : "",
+        ...(text !== undefined && { text }),
+      };
     });
+  }
+
+  /** The last report against the room's base, or one file's patch. Never starts the VM. */
+  async diff(room: number, path?: string) {
+    const observed = await this.observed(room);
+    if (!observed) return { kind: "no-report" as const };
+    if (path !== undefined) {
+      if (!observed.diff.files.some((file) => file.path === path)) return { kind: "missing" as const };
+      const patch = Object.hasOwn(observed.patches, path) ? observed.patches[path] : undefined;
+      // Older reports may have lost the final patch's trailing bytes to VM output trimming.
+      if (!patch?.endsWith("\n")) return { kind: "unavailable" as const };
+      return { kind: "patch" as const, patch };
+    }
+    const base = (await Bun.file(this.base(room)).text()).trim();
+    return { kind: "summary" as const, base, at: observed.at, diff: observed.diff };
   }
 
   /** Stops the room's VM. Its clone stays, and the next tool call starts the VM again. */
