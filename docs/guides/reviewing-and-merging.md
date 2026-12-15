@@ -17,7 +17,7 @@ If the result falls short, send concrete feedback to the manager and review agai
 
 ## 2. Transfer accepted work
 
-Once the work is accepted and the developer agrees, export it with `sandbox_export` with `{"room":3,"branch":"review/startup"}`. It commits pending changes and creates or fast-forwards the local branch, which must not be checked out. If the transfer is pending, check `room_read` history for the outcome; an existing branch alone doesn’t prove success.
+Once the work is accepted and the developer agrees, call `sandbox_export` with `{"room":3,"branch":"review/startup"}`. It commits pending changes and creates or fast-forwards the local branch, which must not be checked out. If the transfer is pending, check `room_read` history for the outcome; an existing branch alone doesn’t prove success.
 
 Verify the branch tip and its diff against the intended base, and run relevant checks on that revision in a separate worktree if needed. Make sure it matches what was accepted. For independent review of a specific revision, give the reviewer its commit ID and ensure their room has the code.
 

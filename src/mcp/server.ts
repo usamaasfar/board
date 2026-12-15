@@ -10,7 +10,7 @@ const INSTRUCTIONS = `Board is this repository's persistent workspace for coding
 with its own manager, who runs a team of workers in the room's sandbox, a clone of the repo on branch board/<board>/room-<n>.
 Talk to the manager with room_send; read its answers with room_read. Rooms keep their history, so a new session can pick
 up any room where the last one left it: start with view. Tasks track commitments across rooms and pages hold shared
-knowledge; only you write them. Move Git work explicitly with sandbox_push and sandbox_pull: nothing else writes to your
+knowledge; only you write them. Move Git work explicitly with sandbox_export and sandbox_import: nothing else writes to your
 repository, and a closed room's sandbox is removed after 32 days.`;
 
 /** Runs a tool's work on the open Board and returns its text, or its refusal as the tool's error. */

@@ -13,7 +13,7 @@ export function roomTools(server: McpServer, answer: Answer) {
     "room_create",
     {
       description:
-        "Open a room at the current commit of the local default branch and brief its manager. Use sandbox_pull to bring in another branch. The title defaults to the message's first line.",
+        "Open a room at the current commit of the local default branch and brief its manager. Use sandbox_import to bring in another branch. The title defaults to the message's first line.",
       inputSchema: z.object({ message: z.string().min(1), title: z.string().min(1).max(80).optional() }),
     },
     ({ message, title }) =>

@@ -64,12 +64,12 @@ Paths are slash-separated strings, not filesystem paths. A read returns an opaqu
 
 ## Git transfers
 
-Both take a room number and a local repository branch name, such as `"review/startup"`.
+Both take a room number and a local repository branch name, such as `"review/startup"`. On export, the branch is optional.
 
-| Tool                         | Result                                                                                             |
-| ---------------------------- | -------------------------------------------------------------------------------------------------- |
+| Tool                            | Result                                                                                                                             |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `sandbox_export(room, branch?)` | Room → local repository. Commits pending room changes and creates or fast-forwards the target branch (the room branch by default). |
-| `sandbox_import(room, branch)` | Local repository → room. Merges the local branch into an open room. Conflicts stay in the sandbox. |
+| `sandbox_import(room, branch)`  | Local repository → room. Merges the local branch into an open room. Conflicts stay in the sandbox.                                 |
 
 A transfer can finish before the call returns or be acknowledged as pending. Known failures return MCP tool errors, including conflicts. For pending operations, read room history for the outcome before retrying or relying on the result. Stopping a room doesn’t cancel an independent transfer.
 
