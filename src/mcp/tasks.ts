@@ -10,7 +10,7 @@ export function taskTools(server: McpServer, answer: Answer) {
   server.registerTool(
     "task_list",
     {
-      description: "The Board's tasks, or those in one status.",
+      description: "The Board's tasks, newest first, optionally filtered by status.",
       inputSchema: z.object({ status: z.string().optional() }),
     },
     ({ status }) => answer(({ tasks }) => taskLines(tasks.list(status))),

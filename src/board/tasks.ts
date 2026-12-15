@@ -38,7 +38,9 @@ export class Tasks {
   list(status?: string): Task[] {
     if (status !== undefined) this.check(status);
     return this.db
-      .query<Task, [string | null]>(`SELECT ${fields} FROM tasks WHERE (?1 IS NULL OR status = ?1) ORDER BY id`)
+      .query<Task, [string | null]>(
+        `SELECT ${fields} FROM tasks WHERE (?1 IS NULL OR status = ?1) ORDER BY tasks.id DESC`,
+      )
       .all(status ?? null);
   }
 
