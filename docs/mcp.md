@@ -69,8 +69,8 @@ Both take a room number and a local repository branch name, such as `"review/sta
 | Tool                            | Result                                                                                                                             |
 | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `sandbox_export(room, branch?)` | Room → local repository. Commits pending room changes and creates or fast-forwards the target branch (the room branch by default). |
-| `sandbox_import(room, branch)`  | Local repository → room. Merges the local branch into an open room. Conflicts stay in the sandbox.                                 |
+| `sandbox_import(room, branch)`  | Local repository → room. Merges the local branch into the room. It does not commit pending room changes.                           |
 
-A transfer can finish before the call returns or be acknowledged as pending. Known failures return MCP tool errors, including conflicts. For pending operations, read room history for the outcome before retrying or relying on the result. Stopping a room doesn’t cancel an independent transfer.
+Both tools queue durable transfers. The MCP response acknowledges the request, not the Git outcome. Read the transfer report in room history and verify the resulting branch before retrying or relying on the result. Stopping a room doesn’t cancel a transfer.
 
 [Review and merge safely](guides/reviewing-and-merging.md) · [Coding agent skill](../skills/board/SKILL.md)

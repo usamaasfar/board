@@ -214,7 +214,7 @@ export function sessionDetail(
         transcriptHeader(
           `${theme.strong(`#${room.id}`)} ${theme.dim("›")} ${theme.strong(`${session.key}-${session.worker}`)}`,
           session,
-          [state, theme.muted(`${contextUse(session)} · ${dollars(session.cost)}`)],
+          [state, theme.muted(contextUse(session)), theme.muted(dollars(session.cost))],
           width,
         ),
         "",
