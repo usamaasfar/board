@@ -12,17 +12,17 @@ board status acme
 
 `board start <path> [--port N]` accepts a directory containing `board.yaml` or a YAML file. The first start registers its name, prepares sign-ins and the image, and chooses a free port unless you supply one. Subsequent starts reuse the port. Starting the same running Board shows its address. It also shows who rooms commit as: your Git `user.name` and `user.email` for that repository, or `Board <board@localhost>` with a hint if either is missing.
 
-`board status [name]` lists registered Boards, including stopped ones, or shows a specific Board. Use the name from the YAML, not the directory name. A running Board without your Git identity says so, with who its rooms commit as.
+`board status [name]` lists registered Boards, including stopped ones, or shows a specific Board. Use the name from the YAML, not the directory name. For a running Board, it shows the effective commit author (with a hint if it uses the fallback) and the full `provider/model` ID and thinking level applied for the manager and each worker role. This reflects the running configuration, including successful reloads, not edits on disk. Stopped Boards have no active settings to report.
 
 To change ports, stop the Board, start it with `--port`, then update the URL in your coding agent.
 
 ## Watch work
 
-Run `board`. With one running Board you go straight in; with several you can choose. With none running you’ll see startup guidance. `board open <name>` goes directly to a running Board.
+Run `board open`. With one running Board you go straight in; with several you can choose. With none running you’ll see startup guidance. `board open <name>` goes directly to a running Board. Bare `board` prints the same help as `board --help` and does not open the viewer.
 
-The terminal is read-only. Select a room to see its conversation and workers. Follow the key hints at the bottom; they depend on the focused panel.
+The terminal is read-only. Select a room to see its conversation and workers. An opened transcript shows the session’s own model ID (without the provider) and thinking level next to its title, even after the Board’s defaults change. Follow the key hints at the bottom; they depend on the focused panel. A mouse wheel or trackpad scrolls the pane under the pointer without changing keyboard focus or selection.
 
-The Rooms list shows each room’s cost, including its manager and workers. The footer totals open and closed rooms, model tokens (including cached tokens), and cost across the list. If a room’s cost is unknown, both its row and the total show `$–`.
+The Rooms list shows each room’s cost, including its manager and workers. Under a full-width divider, the footer shows open and closed counts on the left and totals for model tokens (including cached tokens) and cost on the right. If a room’s cost is unknown, both its row and the total show `$–`.
 
 | Keys               | Action                                     |
 | ------------------ | ------------------------------------------ |

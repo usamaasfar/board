@@ -66,7 +66,7 @@ Ask your coding agent to call `view`. It lists the rooms, tasks and pages; a new
 
 Ask your coding agent to open a room to find and run one fast test, explain what it covers, and leave the source unchanged. Once the room has a number, you can leave the chat.
 
-Run `board` to watch. The first use of a sandbox can take longer while setup runs. Press `q` to leave the terminal view.
+Run `board open` to watch. The first use of a sandbox can take longer while setup runs. Press `q` to leave the terminal view.
 
 Start a new chat connected to the same endpoint. Ask for the room’s status and what it found. If it’s still working, you should see that rather than having to restart the assignment.
 

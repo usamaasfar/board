@@ -26,9 +26,10 @@ workers:
 sandbox:
   image: node:24
   setup: npm ci
-  cpus: 2
-  memory: 2GiB
-  disk: 8GiB
+  resources:
+    cpus: 2
+    memory: 2GiB
+    disk: 8GiB
 
 statuses:
   todo: { kind: todo, description: Not started. }
@@ -82,7 +83,9 @@ Use `board login acme` for sign-ins. Model API keys can also come from the envir
 
 ## Sandbox
 
-Omit `sandbox` to use `node:24` with 2 CPUs, 2GiB of memory, 8GiB of disk, and no setup command. If you supply the section, include `image`. Specify `cpus` as a positive integer and sizes in whole `MiB` or `GiB`.
+Omit `sandbox` to use `node:24` with 2 CPUs, 2GiB of memory, 8GiB of disk, and no setup command. If you supply the section, include `image`. Put `cpus`, `memory`, and `disk` under `sandbox.resources`; `image` and `setup` stay directly under `sandbox`. Specify `cpus` as a positive integer and sizes in whole `MiB` or `GiB`. Omitted resource fields use the defaults above.
+
+Existing configurations with `cpus`, `memory`, or `disk` directly under `sandbox` still work. Use either that form or `resources`, not both in the same configuration.
 
 Board runs `setup` in the clone on first use, not every time the VM wakes. Use it to install project dependencies. The image needs a shell and Git, or a setup command that installs Git. The host’s Git 2.41 minimum does not apply inside the VM.
 

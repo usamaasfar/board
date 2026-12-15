@@ -23,7 +23,7 @@ curl -fsSL https://raw.githubusercontent.com/usamaasfar/board/main/install.sh | 
 
 ```sh
 board start .        # starts the Board for this repository and prints its MCP URL
-board                # watch it in the terminal
+board open           # watch it in the terminal
 ```
 
 Add the printed URL to your coding agent as an HTTP MCP server, then ask it to call `view`. [Get started](docs/getting-started.md) walks through a first room.
