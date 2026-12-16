@@ -1,10 +1,11 @@
+import { visibleWidth } from "@earendil-works/pi-tui";
 import type { BoardView, RoomView, SessionView } from "../../shared/overview.ts";
 import { pageNode, pagesUnder } from "../../shared/pages.ts";
 import type { Status } from "../../shared/tasks.ts";
 import type { Column } from "../frame.ts";
 import type { ListViewport } from "../list-viewport.ts";
 import { icons, invert, spinner, statusGlyph } from "../style.ts";
-import { spread } from "../text.ts";
+import { duration, spread } from "../text.ts";
 import { theme } from "../theme.ts";
 import { isSkill } from "./pages.ts";
 
@@ -107,11 +108,14 @@ export function sidebarColumn(
       // bold white with no count; totals already live in the bottom border.
       lines.push(theme.strong(GROUPS[section.kind]));
     }
-    const { name, count } = describe(board, section);
+    const { name, count, withDuration } = describe(board, section);
     // Design: every child starts in column 2. The room loader uses the existing left marker slot, not an extra indent.
     // The selected row is inverted only while the sidebar has focus.
     const marker = section.kind === "room" && count ? spinner() : i === selected ? "›" : " ";
-    const line = spread(`${marker} ${name}`, count, width);
+    // Keep the title identifiable: drop the room's working duration before cutting into it; its count stays.
+    const minTitle = Math.min(visibleWidth(name), 8);
+    const right = withDuration && visibleWidth(withDuration) + 4 + minTitle <= width ? withDuration : count;
+    const line = spread(`${marker} ${name}`, right, width);
     if (i === selected) selectedLine = lines === top ? lines.length : top.length + 1 + bottom.length;
     lines.push(i === selected && focused ? invert(line, width) : line);
   });
@@ -126,11 +130,11 @@ export function sidebarColumn(
   };
 }
 
-/** A section's name with its icon, and its dim count on the right: blank when 0. */
+/** A section's name with its icon, its dim count on the right: blank when 0, and a wider right side when there is room. */
 function describe(
   board: BoardView,
   section: Exclude<Section, { kind: "rooms" | "sandboxes" }>,
-): { name: string; count: string } {
+): { name: string; count: string; withDuration?: string } {
   const count = (n: number) => (n ? theme.dim(String(n)) : "");
   // Design: anything but workers is white, or dim when empty. Every row is the same plain weight, never bold, so the
   // bold labels are the only headings.
@@ -139,7 +143,11 @@ function describe(
     case "room": {
       const { room } = section;
       const running = room.sessions.filter((session) => session.working).length;
-      return { name: label(`#${room.id} ${room.title}`, !running), count: count(running) };
+      const name = label(`#${room.id} ${room.title}`, !running);
+      const since = room.workingSince;
+      const withDuration =
+        running && since !== undefined ? theme.dim(`${duration(Date.now() - since)}  ${running}`) : undefined;
+      return { name, count: count(running), ...(withDuration !== undefined && { withDuration }) };
     }
     case "status": {
       const n = board.tasks.filter((task) => task.status === section.status.name).length;

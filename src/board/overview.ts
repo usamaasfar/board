@@ -36,6 +36,8 @@ function working(graph: TaskGraph): Set<ConversationId> {
  */
 export class Overview {
   private readonly reconfigurations = new Set<() => void>();
+  private readonly workingSince = new Map<number, number>();
+  private started: Promise<void> | undefined;
 
   constructor(
     private readonly harness: Harness,
@@ -47,9 +49,15 @@ export class Overview {
     private readonly config: () => Config,
   ) {}
 
+  /** Seeds rooms already working when the Board starts from their current live tasks' earliest start. */
+  async start(): Promise<void> {
+    await this.ensureStarted(taskGraph(this.harness));
+  }
+
   async board(graph?: TaskGraph): Promise<BoardView> {
     const { name, cwd, statuses, workers } = this.config();
     graph ??= await taskGraph(this.harness);
+    await this.ensureStarted(graph);
     const operations = await this.operations(graph);
     const rooms = await Promise.all(
       (await this.rooms.all()).map((room) => this.roomView(room, graph, operations.get(room.id) ?? [])),
@@ -94,12 +102,60 @@ export class Overview {
     for (const changed of this.reconfigurations) changed();
   }
 
+  private ensureStarted(graph: TaskGraph | Promise<TaskGraph>): Promise<void> {
+    if (!this.started) {
+      this.started = Promise.resolve(graph).then((value) => this.seedWorking(value));
+      void this.started.catch(() => {
+        this.started = undefined;
+      });
+    }
+    return this.started;
+  }
+
+  /** Seeds each room working at Board start from the earliest start of its manager's or workers' live tasks. */
+  private async seedWorking(graph: TaskGraph): Promise<void> {
+    const busy = working(graph);
+    const now = Date.now();
+    await Promise.all(
+      (await this.rooms.all()).map(async (room) => {
+        const conversations = new Set(await this.conversations(room));
+        if (![...conversations].some((conversation) => busy.has(conversation))) return;
+        const starts = await Promise.all(
+          Object.values(graph.tasks)
+            .filter((task) => !task.background && conversations.has(task.conversationId))
+            .map(async ({ id }) => (await this.harness.getTask(id, context))?.startedAt),
+        );
+        const known = starts.filter((value): value is number => value !== undefined);
+        this.workingSince.set(room.id, known.length ? Math.min(...known) : now);
+      }),
+    );
+  }
+
+  /** A manager's and its workers' conversations. */
+  private async conversations(room: Awaited<ReturnType<typeof this.rooms.all>>[number]): Promise<ConversationId[]> {
+    const workers = await listWorkers(this.harness, room.conversationId, context);
+    return [room.conversationId, ...workers.map(({ conversationId }) => conversationId)];
+  }
+
+  /** Sets a room's stretch start on idle to working, keeps it while working, and clears it when idle. */
+  private trackWorking(id: number, working: boolean): number | undefined {
+    if (!working) {
+      this.workingSince.delete(id);
+      return undefined;
+    }
+    const since = this.workingSince.get(id) ?? Date.now();
+    this.workingSince.set(id, since);
+    return since;
+  }
+
   private async roomView(
     room: Awaited<ReturnType<typeof this.rooms.all>>[number],
     graph: TaskGraph,
     operations: string[],
   ): Promise<RoomView> {
     const sessions = await this.sessions(room, graph);
+    const workingNow = sessions.some((session) => session.working);
+    const workingSince = this.trackWorking(room.id, workingNow);
     const costs = sessions.map((session) => session.cost);
     const sandbox = this.sandboxes.state(room.id);
     const closed = room.state !== "open";
@@ -109,7 +165,8 @@ export class Overview {
       createdAt: room.createdAt,
       activeAt: room.activeAt,
       ...(room.closedAt !== undefined && closed && { closedAt: room.closedAt }),
-      working: sessions.some((session) => session.working),
+      working: workingNow,
+      ...(workingSince !== undefined && { workingSince }),
       branch: this.sandboxes.branch(room.id),
       ...sandbox,
       ...(room.closedAt !== undefined &&

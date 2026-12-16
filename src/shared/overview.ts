@@ -33,6 +33,11 @@ export type RoomView = {
   activeAt: number;
   closedAt?: number;
   working: boolean;
+  /**
+   * When its current continuous stretch of work began, epoch ms; absent while idle. Tracked in memory from observed
+   * transitions, seeded on Board start from live task starts; a Board restart may restart the count for a mid-run room.
+   */
+  workingSince?: number;
   /** Its work's branch: `board/<board>/room-<n>`. */
   branch: string;
   /** `running` while its VM runs, `idle` with only its clone, `none` without a clone. */
