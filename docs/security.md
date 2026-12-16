@@ -12,7 +12,7 @@ By default, `~/.board/workspaces/<name>/` contains registration, log files, sign
 
 Coding tools and sandbox setup run in a microVM with the room’s clone mounted. Workers in one room share that clone. Different rooms have separate clones. Uncommitted files from your checkout aren’t copied into a new room. Committed secrets, including those in Git history, may be accessible.
 
-Board runs clone-side Git inside the VM rather than trusting the clone’s configuration on the host. [Transfers](guides/reviewing-and-merging.md) use local branches and Git bundles. Review files, build scripts, and dependencies before running transferred code on your machine.
+Board runs clone-side Git inside the VM rather than trusting the clone’s configuration on the host. [Transfers](guides/2-sandboxes.md) use local branches and Git bundles. Review files, build scripts, and dependencies before running transferred code on your machine.
 
 When it starts, Board reads your Git `user.name` and `user.email` for the repository, and writes them into each room's clone, so room commits are authored as you. Board doesn't copy any other Git settings into the VM, and room commits are unsigned by default. Without a Git identity, rooms commit as `Board <board@localhost>`.
 

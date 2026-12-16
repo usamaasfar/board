@@ -25,7 +25,7 @@ This puts the local build first for this shell without replacing your installati
 
 ## Run a development Board
 
-Read [AGENTS.md](AGENTS.md) for the project conventions and [architecture](docs/architecture.md) for a tour of the runtime. Check the [prerequisites](docs/getting-started.md#before-you-start) and review [board-dev.yaml](board-dev.yaml) for model access before starting.
+Read [AGENTS.md](AGENTS.md) for the project conventions and [architecture](docs/architecture.md) for a tour of the runtime. Check the [prerequisites](docs/setup.md#1-check-the-machine) and review [board-dev.yaml](board-dev.yaml) for model access before starting.
 
 ```sh
 bun install

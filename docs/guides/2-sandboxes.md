@@ -1,0 +1,31 @@
+# 2. Sandboxes
+
+Each room works in its own sandbox: a clone of your repository on its own branch, `board/<board>/room-<n>`, and a microVM for its coding tools. The manager and its workers share it.
+
+Your checkout stays as you left it, and rooms can't step on each other. Models, credentials and pages stay outside the VM, in the Board.
+
+The VM starts when the room needs it and stops after five idle minutes. The clone stays.
+
+## Review the work
+
+Ask your coding agent what changed. It reads the room's latest changes without starting the VM, file by file, and checks them against what you asked for. Gaps go back to the same room.
+
+## Land it
+
+Nothing reaches your repository until you ask. When you're happy, ask your coding agent to export the room's work to a branch, such as `review/startup`. Board commits what's pending in the room and puts it on that local branch. It doesn't push.
+
+Then merge it your usual way.
+
+The export is refused if that branch is checked out, or has commits the room doesn't. Ask your coding agent to import that branch into the room first, or export to a new branch.
+
+## Bring work in
+
+A room starts from your local default branch. To give it another branch, or catch it up with `main`, ask your coding agent to import the branch into the room. Board merges it in the sandbox.
+
+## When a room closes
+
+Closing stops the room and its VM, and writes nothing to your repository. Export first whatever you want to keep.
+
+The sandbox stays for 32 days after the room closes, so you can reopen the room or export from it. After that it's removed. The room's history stays readable.
+
+[Next: Tasks](3-tasks.md)

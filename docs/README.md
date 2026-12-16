@@ -1,24 +1,26 @@
 # Board documentation
 
-[Get started](getting-started.md) with a repository you know. Give a room a small job, then reconnect from a new session to see what carries over.
+Board is your own workspace for running many coding agents at once. Your coding agent hands work to rooms; each room works on its own, in its own sandbox. The Board keeps its own tasks and pages, so the next session knows where things stand.
 
-## Understand the workspace
+## Start
 
-[Concepts](concepts.md) explains what belongs in a room, a task, or a page, who makes decisions, and how long work is kept.
+[Set up Board](setup.md): paste it into your coding agent, or follow it yourself.
 
-## Guides
+## How to work with it
 
-- [Connect your coding agent](guides/connecting-your-agent.md) — find the right endpoint, install the skill, and verify the connection.
-- [Delegate work](guides/delegating-work.md) — brief a manager, run independent work in parallel, and change direction.
-- [Review and merge](guides/reviewing-and-merging.md) — inspect a specific revision, handle conflicts, and keep the code you want.
-- [Build project knowledge](guides/building-project-knowledge.md) — turn findings into shared decisions, instructions, and skills.
+1. [Rooms](guides/1-rooms.md): hand off work, check on it, steer it.
+2. [Sandboxes](guides/2-sandboxes.md): what's isolated, reviewing changes, landing them.
+3. [Tasks](guides/3-tasks.md): the Board's own list of commitments.
+4. [Pages](guides/4-pages.md): what your agents should know.
+
+[Concepts](concepts.md) puts it together: who does what, and how long things last.
 
 ## Reference
 
 | Question                       | Read                                  |
 | ------------------------------ | ------------------------------------- |
 | What goes in `board.yaml`?     | [Configuration](configuration.md)     |
-| How do I run and watch Boards? | [CLI and keyboard shortcuts](cli.md)  |
+| How do I run and watch Boards? | [CLI and terminal](cli.md)            |
 | What can my coding agent do?   | [MCP tools](mcp.md)                   |
 | Where does my code go?         | [Security and data](security.md)      |
 | Why isn’t something working?   | [Troubleshooting](troubleshooting.md) |

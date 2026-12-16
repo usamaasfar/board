@@ -1,76 +1,72 @@
 # MCP reference
 
-Each Board serves tools over HTTP at its own loopback URL. [Connect your client](guides/connecting-your-agent.md) to the URL printed by `board start`. There’s no workspace argument.
+Each Board serves its tools over HTTP at its own loopback URL, printed by `board start`. There's no workspace argument: the URL selects the Board. [Connect your client](setup.md#7-connect).
 
-The signatures below show fields of **one JSON object**. A question mark marks an optional field. For example, call `room_read` with `{"room":3,"limit":5}`. Use the server’s tool schemas for programmatic discovery.
+The signatures below show fields of **one JSON object**. A question mark marks an optional field. For example, call `room_read` with `{"room":3,"limit":5}`.
 
 ## Catch up
 
-`view()` returns the open rooms with their activity, the tasks, and the pages. Use it to confirm the workspace before writing.
+`view()` shows the rooms with their activity and workers, the tasks, and the pages. Start here.
 
 ## Rooms
 
-Room IDs are positive numbers, not strings like `"#3"`. Titles are nonempty and at most 80 characters. Messages are nonempty strings.
+Room ids are numbers: `3` for `#3`. Titles are at most 80 characters.
 
-| Tool                                      | Result                                                                                                                                     |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `room_create(message, title?)`            | Opens a room and gives its manager the brief. Returns the number; the default title is the first line.                                     |
-| `room_rename(room, title)`                | Updates the title without changing identity, history, or branch.                                                                           |
-| `room_send(room, message, followUp?)`     | Steers the current run, or starts one if idle. `followUp: true` queues the input after the current answer.                                 |
-| `room_read(room, worker?, page?, limit?)` | Shows the room, its base, its workers and the latest manager answer, or an exchange by page. `worker` reads one worker, such as `2-coder`. |
-| `room_stop(room)`                         | Cancels the manager and background workers. Leaves the room open.                                                                          |
-| `room_close(room)`                        | Stops room work and its VM. Starts the 32-day retention period. Does not write to your repository.                                         |
-| `room_reopen(room)`                       | Returns a closed room to the open list without starting a run.                                                                             |
+| Tool                                      | Result                                                                                                         |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `room_create(message, title?)`            | Opens a room and briefs its manager. The title defaults to the message's first line.                           |
+| `room_read(room, worker?, page?, limit?)` | The room now, its starting commit, and the manager's latest final answer. See below for history.               |
+| `room_send(room, message, followUp?)`     | Steers the manager's run, or starts one. Reopens a closed room. `followUp: true` waits for the current answer. |
+| `room_rename(room, title)`                | Changes the title. Its identity, history and branch stay.                                                      |
+| `room_stop(room)`                         | Stops the manager's run and all its workers. The room stays open.                                              |
+| `room_close(room)`                        | Stops the room's work and its VM. Writes nothing to your repository. It stays readable.                        |
+| `room_reopen(room)`                       | Reopens a closed room without sending anything.                                                                |
 
-A new room starts from the commit on the local default branch when `room_create` is called, regardless of what is checked out. Board uses the local branch named by `origin/HEAD`, or looks for `main` then `master` if `origin/HEAD` is unavailable. Board doesn’t fetch. If the default branch can’t be resolved locally, creation fails. The local branch must still contain that commit when the room’s sandbox first starts; if the branch was rewritten and no longer contains it, startup fails rather than using a different commit. To bring in another branch, use `sandbox_import`.
+A new room starts from the current commit of the local default branch, whatever is checked out: the branch `origin/HEAD` names, or else `main`, then `master`. Board doesn't fetch. Use `sandbox_import` to bring in another branch.
 
-Creation and messaging acknowledge acceptance; they don’t wait for a model answer. A message also reopens a closed room. If closing is still underway, reopening and delivery follow cleanup. **After 32 days continuously closed the sandbox is deleted and the room can’t reopen.** History remains readable.
+Creating and sending return once the room has the message, not when the manager answers.
 
-### Reading answers and history
+A closed room can be reopened for 32 days after its last close. After that its sandbox is removed and it can't open again; its history stays readable.
 
-With neither `page` nor `limit`, reads return the latest final answer, if any. Check whether newer work is underway. A previous answer isn’t confirmation of a new request.
+### History
 
-Supplying either field selects history, even `limit: 1`. Both default to 1 in this mode. Use positive integers, up to 50 items per page. Page 1 is newest. Items within a page run oldest first. Use the same limit on subsequent pages. Older pages can shift as messages arrive; pagination is for inspection, not a delivery cursor.
-
-Room history shows the coding agent’s exchange with the manager and Board notices. Session history shows the selected participant’s record. Queued inputs show delivery time. A passive notice shows its creation time, which can precede an earlier item in the transcript. It doesn’t invalidate an answer.
+With `worker`, `page` or `limit`, `room_read` returns an exchange instead: the room's, or with `worker` (such as `2-coder`) that worker's. It runs newest first, `limit` entries at a time (20 by default). When there's more, it ends with `Earlier: page <cursor>`: pass that string as `page` to read further back.
 
 ## Tasks
 
-Use string IDs like `"t-3"`. Titles, descriptions and status names are strings. Only the coding agent changes tasks; none of these calls starts a room.
+Task ids are strings: `"t-3"`. Only the coding agent changes tasks.
 
-| Tool                                               | Result                                                            |
-| -------------------------------------------------- | ----------------------------------------------------------------- |
-| `task_list(status?)`                               | Lists tasks newest first, optionally filtered by status name.     |
-| `task_read(task)`                                  | Reads the full commitment.                                        |
-| `task_create(title, description?)`                 | Creates a task in the first configured status.                    |
-| `task_update(task, title?, description?, status?)` | Changes supplied fields. Use a configured status name.            |
-| `task_delete(task)`                                | Removes the task. Use a completed status to retain finished work. |
+| Tool                                               | Result                                                              |
+| -------------------------------------------------- | ------------------------------------------------------------------- |
+| `task_list(status?)`                               | Tasks newest first, optionally of one status.                       |
+| `task_search(query)`                               | Tasks whose id, title or description contain every word.            |
+| `task_read(task)`                                  | A task in full.                                                     |
+| `task_create(title, description?, status?)`        | Creates a task, in the first configured status unless you name one. |
+| `task_update(task, title?, description?, status?)` | Changes the fields you supply. Use a configured status name.        |
+| `task_delete(task)`                                | Deletes the task. Move finished work to a completed status instead. |
 
 ## Pages
 
-Paths are slash-separated strings, not filesystem paths. A read returns an opaque edit token for optional stale-write detection. Managers and workers can read every page; only the coding agent writes and deletes them.
+Paths are lowercase segments joined by `/`: `design/product`. Everyone reads pages; only the coding agent writes and deletes them.
 
-| Tool                                | Result                                                                                                                 |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `page_list(path?)`                  | Lists one level under a path, or the root, with descendant counts.                                                     |
-| `page_read(path)`                   | Reads the current text, last editor, edit age, and edit token.                                                         |
-| `page_write(path, content, token?)` | Creates or replaces a page with the full Markdown string. Supply the edit token you read to reject concurrent changes. |
-| `page_delete(path)`                 | Deletes the current page.                                                                                              |
-| `page_search(query)`                | Finds pages matching every query word across path, title, or text.                                                     |
+| Tool                                | Result                                                                                                                |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `page_list()`                       | Every page: its path and title.                                                                                       |
+| `page_search(query)`                | Pages whose path or text contain every word.                                                                          |
+| `page_read(path)`                   | The page's text, and a token for `page_write`.                                                                        |
+| `page_write(path, content, token?)` | Creates or replaces the page with the full Markdown. With the token you read, it's refused if the page changed since. |
+| `page_delete(path)`                 | Deletes the page.                                                                                                     |
 
-## Sandbox changes
+## Sandbox
 
-`sandbox_diff(room, path?)` reads the last VM report without starting the VM or changing Git. Without `path`, it shows the base, report age, totals, and every changed file with status and line counts. Paths containing control characters or double quotes, or starting or ending with whitespace, are JSON-quoted in the summary; pass their original value as `path`. With `path`, it returns that file’s raw full unified patch; check the summary for the report age. The report includes committed and uncommitted changes, including new files, against the room’s base; it is not refreshed by reading. No report yet, no changes, and a path not in the changes are distinct. Older reports can misidentify paths containing tabs, lack patches for unusually named files, or have a truncated final patch. When a patch is unavailable or known incomplete, the tool says so; a subsequent normal VM report corrects the report.
+| Tool                            | Result                                                                                                                                  |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `sandbox_diff(room, path?)`     | The room's changes against its base, from the VM's last report: a summary, or with `path` that file's full patch. Doesn't start the VM. |
+| `sandbox_export(room, branch?)` | Commits the room's pending work and puts it on a local branch, the room's own by default. Only a fast-forward.                          |
+| `sandbox_import(room, branch)`  | Merges a local branch into the room.                                                                                                    |
 
-## Git transfers
+`sandbox_diff` covers committed and uncommitted work, including new files. The report doesn't refresh when you read it; the summary says how old it is.
 
-Both take a room number and a local repository branch name, such as `"review/startup"`. On export, the branch is optional.
+Export and import run as durable transfers. The tool returns once the transfer is queued; the room's history reports how it went, and the manager is told. Neither fetches nor pushes. Stopping a room doesn't cancel a transfer.
 
-| Tool                            | Result                                                                                                                             |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `sandbox_export(room, branch?)` | Room → local repository. Commits pending room changes and creates or fast-forwards the target branch (the room branch by default). |
-| `sandbox_import(room, branch)`  | Local repository → room. Merges the local branch into the room. It does not commit pending room changes.                           |
-
-Both tools queue durable transfers. The MCP response acknowledges the request, not the Git outcome. Read the transfer report in room history and verify the resulting branch before retrying or relying on the result. Stopping a room doesn’t cancel a transfer.
-
-[Review and merge safely](guides/reviewing-and-merging.md) · [Coding agent skill](../skills/board/SKILL.md)
+[Sandboxes guide](guides/2-sandboxes.md) · [Board skill](../skills/board/SKILL.md)
