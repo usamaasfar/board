@@ -14,13 +14,13 @@ A room can keep working after this conversation ends. Leave the next coding agen
 
 Call `view`. Look for work already in progress and commitments still open. Read the relevant rooms with `room_read` before starting another.
 
-If Board's tools are missing, use `board status` to find the right URL. If needed, help the developer start the project with `board start <path>` and connect the printed HTTP MCP endpoint. Each endpoint selects one Board.
+If Board's tools are missing, use `board status` to find the right URL. If the repository has no Board yet, follow [setup](https://raw.githubusercontent.com/usamaasfar/board/main/docs/setup.md) with the developer. Each endpoint selects one Board.
 
 When asked “Where did we leave off?”, lead with what changed, what still needs a decision, and the next useful action. Distinguish what the manager reported from what you've verified.
 
 ## Delegate an outcome
 
-Take a follow-up back to the room that understands it. Open a separate room for work that can progress independently. Keep quick, local decisions with you. A new room starts from the local default branch's commit when you call `room_create`, not your checkout. It can't see your uncommitted edits or the conversation you're having here. Use `sandbox_import` to bring in another branch.
+Take a follow-up back to the room that understands it. Open a separate room for work that can progress independently. Keep quick, local decisions with you. Each room works in its own sandbox: a clone on its own branch and a microVM, so rooms run side by side without touching each other or the developer's checkout. A new room starts from the local default branch's commit when you call `room_create`, not your checkout. It can't see your uncommitted edits or the conversation you're having here. Use `sandbox_import` to bring in another branch.
 
 Give the manager a recognizable title and a brief it can act on without another exchange. Include the outcome, relevant evidence, decisions already made, boundaries, and how you'll judge the result. Mark a suspicion as a suspicion. Leave the plan and staffing to the manager.
 
@@ -37,18 +37,18 @@ An acknowledgement means the room received the assignment, not that the work suc
 
 ## Read the result before deciding what to do
 
-Use the least detail that answers your question. These examples assume room 3; use the actual identifiers Board returns, including worker ids from `room_read`.
+Use the least detail that answers your question. These examples assume room 3; use the identifiers Board returns, including worker ids from `room_read`.
 
 | Question                                             | Call                                                  |
 | ---------------------------------------------------- | ----------------------------------------------------- |
 | What is happening and what did the manager last say? | `room_read({ room: 3 })`                              |
 | What did we ask for, and what changed since?         | `room_read({ room: 3, limit: 6 })`                    |
-| What came before that?                               | `room_read({ room: 3, page: 2, limit: 6 })`           |
+| What came before that?                               | `room_read({ room: 3, limit: 6, page: "<cursor>" })`  |
 | What did a worker conclude?                          | `room_read({ room: 3, worker: "1-coder", limit: 6 })` |
 
-Default reads show the room's base, activity and latest final answer. A room is working while its manager or any of its workers is. An earlier answer may predate the latest request. Check the room's activity and whether the answer asks for a decision before calling work complete.
+A default read shows the room's starting commit, its activity and the manager's latest final answer. A room is working while its manager or any of its workers is. An earlier answer may predate the latest request. Check the room's activity and whether the answer asks for a decision before calling work complete.
 
-Passing either `page` or `limit` switches to history. Even `limit: 1` can return your own message instead of the manager's answer. Page 1 is newest; items within a page run oldest to newest. Keep the same limit when paging back. Queued inputs show delivery time. Passive notices show creation time, may appear later, and don't call for an answer.
+Passing `worker`, `page` or `limit` switches to history, newest first. Even `limit: 1` can return your own message instead of the manager's answer. When there's more, the read ends with `Earlier: page <cursor>`; pass that cursor as `page` to go further back.
 
 ## Give direction without taking over
 
@@ -63,9 +63,9 @@ Answer the manager yourself when the developer's intent already settles the ques
 
 **Rooms hold the working conversation.** Give decisions to the manager, not just to this chat. Use `room_rename` when the title no longer describes the work.
 
-**Tasks track promises.** `task_list` lists tasks newest first, optionally filtered by status. Use it and `task_read` to avoid duplicates. Use `task_create` for work worth tracking beyond the current exchange. Mention the task ID in each relevant brief; a task doesn't assign work or belong to one room. Only you change tasks. Use `task_update` with a configured status that reflects reality. Mark finished work complete rather than deleting it. Reserve `task_delete` for commitments that should be removed.
+**Tasks track promises.** They're the Board's own short list, not an issue tracker. `task_list` lists tasks newest first, optionally filtered by status; `task_search` finds them by words. Check both before creating one. Use `task_create` for work worth tracking beyond the current exchange. A room doesn't need a task, and a task doesn't need a room: mention the task id in each relevant brief, and that's the link. Only you change tasks. Use `task_update` with a configured status that reflects reality. Mark finished work complete rather than deleting it. Reserve `task_delete` for commitments that should be removed.
 
-**Pages keep what another room will need.** Find prior decisions with `page_search` or browse with `page_list`. Read the page before editing. Use `page_write` with the full Markdown `content` and the opaque edit token from `page_read` when replacing an existing page. On conflict, reread and reconcile. Pages retain only their current text; `page_delete` removes the page.
+**Pages keep what another room will need.** They're the Board's memory for its agents, not a wiki. Find prior decisions with `page_search` or list them all with `page_list`. Read the page before editing. Use `page_write` with the full Markdown `content` and the opaque edit token from `page_read` when replacing an existing page. On conflict, reread and reconcile. Pages keep only their current text; `page_delete` removes the page.
 
 Managers and workers read pages but don’t write them. When a room finds something future rooms need, write it yourself where they can discover it. For example, save the cold-start benchmark procedure and why it matters, not a running log of who's measuring it.
 

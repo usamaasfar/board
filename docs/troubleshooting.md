@@ -4,7 +4,7 @@ Start with `board version`, `git --version`, and `board status`. Note the Board 
 
 ## Board won’t start
 
-- **Command not found or runtime missing:** [check the installation](getting-started.md#install-board) and make sure `~/.board/bin` is on your PATH. Don’t move the binary away from its matching `runtime/` directory.
+- **Command not found or runtime missing:** [check the installation](setup.md#2-install-board) and make sure `~/.board/bin` is on your PATH. Don’t move the binary away from its matching `runtime/` directory.
 - **Git rejected:** put Git 2.41 or newer on the host’s PATH. Upgrading Git inside the sandbox won’t fix this.
 - **Name already registered:** inspect `board status <name>`. Start the registered file or choose a distinct name for the other Board. Don’t delete the workspace directory to resolve a naming conflict.
 - **Port unavailable:** free the registered port or start the stopped Board with `--port N`. Update your client if the URL changes.
@@ -12,7 +12,7 @@ Start with `board version`, `git --version`, and `board status`. Note the Board 
 
 ## My coding agent has no Board tools
 
-The skill by itself doesn’t connect a client. Verify that the process is running and compare the configured URL, including `/mcp`, with `board status`. Refresh tool discovery. A client on a different machine or in a container may not share the same loopback address. See [connection setup](guides/connecting-your-agent.md).
+The skill by itself doesn’t connect a client. Verify that the process is running and compare the configured URL, including `/mcp`, with `board status`. Refresh tool discovery. A client on a different machine or in a container may not share the same loopback address. See [connection setup](setup.md#7-connect).
 
 ## The first sandbox doesn’t work
 
@@ -28,7 +28,7 @@ A stopped Board cannot progress. Restarting resumes pending work; it isn’t a w
 
 ## I can’t find the code
 
-A room commit lives in its sandbox. Closing never writes it to your repository. Check the latest transfer outcome in room history, not just the tool’s acceptance message. For divergence, a checked-out target, or merge conflicts, follow the [review guide](guides/reviewing-and-merging.md).
+A room commit lives in its sandbox. Closing never writes it to your repository. Check the latest transfer outcome in room history, not just the tool’s acceptance message. For divergence, a checked-out target, or merge conflicts, see the [sandboxes guide](guides/2-sandboxes.md).
 
 A closed room can reopen for 32 days. After that, read its history and use a new room with any branch you previously transferred. History alone cannot recover the deleted clone.
 

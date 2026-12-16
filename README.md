@@ -1,36 +1,75 @@
 # Board
 
-Multi-agent orchestration for coding agents.
+Your own workspace for running many coding agents at once.
 
 ![Board's terminal showing rooms, tasks and workers](docs/assets/dashboard-preview.png)
 
-Board runs on your machine. Your coding agent connects over MCP and hands work to **rooms**. Each room has a manager that decides how to get the job done, starts workers in an isolated clone and microVM of your repository, and reports back.
+Board runs on your machine, beside your repository. You keep working with your usual coding agent. When there's work to hand off, it opens a **room**, and that room carries on by itself: a manager plans the work and runs workers in an isolated copy of your repository.
 
-The work doesn't depend on the conversation that started it. Close the terminal, and the next session, or a different coding agent, picks up from the Board: open rooms and the tasks and pages your coding agent kept.
+Close the terminal and come back tomorrow, with the same coding agent or a different one. The Board still holds its rooms, tasks and pages, so the next session picks up from there.
 
-- **Rooms** run in parallel, each on its own branch, from the local default branch’s commit when the room was created. Use `sandbox_import` to bring in work from another branch.
-- **Tasks** track what your coding agent has committed to.
-- **Pages** preserve what your coding agent records for future rooms.
-- **Sandboxes** keep coding tools in a VM. Models, credentials and pages stay in the Board process. Review the last reported changes with `sandbox_diff` without starting the VM; use `sandbox_export` to put accepted work on a local review branch.
+## Set up with your coding agent
 
-## Install
+Paste this into your coding agent from your repository:
+
+```text
+Set up Board for this repository. Read and follow
+https://raw.githubusercontent.com/usamaasfar/board/main/docs/setup.md
+Ask me before each choice.
+```
+
+It installs Board, looks at your project and recent work, asks which models you want, proposes a `board.yaml`, and helps you open your first room.
+
+To set it up yourself instead:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/usamaasfar/board/main/install.sh | sh
+board start .        # in your repository; prints the MCP URL
+board open           # watch the Board in your terminal
 ```
 
-## Use
+Add the printed URL to your coding agent as an HTTP MCP server, along with the [Board skill](skills/board/SKILL.md).
 
-```sh
-board start .        # starts the Board for this repository and prints its MCP URL
-board open           # watch it in the terminal
+## How you work with it
+
+- **Rooms** are where work happens. Ask your coding agent to hand something off; it opens a room, briefs the manager, and checks back later. Rooms run side by side.
+- **Sandboxes** keep rooms apart. Each room works in its own clone, branch and microVM, so you can run as many as you like without them stepping on each other or on your checkout. Nothing reaches your repository until your coding agent reviews the work and exports it to a branch.
+- **Tasks** are your Board's own short list of what you've committed to. A room doesn't need a task, and a task doesn't need a room. Mention a task's id when you brief a room.
+- **Pages** are what your agents should know: decisions, how-tos, instructions. Everyone reads them; only your coding agent writes them.
+
+Tasks and pages aren't a replacement for your issue tracker or wiki. They're the Board's memory, kept for the agents doing the work.
+
+## Make it yours
+
+One `board.yaml` at the root of your repository describes your Board: who's on the team, the models they use, and where they run.
+
+```yaml
+name: acme
+
+manager:
+  model: openai-codex/gpt-6.2-sol
+  thinking: high
+
+workers:
+  engineer:
+    model: anthropic/claude-sonnet-5-5
+    thinking: medium
+    role: Implement changes and prove them with tests.
+  reviewer:
+    model: openai-codex/gpt-6.2-terra
+    thinking: high
+    role: Review changes for correctness and missing tests.
+
+sandbox:
+  image: node:24
+  setup: npm ci
 ```
 
-Add the printed URL to your coding agent as an HTTP MCP server, then ask it to call `view`. [Get started](docs/getting-started.md) walks through a first room.
+Instructions, skills, outside tools and task statuses go here too. See [configuration](docs/configuration.md).
 
 ## Documentation
 
-[Concepts](docs/concepts.md) · [Configuration](docs/configuration.md) · [MCP tools](docs/mcp.md) · [CLI](docs/cli.md) · [Security](docs/security.md) · [All docs](docs/README.md)
+[Setup](docs/setup.md) · [Concepts](docs/concepts.md) · [Configuration](docs/configuration.md) · [MCP tools](docs/mcp.md) · [CLI](docs/cli.md) · [Security](docs/security.md) · [All docs](docs/README.md)
 
 [Contributing](CONTRIBUTING.md) · [MIT License](LICENSE) · Built on [Pi Durable](https://github.com/earendil-works/pi/tree/main/packages/durable)
 ❤️
