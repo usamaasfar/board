@@ -53,6 +53,8 @@ interface Files {
   changes?: number;
   /** Whether diffs show the unchanged lines between their changes (`e`). */
   full?: boolean;
+  /** Where focus returns when the sandbox closes, as it was when opened from a list or pane. */
+  returnFocus?: Focus;
 }
 
 /** A sidebar entry by identity, so a place in history survives sections being rebuilt. */
@@ -98,6 +100,7 @@ interface Place {
   workerKey?: number;
   opened?: number;
   files?: Files;
+  pageJump?: string;
   scroll: Scroll;
 }
 
@@ -110,6 +113,7 @@ const copyFiles = (files: Files | undefined): Files | undefined =>
     ...(files.open !== undefined && { open: files.open }),
     ...(files.changes !== undefined && { changes: files.changes }),
     ...(files.full !== undefined && { full: files.full }),
+    ...(files.returnFocus !== undefined && { returnFocus: files.returnFocus }),
   };
 
 /** What makes two places different for history: where you are, not where you scrolled or expanded. */
@@ -124,6 +128,7 @@ function placeShape(place: Place): string {
     worker: place.worker,
     workerKey: place.workerKey,
     opened: place.opened,
+    pageJump: place.pageJump,
     files: files && {
       room: files.room,
       dir: files.dir,
@@ -131,6 +136,7 @@ function placeShape(place: Place): string {
       up: files.up,
       open: files.open,
       changes: files.changes,
+      returnFocus: files.returnFocus,
     },
   });
 }
@@ -240,6 +246,8 @@ export class App implements Component {
   private helpScroll = 0;
   /** A top-level page selected by path in the jump prompt, when its section would otherwise select a child. */
   private pageJump: string | undefined;
+  /** Whether `t` is cycling task statuses rather than starting at the first populated one. */
+  private cyclingTasks = false;
   /** Whether finished runs show their activity in full (`a`), in every conversation. */
   private expanded = false;
   /** The detail's scrolling part. */
@@ -347,6 +355,7 @@ export class App implements Component {
       else if (is("pageDown")) this.scrollHelp(this.helpPage());
       return;
     }
+    if (!is("t")) this.cyclingTasks = false;
     if (is("q", "ctrl+c")) {
       this.quit();
       return;
@@ -799,6 +808,7 @@ export class App implements Component {
       ...(typeof selectedWorker === "number" && { workerKey: selectedWorker }),
       ...(this.opened !== undefined && { opened: this.opened }),
       ...(this.files && { files: copyFiles(this.files) }),
+      ...(this.pageJump !== undefined && { pageJump: this.pageJump }),
       scroll: { ...this.scroll },
     };
   }
@@ -838,7 +848,9 @@ export class App implements Component {
     while (this.inside.length && !this.pageNodes().length) this.inside.pop();
     this.item = section ? this.resolveItem(section, place) : 0;
     this.pageJump =
-      section.kind === "page" && place.itemKey && place.itemKey === this.insidePath() ? place.itemKey : undefined;
+      section.kind === "page" && place.pageJump && board.pages.some((page) => page.path === place.pageJump)
+        ? place.pageJump
+        : undefined;
     const workers = this.roomWorkers();
     const workerIndex =
       place.workerKey !== undefined ? workers.findIndex((session) => session.key === place.workerKey) : -1;
@@ -985,6 +997,7 @@ export class App implements Component {
     this.opened = undefined;
     this.files = undefined;
     this.inside = [];
+    this.sidebarViewport.follow();
     this.listViewport.follow();
     this.resetDetail();
   }
@@ -1017,10 +1030,11 @@ export class App implements Component {
     if (!statuses.length) return;
     const here = statuses.findIndex(({ index }) => index === this.section);
     const next =
-      here >= 0
+      this.cyclingTasks && here >= 0
         ? statuses[wrapped(here + 1, statuses.length)]
         : (statuses.find(({ name }) => board.tasks.some((task) => task.status === name)) ?? statuses[0]);
     if (next && next.index !== this.section) this.changeSection(next.index);
+    this.cyclingTasks = true;
     this.constrainFocus();
   }
 
@@ -1032,7 +1046,7 @@ export class App implements Component {
     if (!pages.length) return;
     const here = pages.indexOf(this.section);
     const next = pages[here >= 0 ? wrapped(here + 1, pages.length) : 0];
-    if (next !== undefined && next !== this.section) this.changeSection(next);
+    if (next !== undefined && (next !== this.section || this.inside.length > 0)) this.changeSection(next);
     this.constrainFocus();
   }
 
@@ -1045,6 +1059,7 @@ export class App implements Component {
     const here = workers.indexOf(this.section);
     const next = workers[here >= 0 ? wrapped(here + 1, workers.length) : 0];
     if (next !== undefined && next !== this.section) this.changeSection(next);
+    if (this.focus !== "sidebar") this.focus = "list";
     this.constrainFocus();
   }
 
@@ -1063,9 +1078,10 @@ export class App implements Component {
       this.toggleFiles();
       return;
     }
+    const returnFocus = this.focus;
     this.showRoomInSection(room);
     this.opened = undefined;
-    this.files = { room: room.id, dir: "", item: 0, up: [] };
+    this.files = { room: room.id, dir: "", item: 0, up: [], returnFocus };
     this.focus = "files";
     this.filesViewport.follow();
     this.resetDetail();
@@ -1079,9 +1095,10 @@ export class App implements Component {
       this.toggleChanges();
       return;
     }
+    const returnFocus = this.focus;
     this.showRoomInSection(room);
     this.opened = undefined;
-    this.files = { room: room.id, dir: "", item: 0, up: [] };
+    this.files = { room: room.id, dir: "", item: 0, up: [], returnFocus };
     this.toggleChanges();
   }
 
@@ -1222,6 +1239,7 @@ export class App implements Component {
 
   /** `←`: from a session to its room's Workers list, from that list to the conversation, up a level of pages, else back a column. */
   private back(): void {
+    if (this.focus === "sidebar") return;
     if (this.files) this.closeFile();
     else if (this.opened) {
       this.closeSession();
@@ -1308,12 +1326,14 @@ export class App implements Component {
 
   /** `s`: the current room's sandbox in place of its conversation, and back; under Sandboxes, back to the list. */
   private toggleFiles(): void {
+    const returnFocus = this.files?.returnFocus;
     this.opened = undefined;
     const room = this.sandboxRoom();
-    this.files = this.files || !room ? undefined : { room: room.id, dir: "", item: 0, up: [] };
+    this.files = this.files || !room ? undefined : { room: room.id, dir: "", item: 0, up: [], returnFocus: this.focus };
     this.filesViewport.follow();
-    this.focus = this.files ? "files" : this.current()?.kind === "sandboxes" ? "list" : "detail";
+    this.focus = this.files ? "files" : (returnFocus ?? (this.current()?.kind === "sandboxes" ? "list" : "detail"));
     this.resetDetail();
+    this.constrainFocus();
   }
 
   /** The selected changed file, when the sandbox's changes are open on a real file. */
@@ -1480,8 +1500,10 @@ export class App implements Component {
     }
     // Sections and items come and go (`board.yaml` changes on restart); keep the selection on ones that exist.
     this.section = clamp(this.section, sections(board).length);
-    if (this.files) this.pinSandbox(board);
-    else if (vanished !== undefined && previousSection?.kind === "room" && previousSection.room === vanished) {
+    if (this.files) {
+      this.pinSandbox(board);
+      this.sidebarViewport.follow();
+    } else if (vanished !== undefined && previousSection?.kind === "room" && previousSection.room === vanished) {
       const rooms = sections(board).findIndex((section) => section.kind === "rooms");
       if (rooms >= 0) {
         this.section = rooms;
@@ -1489,6 +1511,7 @@ export class App implements Component {
         this.inside = [];
         this.worker = 0;
         this.opened = undefined;
+        this.sidebarViewport.follow();
       }
     }
     if (this.pageJump && (this.current()?.kind !== "page" || !board.pages.some((page) => page.path === this.pageJump)))
