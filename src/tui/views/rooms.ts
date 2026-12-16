@@ -94,7 +94,7 @@ export interface RoomDetail {
   unavailable: boolean;
   scroll: Scroll;
   focused: boolean;
-  /** Whether finished runs show their activity in full (`t`). */
+  /** Whether finished runs show their activity in full (`a`). */
   expanded: boolean;
 }
 

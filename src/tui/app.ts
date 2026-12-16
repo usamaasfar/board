@@ -153,7 +153,7 @@ export class App implements Component {
   private files: Files | undefined;
   /** Where `-` returns to; `-` swaps it with where you are now. */
   private previous: Place | undefined;
-  /** Whether finished runs show their activity in full (`t`), in every conversation. */
+  /** Whether finished runs show their activity in full (`a`), in every conversation. */
   private expanded = false;
   /** The detail's scrolling part. */
   private scroll: Scroll = scrollEnd();
@@ -258,15 +258,17 @@ export class App implements Component {
     else if (is("left", "h", "escape")) this.back();
     else if (is("[")) this.sibling(-1);
     else if (is("]")) this.sibling(1);
-    else if (is("s") && this.shownRoom() && ["detail", "workers", "files"].includes(this.focus)) this.toggleFiles();
-    else if (is("t") && this.showsConversation()) this.expanded = !this.expanded;
-    else if (is("d") && this.files && this.hasChanges()) this.toggleChanges();
+    else if (is("r")) this.shortcutRooms();
+    else if (is("t")) this.shortcutTasks();
+    else if (is("p")) this.shortcutPages();
+    else if (is("w")) this.shortcutWorkers();
+    else if (is("s")) this.shortcutSandbox();
+    else if (is("d")) this.shortcutChanges();
+    else if (is("a") && this.showsConversation()) this.expanded = !this.expanded;
     else if (is("e") && this.files?.changes !== undefined) this.files.full = !this.files.full;
-    else if (is("tab")) {
-      this.focus = this.nextFocus();
-      // The Workers list belongs to the manager's conversation: reaching it leaves an open session.
-      if (this.focus === "workers" && this.opened) this.closeSession();
-    } else return;
+    else if (is("tab")) this.cycleFocus(1);
+    else if (is("shift+tab")) this.cycleFocus(-1);
+    else return;
     this.record(before);
     if (beforeFocus !== this.focus) {
       this.focusedList()?.follow();
@@ -396,21 +398,26 @@ export class App implements Component {
       if (this.hasDetail() || sandbox) keys.push(key("→", open));
       keys.push(key("←", this.inside.length ? "Up" : "Back"));
     } else if (this.focus === "workers") {
-      keys.push(key("↑↓", "Select"), key("→", "Open"), key("s", "Sandbox"), key("←", "Back"));
+      keys.push(key("↑↓", "Select"), key("→", "Open"));
+      if (this.currentRoom()) keys.push(key("s", "Sandbox"));
+      if (this.hasChanges()) keys.push(key("d", "Changes"));
+      keys.push(key("←", "Back"));
     } else if (this.focus === "files") {
       const changes = this.files?.changes !== undefined;
       keys.push(key("↑↓", "Select"), key("→", changes ? "Read" : "Open"));
       if (changes) keys.push(key("e", this.files?.full ? "Collapse" : "Expand"));
-      if (this.hasChanges()) keys.push(key("d", changes ? "Files" : "Changes"));
+      if (this.currentRoom()) keys.push(key("d", changes ? "Files" : "Changes"));
       keys.push(key("←", changes ? "Files" : this.files?.up.length ? "Up" : "Back"));
-      if (this.shownRoom()) keys.push(key("s", "Conversation"));
+      if (this.currentRoom()) keys.push(key("s", "Conversation"));
     } else {
       keys.push(key("↑↓", "Scroll"));
+      if (this.hasSiblings()) keys.push(key("[ ]", "Sibling"));
       if (this.roomWorkers().length && !this.opened && !this.files) keys.push(key("tab", "Workers"));
-      if (this.shownRoom() && !this.files) keys.push(key("s", "Sandbox"));
-      if (this.showsConversation()) keys.push(key("t", this.expanded ? "Hide activity" : "Show activity"));
+      if (this.currentRoom() && !this.files) keys.push(key("s", "Sandbox"));
+      if (this.currentRoom() && !this.files) keys.push(key("d", "Changes"));
+      if (this.showsConversation()) keys.push(key("a", this.expanded ? "Hide activity" : "Show activity"));
       if (this.files?.changes !== undefined) keys.push(key("e", this.files.full ? "Collapse" : "Expand"));
-      if (this.files && this.hasChanges()) keys.push(key("d", this.files.changes !== undefined ? "Files" : "Changes"));
+      if (this.files?.changes !== undefined) keys.push(key("d", "Files"));
       keys.push(
         key(
           "←",
@@ -418,6 +425,7 @@ export class App implements Component {
         ),
       );
     }
+    if (this.previous) keys.push(key("-", "Previous"));
     return [...keys, key("q", "Quit")].join(theme.dim(" · "));
   }
 
@@ -644,6 +652,149 @@ export class App implements Component {
     this.resetDetail();
   }
 
+  /** `r`: the Rooms list, or the next open room's sidebar entry each time it is pressed. */
+  private shortcutRooms(): void {
+    this.cycleRoomSection(1);
+    this.constrainFocus();
+  }
+
+  /** `t`: the first status with tasks, then each status in turn. */
+  private shortcutTasks(): void {
+    const board = this.board;
+    if (!board) return;
+    const statuses = sections(board).flatMap((section, index) =>
+      section.kind === "status" ? [{ index, name: section.status.name }] : [],
+    );
+    if (!statuses.length) return;
+    const here = statuses.findIndex(({ index }) => index === this.section);
+    const next =
+      here >= 0
+        ? statuses[wrapped(here + 1, statuses.length)]
+        : (statuses.find(({ name }) => board.tasks.some((task) => task.status === name)) ?? statuses[0]);
+    if (next && next.index !== this.section) this.changeSection(next.index);
+    this.constrainFocus();
+  }
+
+  /** `p`: each top-level page in turn. */
+  private shortcutPages(): void {
+    const board = this.board;
+    if (!board) return;
+    const pages = sections(board).flatMap((section, index) => (section.kind === "page" ? [index] : []));
+    if (!pages.length) return;
+    const here = pages.indexOf(this.section);
+    const next = pages[here >= 0 ? wrapped(here + 1, pages.length) : 0];
+    if (next !== undefined && next !== this.section) this.changeSection(next);
+    this.constrainFocus();
+  }
+
+  /** `w`: each worker in turn. */
+  private shortcutWorkers(): void {
+    const board = this.board;
+    if (!board) return;
+    const workers = sections(board).flatMap((section, index) => (section.kind === "worker" ? [index] : []));
+    if (!workers.length) return;
+    const here = workers.indexOf(this.section);
+    const next = workers[here >= 0 ? wrapped(here + 1, workers.length) : 0];
+    if (next !== undefined && next !== this.section) this.changeSection(next);
+    this.constrainFocus();
+  }
+
+  /** `s`: the current room's sandbox from anywhere, toggling back if it is already open; else Sandboxes. */
+  private shortcutSandbox(): void {
+    const board = this.board;
+    if (!board) return;
+    const room = this.currentRoom();
+    if (!room) {
+      const sandboxes = sections(board).findIndex((section) => section.kind === "sandboxes");
+      if (sandboxes >= 0 && sandboxes !== this.section) this.changeSection(sandboxes);
+      this.constrainFocus();
+      return;
+    }
+    if (this.files?.room === room.id) {
+      this.toggleFiles();
+      return;
+    }
+    this.showRoomInSection(room);
+    this.opened = undefined;
+    this.files = { room: room.id, dir: "", item: 0, up: [] };
+    this.focus = "files";
+    this.filesViewport.follow();
+    this.resetDetail();
+  }
+
+  /** `d`: the current room's changed files from anywhere, toggling back to its files when already open. */
+  private shortcutChanges(): void {
+    const room = this.currentRoom();
+    if (!room) return;
+    if (this.files?.room === room.id) {
+      this.toggleChanges();
+      return;
+    }
+    this.showRoomInSection(room);
+    this.opened = undefined;
+    this.files = { room: room.id, dir: "", item: 0, up: [] };
+    this.toggleChanges();
+  }
+
+  /** Makes `room` the room on screen, choosing its sidebar entry or its row in Rooms. */
+  private showRoomInSection(room: RoomView): void {
+    const board = this.board;
+    const section = this.current();
+    if (!board || !section) return;
+    if (
+      (section.kind === "room" && section.room.id === room.id) ||
+      (section.kind === "rooms" && this.shownRoom()?.id === room.id) ||
+      (section.kind === "sandboxes" && this.sandboxRoom()?.id === room.id)
+    )
+      return;
+    const all = sections(board);
+    const open = all.findIndex((entry) => entry.kind === "room" && entry.room.id === room.id);
+    if (open >= 0) {
+      this.changeSection(open);
+      return;
+    }
+    const rooms = all.findIndex((entry) => entry.kind === "rooms");
+    if (rooms < 0) return;
+    this.changeSection(rooms);
+    const at = this.allRooms().findIndex((entry) => entry.id === room.id);
+    this.item = Math.max(at, 0);
+    this.resetDetail();
+  }
+
+  /** The current room: shown or selected in Rooms or Sandboxes, or the selected worker session's. */
+  private currentRoom(): RoomView | undefined {
+    const section = this.current();
+    if (!section) return undefined;
+    switch (section.kind) {
+      case "room":
+        return section.room;
+      case "rooms":
+        return this.shownRoom();
+      case "sandboxes":
+        return this.sandboxRoom();
+      case "worker":
+        return this.workerSession()?.room;
+      default:
+        return undefined;
+    }
+  }
+
+  /** Whether `[` and `]` have a sibling detail to move to. */
+  private hasSiblings(): boolean {
+    if (this.focus !== "detail") return false;
+    const section = this.current();
+    if (!section) return false;
+    if (this.files?.changes !== undefined) return (this.sandboxRoom()?.diff?.files.length ?? 0) > 1;
+    if (this.files) return false;
+    if (this.opened !== undefined) return this.roomWorkers().length > 1;
+    if (section.kind === "room") {
+      const board = this.board;
+      return board ? sections(board).filter((entry) => entry.kind === "room").length > 1 : false;
+    }
+    if (section.kind === "sandboxes") return false;
+    return this.items().length > 1;
+  }
+
   private focusedList(): ListViewport | undefined {
     switch (this.focus) {
       case "sidebar":
@@ -727,14 +878,30 @@ export class App implements Component {
     } else this.focus = "sidebar";
   }
 
-  /** Tab goes round the columns, through the detail when something is selected. */
-  private nextFocus(): Focus {
-    const order: Focus[] = this.current()?.kind === "room" ? ["sidebar"] : ["sidebar", "list"];
+  /** The panes on screen, left to right: what Tab and Shift+Tab cycle. */
+  private focusOrder(): Focus[] {
+    const section = this.current();
+    if (!section) return ["sidebar"];
     // The sandbox stands in for the conversation and its Workers list.
-    if (this.files) return this.focus === "sidebar" ? (this.files.open ? "detail" : "files") : "sidebar";
+    if (this.files) {
+      if (this.files.open) return ["sidebar", "detail"];
+      const changed = this.sandboxRoom()?.diff?.files[this.files.changes ?? -1];
+      return this.files.changes !== undefined && changed ? ["sidebar", "files", "detail"] : ["sidebar", "files"];
+    }
+    const order: Focus[] = section.kind === "room" ? ["sidebar"] : ["sidebar", "list"];
     if (this.hasDetail()) order.push("detail");
     if (this.roomWorkers().length) order.push("workers");
-    return order[(order.indexOf(this.focus) + 1) % order.length] ?? "sidebar";
+    return order;
+  }
+
+  /** Tab moves to the next pane; Shift+Tab to the one before, round the columns. */
+  private cycleFocus(step: number): void {
+    const order = this.focusOrder();
+    const at = order.indexOf(this.focus);
+    const next = at >= 0 ? wrapped(at + step, order.length) : step > 0 ? 0 : order.length - 1;
+    this.focus = order[next] ?? "sidebar";
+    // The Workers list belongs to the manager's conversation: reaching it leaves an open session.
+    if (this.focus === "workers" && this.opened) this.closeSession();
   }
 
   /** Whether the right shows a manager's or session's conversation, open for scrolling. */

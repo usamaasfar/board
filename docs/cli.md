@@ -24,19 +24,23 @@ The terminal is read-only. Select a room to see its conversation and workers. Wh
 
 The Rooms list shows each room’s cost, including its manager and workers. Under a full-width divider, the footer shows open and closed counts on the left and totals for model tokens (including cached tokens) and cost on the right. If a room’s cost is unknown, both its row and the total show `$–`.
 
-| Keys               | Action                                     |
-| ------------------ | ------------------------------------------ |
-| ↑ / ↓ or `k` / `j` | Select or scroll                           |
-| →, Enter or `l`    | Open the selection                         |
-| ←, Esc or `h`      | Go back or up a level                      |
-| Tab                | Move to a room’s workers when available    |
-| `[` / `]`          | Previous or next sibling detail            |
-| `-`                | Toggle the previous place                  |
-| `t`                | Show or hide conversation activity         |
-| `s`                | Switch between conversation and sandbox    |
-| `d`                | Switch between files and changes           |
-| `e`                | Expand or collapse changes                 |
-| `q` or Ctrl+C      | Quit the viewer, leaving the Board running |
+| Keys               | Action                                                            |
+| ------------------ | ----------------------------------------------------------------- |
+| ↑ / ↓ or `k` / `j` | Select or scroll                                                  |
+| →, Enter or `l`    | Open the selection                                                |
+| ←, Esc or `h`      | Go back or up a level                                             |
+| Tab / Shift+Tab    | Move to the next or previous pane                                 |
+| `[` / `]`          | Previous or next sibling detail                                   |
+| `-`                | Toggle the previous place                                         |
+| `r`                | Rooms; repeat to cycle open rooms                                 |
+| `t`                | Tasks; starts at the first populated status, then cycles statuses |
+| `p`                | Pages; repeat to cycle top-level pages                            |
+| `w`                | Workers; repeat to cycle workers                                  |
+| `s`                | Open the current room’s sandbox, or the Sandboxes list if none    |
+| `d`                | Open the current room’s changes                                   |
+| `a`                | Show or hide conversation activity                                |
+| `e`                | Expand or collapse changes                                        |
+| `q` or Ctrl+C      | Quit the viewer, leaving the Board running                        |
 
 ## Manage the process
 
