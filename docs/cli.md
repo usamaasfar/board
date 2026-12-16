@@ -30,6 +30,8 @@ The Rooms list shows each room’s cost, including its manager and workers. Unde
 | →, Enter or `l`    | Open the selection                         |
 | ←, Esc or `h`      | Go back or up a level                      |
 | Tab                | Move to a room’s workers when available    |
+| `[` / `]`          | Previous or next sibling detail            |
+| `-`                | Toggle the previous place                  |
 | `t`                | Show or hide conversation activity         |
 | `s`                | Switch between conversation and sandbox    |
 | `d`                | Switch between files and changes           |
