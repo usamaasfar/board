@@ -1,6 +1,8 @@
-<h1><img src="docs/assets/board.svg" alt="" width="24" height="24"> Board</h1>
+<p align="center"><img src="docs/assets/board.svg" alt="" width="80" height="80"></p>
 
-Your own workspace for running many coding agents at once.
+<h1 align="center">Board</h1>
+
+<p align="center">Your own workspace for running many coding agents at once.</p>
 
 ![Board's terminal showing rooms, tasks and workers](docs/assets/dashboard-preview.png)
 
