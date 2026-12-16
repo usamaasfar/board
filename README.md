@@ -1,4 +1,4 @@
-<h1><img src="docs/assets/board.svg" alt="" width="32" height="32" align="left">&nbsp;Board</h1>
+<h1><img src="docs/assets/board.svg" alt="" width="28" height="28" align="middle"> Board</h1>
 
 Your own workspace for running many coding agents at once.
 
