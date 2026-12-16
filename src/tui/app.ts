@@ -7,6 +7,7 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
   truncateToWidth,
+  visibleWidth,
 } from "@earendil-works/pi-tui";
 import { tilde } from "../config/paths.ts";
 import type { BoardView, RoomView, SessionView } from "../shared/overview.ts";
@@ -135,6 +136,41 @@ function placeShape(place: Place): string {
 
 const wrapped = (index: number, length: number) => ((index % length) + length) % length;
 
+/** The `?` key list: every key the viewer handles. */
+function helpLines(spaced: boolean): string[] {
+  const keyWidth = 19;
+  const row = (key: string, action: string) => `  ${theme.muted(key.padEnd(keyWidth))} ${theme.text(action)}`;
+  const heading = (text: string) => theme.strong(text);
+  const groups = [
+    [
+      heading("Navigate"),
+      row("↑ / ↓ or k / j", "Select or scroll"),
+      row("→, Enter or l", "Open the selection"),
+      row("←, Esc or h", "Go back or up a level"),
+      row("Tab / Shift+Tab", "Move to the next or previous pane"),
+      row("[ / ]", "Previous or next sibling detail"),
+      row("-", "Toggle the previous place"),
+    ],
+    [heading("View"), row("a", "Show or hide conversation activity"), row("e", "Expand or collapse changes")],
+    [
+      heading("Sections"),
+      row("r", "Rooms; repeat to cycle open rooms"),
+      row("t", "Tasks; first populated status, then cycles statuses"),
+      row("p", "Pages; repeat to cycle top-level pages"),
+      row("w", "Workers; repeat to cycle workers"),
+      row("s", "Current room sandbox, or the Sandboxes list"),
+      row("d", "Current room changes"),
+    ],
+    [
+      heading("Jump and quit"),
+      row("/", "Jump to room number, task id, page path or worker"),
+      row("?", "Show this help"),
+      row("q or Ctrl+C", "Quit the viewer, leaving the Board running"),
+    ],
+  ];
+  return groups.flatMap((group, index) => (spaced && index ? ["", ...group] : group));
+}
+
 /** What a key types into the prompt, ignoring control sequences and keys. */
 function printableText(data: string): string | undefined {
   const decoded = decodePrintableKey(data);
@@ -164,12 +200,14 @@ export class App implements Component {
   /** In a room: the selected row of its Workers list, and the session opened from it in place of the manager. */
   private worker = 0;
   private opened: number | undefined;
-  /** The shown room's sandbox, while it's open (`s`). */
+  /** The current room's sandbox, while it is open (`s`). */
   private files: Files | undefined;
   /** Where `-` returns to; `-` swaps it with where you are now. */
   private previous: Place | undefined;
   /** The `/` jump prompt's text, while it is open. */
   private prompt: string | undefined;
+  /** Whether the `?` key list is showing. */
+  private help = false;
   /** Whether finished runs show their activity in full (`a`), in every conversation. */
   private expanded = false;
   /** The detail's scrolling part. */
@@ -215,6 +253,7 @@ export class App implements Component {
     const board = this.board;
     const section = this.current();
     if (!board || !section) return [];
+    if (this.help) return this.renderHelp(board, width);
     // Each column's interior: the box takes 4 columns, each divider 3.
     const left = Math.floor((width - 4) / 2);
     const sidebarWidth = Math.max(0, Math.floor(left * 0.4) - 2);
@@ -242,11 +281,12 @@ export class App implements Component {
         registerWheel: (x, y, width, rows, wheel) => this.wheelRegions.push({ x, y, width, rows, wheel }),
       },
     );
-    const footer = this.prompt !== undefined ? this.promptLine(width) : ` ${this.keys(section)}`;
+    const footer = this.prompt !== undefined ? this.promptLine(width) : ` ${this.keys(section, width)}`;
     return [...frame, footer].map((line) => truncateToWidth(line, width, ""));
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (this.prompt !== undefined || this.help) return undefined;
     if (event.type !== "wheel" || !event.wheelDelta) return undefined;
     const region = this.wheelRegions.find(
       ({ x, y, width, rows }) => event.x >= x && event.x < x + width && event.y >= y && event.y < y + rows,
@@ -262,6 +302,13 @@ export class App implements Component {
       this.promptInput(data, is);
       return;
     }
+    if (this.help) {
+      if (is("?", "escape")) {
+        this.help = false;
+        this.tui.requestRender();
+      }
+      return;
+    }
     if (is("q", "ctrl+c")) {
       this.quit();
       return;
@@ -269,6 +316,11 @@ export class App implements Component {
     if (!this.board) return;
     if (is("/")) {
       this.prompt = "";
+      this.tui.requestRender();
+      return;
+    }
+    if (is("?")) {
+      this.help = true;
       this.tui.requestRender();
       return;
     }
@@ -412,49 +464,75 @@ export class App implements Component {
     ];
   }
 
-  /** Only the keys that work where the focus is. */
-  private keys(section: Section): string {
+  /** Only the keys that work where the focus is, fitting the widest useful hints into the bar. */
+  private keys(section: Section, width: number): string {
     const key = (k: string, label: string) => `${theme.muted(k)} ${theme.dim(label)}`;
-    const keys: string[] = [];
-    if (this.focus === "sidebar") keys.push(key("↑↓", "Select"), key("→", "Open"));
-    else if (this.focus === "list") {
+    const hints: { text: string; drop?: number }[] = [];
+    const add = (k: string, label: string, drop?: number) =>
+      hints.push({ text: key(k, label), ...(drop !== undefined && { drop }) });
+    if (this.focus === "sidebar") {
+      add("↑↓", "Select");
+      add("→", "Open");
+    } else if (this.focus === "list") {
       const page = section.kind === "page" ? this.pageNodes()[this.item] : undefined;
       const sandbox = section.kind === "sandboxes" && this.sandboxRoom();
       const open = page?.below || sandbox ? "Open" : "Read";
-      keys.push(key("↑↓", "Select"));
-      if (this.hasDetail() || sandbox) keys.push(key("→", open));
-      keys.push(key("←", this.inside.length ? "Up" : "Back"));
+      add("↑↓", "Select");
+      if (this.hasDetail() || sandbox) add("→", open);
+      add("←", this.inside.length ? "Up" : "Back");
     } else if (this.focus === "workers") {
-      keys.push(key("↑↓", "Select"), key("→", "Open"));
-      if (this.currentRoom()) keys.push(key("s", "Sandbox"));
-      if (this.hasChanges()) keys.push(key("d", "Changes"));
-      keys.push(key("←", "Back"));
+      add("↑↓", "Select");
+      add("→", "Open");
+      if (this.currentRoom()) add("s", "Sandbox");
+      if (this.currentRoom()) add("d", "Changes");
+      add("←", "Back");
     } else if (this.focus === "files") {
       const changes = this.files?.changes !== undefined;
-      keys.push(key("↑↓", "Select"), key("→", changes ? "Read" : "Open"));
-      if (changes) keys.push(key("e", this.files?.full ? "Collapse" : "Expand"));
-      if (this.currentRoom()) keys.push(key("d", changes ? "Files" : "Changes"));
-      keys.push(key("←", changes ? "Files" : this.files?.up.length ? "Up" : "Back"));
-      if (this.currentRoom()) keys.push(key("s", "Conversation"));
+      add("↑↓", "Select");
+      add("→", changes ? "Read" : "Open");
+      if (changes) add("e", this.files?.full ? "Collapse" : "Expand", 60);
+      if (this.currentRoom()) add("d", changes ? "Files" : "Changes");
+      add("←", changes ? "Files" : this.files?.up.length ? "Up" : "Back");
+      if (this.currentRoom()) add("s", "Conversation");
     } else {
-      keys.push(key("↑↓", "Scroll"));
-      if (this.hasSiblings()) keys.push(key("[ ]", "Sibling"));
-      if (this.roomWorkers().length && !this.opened && !this.files) keys.push(key("tab", "Workers"));
-      if (this.currentRoom() && !this.files) keys.push(key("s", "Sandbox"));
-      if (this.currentRoom() && !this.files) keys.push(key("d", "Changes"));
-      if (this.showsConversation()) keys.push(key("a", this.expanded ? "Hide activity" : "Show activity"));
-      if (this.files?.changes !== undefined) keys.push(key("e", this.files.full ? "Collapse" : "Expand"));
-      if (this.files?.changes !== undefined) keys.push(key("d", "Files"));
-      keys.push(
-        key(
-          "←",
-          this.files?.changes !== undefined ? "Changes" : this.files ? "Files" : this.opened ? "Manager" : "Back",
-        ),
-      );
+      add("↑↓", "Scroll");
+      if (this.hasSiblings()) add("[ ]", "Cycle", 50);
+      if (this.roomWorkers().length && !this.opened && !this.files) add("tab", "Workers", 90);
+      if (this.currentRoom() && !this.files) add("s", "Sandbox");
+      if (this.currentRoom() && !this.files) add("d", "Changes");
+      if (this.showsConversation()) add("a", "Activity", 70);
+      if (this.files?.changes !== undefined) add("e", this.files.full ? "Collapse" : "Expand", 60);
+      if (this.files?.changes !== undefined) add("d", "Files");
+      add("←", this.files?.changes !== undefined ? "Changes" : this.files ? "Files" : this.opened ? "Manager" : "Back");
     }
-    if (this.previous) keys.push(key("-", "Previous"));
-    keys.push(key("/", "Jump"));
-    return [...keys, key("q", "Quit")].join(theme.dim(" · "));
+    if (this.previous) add("-", "Prev", 100);
+    add("/", "Jump", 95);
+    add("?", "Help", 5);
+    add("q", "Quit");
+    let shown = hints;
+    const line = () => ` ${shown.map((hint) => hint.text).join(theme.dim(" · "))}`;
+    while (visibleWidth(line()) > width) {
+      let drop = -1;
+      shown.forEach((hint, index) => {
+        if (hint.drop !== undefined && (drop < 0 || hint.drop > (shown[drop]?.drop ?? 0))) drop = index;
+      });
+      if (drop < 0) break;
+      shown = [...shown.slice(0, drop), ...shown.slice(drop + 1)];
+    }
+    return shown.map((hint) => hint.text).join(theme.dim(" · "));
+  }
+
+  // ── help ───────────────────────────────────────────────────────────────────
+
+  /** `?`: every key on one page, with group spacing when the terminal has room for it. */
+  private renderHelp(board: BoardView, width: number): string[] {
+    const spaced = this.tui.terminal.rows - 3 >= 24;
+    const lines = helpLines(spaced);
+    const title = `${theme.strong(`${board.name.charAt(0).toUpperCase()}${board.name.slice(1)}`)} ${theme.dim("·")} ${theme.muted("Help")}`;
+    const column: Column = { width: 0, render: () => lines };
+    const frame = renderFrame([column], width, this.tui.terminal.rows - 1, { title, dropFirst: false });
+    const footer = ` ${theme.muted("? / esc")} ${theme.dim("Close")}`;
+    return [...frame, footer].map((line) => truncateToWidth(line, width, ""));
   }
 
   // ── jump prompt ────────────────────────────────────────────────────────────
@@ -608,12 +686,16 @@ export class App implements Component {
         case "status":
           itemKey = board.tasks.filter((task) => task.status === section.status.name)[this.item]?.id;
           break;
-        case "rooms":
-          itemKey = String(this.allRooms()[this.item]?.id ?? "");
+        case "rooms": {
+          const room = this.allRooms()[this.item];
+          if (room) itemKey = String(room.id);
           break;
-        case "sandboxes":
-          itemKey = String(sandboxRooms(board)[this.item]?.id ?? "");
+        }
+        case "sandboxes": {
+          const room = sandboxRooms(board)[this.item];
+          if (room) itemKey = String(room.id);
           break;
+        }
         case "worker": {
           const found = workerSessions(board, section.name)[this.item];
           if (found) itemKey = `${found.room.id}:${found.session.key}`;
@@ -666,7 +748,13 @@ export class App implements Component {
     this.section = index;
     const section = all[index];
     if (!section) return;
-    this.inside = place.inside.map((entry) => ({ ...entry }));
+    this.inside = section.kind === "page" ? place.inside.map((entry) => ({ ...entry })) : [];
+    this.inside.forEach((entry, at) => {
+      const parent = at === 0 ? (section.kind === "page" ? section.path : undefined) : this.inside[at - 1]?.path;
+      if (!parent) return;
+      const found = pagesUnder(board.pages, parent).findIndex((node) => node.path === entry.path);
+      if (found >= 0) entry.item = found;
+    });
     while (this.inside.length && !this.pageNodes().length) this.inside.pop();
     this.item = section ? this.resolveItem(section, place) : 0;
     const workers = this.roomWorkers();
@@ -1109,7 +1197,7 @@ export class App implements Component {
     this.resetDetail();
   }
 
-  /** `s`: the shown room's sandbox in place of its conversation, and back; under Sandboxes, back to the list. */
+  /** `s`: the current room's sandbox in place of its conversation, and back; under Sandboxes, back to the list. */
   private toggleFiles(): void {
     this.opened = undefined;
     const room = this.sandboxRoom();
@@ -1122,11 +1210,6 @@ export class App implements Component {
   /** The entries of the open sandbox folder. */
   private fileRows() {
     return this.files ? folderEntries(this.live()?.value as SandboxPath | undefined) : [];
-  }
-
-  /** Whether the shown sandbox's room changed any file: `d` shows them. */
-  private hasChanges(): boolean {
-    return Boolean(this.sandboxRoom()?.diff?.files.length);
   }
 
   /** `d`: the sandbox's changes, each beside its diff, in place of its files, and back. */
