@@ -1241,7 +1241,7 @@ export class App implements Component {
   private back(): void {
     if (this.focus === "sidebar") return;
     if (this.files) this.closeFile();
-    else if (this.opened) {
+    else if (this.opened && this.focus === "detail") {
       this.closeSession();
       this.focus = "workers";
     } else if (this.focus === "workers") this.focus = "detail";
@@ -1501,17 +1501,18 @@ export class App implements Component {
     // Sections and items come and go (`board.yaml` changes on restart); keep the selection on ones that exist.
     this.section = clamp(this.section, sections(board).length);
     if (this.files) {
-      this.pinSandbox(board);
-      this.sidebarViewport.follow();
+      if (this.pinSandbox(board)) this.sidebarViewport.follow();
     } else if (vanished !== undefined && previousSection?.kind === "room" && previousSection.room === vanished) {
       const rooms = sections(board).findIndex((section) => section.kind === "rooms");
       if (rooms >= 0) {
+        const sectionBefore = this.section;
+        const itemBefore = this.item;
         this.section = rooms;
         this.item = 0;
         this.inside = [];
         this.worker = 0;
         this.opened = undefined;
-        this.sidebarViewport.follow();
+        if (this.section !== sectionBefore || this.item !== itemBefore) this.sidebarViewport.follow();
       }
     }
     if (this.pageJump && (this.current()?.kind !== "page" || !board.pages.some((page) => page.path === this.pageJump)))
@@ -1531,29 +1532,33 @@ export class App implements Component {
     this.tui.requestRender();
   }
 
-  /** Keeps an open sandbox's sidebar entry and selection on the room whose sandbox it is. */
-  private pinSandbox(board: BoardView): void {
+  /** Keeps an open sandbox's sidebar entry and selection on its room; true when either moved. */
+  private pinSandbox(board: BoardView): boolean {
     const files = this.files;
-    if (!files) return;
+    if (!files) return false;
     const room = board.rooms.find((entry) => entry.id === files.room);
-    if (!room) return;
+    if (!room) return false;
     const all = sections(board);
     const current = all[this.section];
     if (current?.kind === "rooms") {
       const at = this.allRooms().findIndex((entry) => entry.id === room.id);
       if (at >= 0) {
+        const changed = this.item !== at;
         this.item = at;
-        return;
+        return changed;
       }
     }
     if (current?.kind === "sandboxes") {
       const at = sandboxRooms(board).findIndex((entry) => entry.id === room.id);
       if (at >= 0) {
+        const changed = this.item !== at;
         this.item = at;
-        return;
+        return changed;
       }
     }
-    if (current?.kind === "room" && current.room.id === room.id) return;
+    if (current?.kind === "room" && current.room.id === room.id) return false;
+    const sectionBefore = this.section;
+    const itemBefore = this.item;
     const open = all.findIndex((entry) => entry.kind === "room" && entry.room.id === room.id);
     if (open >= 0) {
       this.section = open;
@@ -1561,16 +1566,17 @@ export class App implements Component {
       this.worker = 0;
       this.opened = undefined;
       this.inside = [];
-      return;
+      return this.section !== sectionBefore || this.item !== itemBefore;
     }
     const rooms = all.findIndex((entry) => entry.kind === "rooms");
-    if (rooms < 0) return;
+    if (rooms < 0) return false;
     this.section = rooms;
     const at = this.allRooms().findIndex((entry) => entry.id === room.id);
     this.item = Math.max(at, 0);
     this.worker = 0;
     this.opened = undefined;
     this.inside = [];
+    return this.section !== sectionBefore || this.item !== itemBefore;
   }
 
   /** Follows the selected room, session, page or sandbox folder, and stops following the one before. */
