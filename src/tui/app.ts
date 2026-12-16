@@ -171,7 +171,7 @@ const HELP_GROUPS: { heading: string; rows: [key: string, action: string][] }[] 
   {
     heading: "Jump and quit",
     rows: [
-      ["/", "Jump to room number, task id, page path or worker"],
+      ["/", "Jump to a room (14), task (t-6), page path (architecture/board) or worker (engineer)"],
       ["Backspace", "Delete the last character in the jump prompt"],
       ["?", "Show this help"],
       ["q or Ctrl+C", "Quit the viewer, leaving the Board running"],
@@ -241,6 +241,8 @@ export class App implements Component {
   private previous: Place | undefined;
   /** The `/` jump prompt's text, while it is open. */
   private prompt: string | undefined;
+  /** What Enter last failed to find, so the prompt says so until the text changes. */
+  private missed: string | undefined;
   /** Whether the `?` key list is showing, and how far down it has been scrolled. */
   private help = false;
   private helpScroll = 0;
@@ -624,12 +626,16 @@ export class App implements Component {
 
   // ── jump prompt ────────────────────────────────────────────────────────────
 
-  /** The prompt line in place of the key hints while `/` is open. */
+  /**
+   * The prompt line in place of the key hints while `/` is open: an example of each kind of target until something is
+   * typed, then why Enter didn't jump when it doesn't match.
+   */
   private promptLine(width: number): string {
     const query = this.prompt ?? "";
-    const shown = query ? theme.text(query) : theme.dim("room #, task id, page path or worker");
+    const shown = query ? theme.text(query) : theme.dim("14 room · t-6 task · architecture/board page · engineer");
     const left = ` ${theme.strong("/")} ${shown}${theme.muted("▌")}`;
-    const right = `${theme.muted("enter")} ${theme.dim("Jump")} ${theme.dim("·")} ${theme.muted("esc")} ${theme.dim("Cancel")}`;
+    const missed = this.missed && query === this.missed ? `${theme.dim("No match")}  ` : "";
+    const right = `${missed}${theme.muted("enter")} ${theme.dim("Jump")} ${theme.dim("·")} ${theme.muted("esc")} ${theme.dim("Cancel")}`;
     return spread(left, right, width);
   }
 
@@ -645,7 +651,11 @@ export class App implements Component {
       const query = this.prompt.trim();
       if (!query) return;
       const before = this.capture();
-      if (!this.jumpTo(query)) return;
+      if (!this.jumpTo(query)) {
+        this.missed = query;
+        this.tui.requestRender();
+        return;
+      }
       this.prompt = undefined;
       this.record(before);
       this.sidebarViewport.follow();
@@ -677,7 +687,9 @@ export class App implements Component {
     }
     const task = board.tasks.find((entry) => entry.id === query);
     if (task) return this.jumpTask(task);
-    const page = board.pages.find((entry) => entry.path === query);
+    // A page by its path, or by its own name when only one page has it.
+    const named = board.pages.filter((entry) => entry.path.split("/").at(-1) === query);
+    const page = board.pages.find((entry) => entry.path === query) ?? (named.length === 1 ? named[0] : undefined);
     if (page) return this.jumpPage(page.path);
     if (board.workers.includes(query)) return this.jumpWorker(query);
     return false;

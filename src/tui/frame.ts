@@ -1,3 +1,4 @@
+import { stripVTControlCharacters as stripAnsi } from "node:util";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { ListViewport } from "./list-viewport.ts";
 import { theme } from "./theme.ts";
@@ -56,14 +57,20 @@ export function renderFrame(all: Column[], width: number, height: number, option
   });
 
   const rule = (join: string) => widths.map((w) => "─".repeat(w + 2)).join(join);
-  const border = theme.line("│");
   const body = Array.from({ length: rows }, (_, row) => {
     const inside = cells.map(({ lines, flushFrom }, i) => {
       const line = lines[row] ?? "";
       const w = widths[i] ?? 0;
       return row >= flushFrom ? truncateToWidth(line, w + 2, "…", true) : ` ${truncateToWidth(line, w, "…", true)} `;
     });
-    return border + inside.join(border) + border;
+    // A border meets a flush rule beside it with a junction: a plain `│` sits mid-cell and leaves a gap before `─`.
+    const plain = inside.map(stripAnsi);
+    const border = (i: number) => {
+      const left = plain[i - 1]?.endsWith("─") ?? false;
+      const right = plain[i]?.startsWith("─") ?? false;
+      return theme.line(left && right ? "┼" : right ? "├" : left ? "┤" : "│");
+    };
+    return inside.map((cell, i) => border(i) + cell).join("") + border(inside.length);
   });
   return [overlay(`╭${rule("┬")}╮`, ` ${options.title} `), ...body, theme.line(`╰${rule("┴")}╯`)];
 }
