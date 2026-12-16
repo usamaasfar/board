@@ -8,6 +8,7 @@ import {
   type TuiMouseEventResult,
   truncateToWidth,
   visibleWidth,
+  wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
 import { tilde } from "../config/paths.ts";
 import type { BoardView, RoomView, SessionView } from "../shared/overview.ts";
@@ -136,39 +137,67 @@ function placeShape(place: Place): string {
 
 const wrapped = (index: number, length: number) => ((index % length) + length) % length;
 
-/** The `?` key list: every key the viewer handles. */
-function helpLines(spaced: boolean): string[] {
-  const keyWidth = 19;
-  const row = (key: string, action: string) => `  ${theme.muted(key.padEnd(keyWidth))} ${theme.text(action)}`;
-  const heading = (text: string) => theme.strong(text);
-  const groups = [
-    [
-      heading("Navigate"),
-      row("↑ / ↓ or k / j", "Select or scroll"),
-      row("→, Enter or l", "Open the selection"),
-      row("←, Esc or h", "Go back or up a level"),
-      row("Tab / Shift+Tab", "Move to the next or previous pane"),
-      row("[ / ]", "Previous or next sibling detail"),
-      row("-", "Toggle the previous place"),
+const HELP_GROUPS: { heading: string; rows: [key: string, action: string][] }[] = [
+  {
+    heading: "Navigate",
+    rows: [
+      ["↑ / ↓ or k / j", "Select or scroll"],
+      ["→, Enter or l", "Open the selection"],
+      ["←, Esc or h", "Go back or up a level"],
+      ["Tab / Shift+Tab", "Move to the next or previous pane"],
+      ["[ / ]", "Previous or next sibling detail"],
+      ["-", "Toggle the previous place"],
+      ["a", "Show or hide conversation activity"],
+      ["e", "Expand or collapse changes"],
     ],
-    [heading("View"), row("a", "Show or hide conversation activity"), row("e", "Expand or collapse changes")],
-    [
-      heading("Sections"),
-      row("r", "Rooms; repeat to cycle open rooms"),
-      row("t", "Tasks; first populated status, then cycles statuses"),
-      row("p", "Pages; repeat to cycle top-level pages"),
-      row("w", "Workers; repeat to cycle workers"),
-      row("s", "Current room sandbox, or the Sandboxes list"),
-      row("d", "Current room changes"),
+  },
+  {
+    heading: "Sections",
+    rows: [
+      ["r", "Rooms; repeat to cycle open rooms"],
+      ["t", "Tasks; first populated status, then cycles statuses"],
+      ["p", "Pages; repeat to cycle top-level pages"],
+      ["w", "Workers; repeat to cycle workers"],
+      ["s", "Current room sandbox, or the Sandboxes list"],
+      ["d", "Current room changes"],
     ],
-    [
-      heading("Jump and quit"),
-      row("/", "Jump to room number, task id, page path or worker"),
-      row("?", "Show this help"),
-      row("q or Ctrl+C", "Quit the viewer, leaving the Board running"),
+  },
+  {
+    heading: "Jump and quit",
+    rows: [
+      ["/", "Jump to room number, task id, page path or worker"],
+      ["Backspace", "Delete the last character in the jump prompt"],
+      ["?", "Show this help"],
+      ["q or Ctrl+C", "Quit the viewer, leaving the Board running"],
     ],
-  ];
-  return groups.flatMap((group, index) => (spaced && index ? ["", ...group] : group));
+  },
+];
+
+/** The `?` key list, wrapped to `width`: every key the viewer handles. */
+function helpLines(spaced: boolean, width: number): string[] {
+  const stacked = width < 40;
+  const keyWidth = Math.min(19, Math.max(15, Math.floor((width - 4) * 0.35)));
+  const lines: string[] = [];
+  const addRow = (key: string, action: string) => {
+    if (stacked) {
+      lines.push(`  ${theme.muted(key)}`);
+      const actionWidth = Math.max(1, width - 4);
+      for (const line of wrapTextWithAnsi(theme.text(action), actionWidth)) lines.push(`    ${line}`);
+      return;
+    }
+    const prefix = `  ${theme.muted(key.padEnd(keyWidth))} `;
+    const continuation = " ".repeat(visibleWidth(prefix));
+    const actionWidth = Math.max(1, width - visibleWidth(prefix));
+    wrapTextWithAnsi(theme.text(action), actionWidth).forEach((line, index) => {
+      lines.push(index === 0 ? prefix + line : continuation + line);
+    });
+  };
+  HELP_GROUPS.forEach((group, index) => {
+    if (spaced && index) lines.push("");
+    lines.push(theme.strong(group.heading));
+    for (const [key, action] of group.rows) addRow(key, action);
+  });
+  return lines;
 }
 
 /** What a key types into the prompt, ignoring control sequences and keys. */
@@ -206,8 +235,11 @@ export class App implements Component {
   private previous: Place | undefined;
   /** The `/` jump prompt's text, while it is open. */
   private prompt: string | undefined;
-  /** Whether the `?` key list is showing. */
+  /** Whether the `?` key list is showing, and how far down it has been scrolled. */
   private help = false;
+  private helpScroll = 0;
+  /** A top-level page selected by path in the jump prompt, when its section would otherwise select a child. */
+  private pageJump: string | undefined;
   /** Whether finished runs show their activity in full (`a`), in every conversation. */
   private expanded = false;
   /** The detail's scrolling part. */
@@ -248,10 +280,11 @@ export class App implements Component {
 
   render(width: number): string[] {
     this.wheelRegions = [];
-    if (this.connection.disconnected)
-      return [truncateToWidth(`Disconnected from ${this.target.name}. Reconnecting… (q to quit)`, width)];
     const board = this.board;
     const section = this.current();
+    const modal = board && (this.help || this.prompt !== undefined);
+    if (this.connection.disconnected && !modal)
+      return [truncateToWidth(`Disconnected from ${this.target.name}. Reconnecting… (q to quit)`, width)];
     if (!board || !section) return [];
     if (this.help) return this.renderHelp(board, width);
     // Each column's interior: the box takes 4 columns, each divider 3.
@@ -305,8 +338,13 @@ export class App implements Component {
     if (this.help) {
       if (is("?", "escape")) {
         this.help = false;
+        this.helpScroll = 0;
         this.tui.requestRender();
-      }
+      } else if (is("q", "ctrl+c")) this.quit();
+      else if (is("up", "k")) this.scrollHelp(-1);
+      else if (is("down", "j")) this.scrollHelp(1);
+      else if (is("pageUp")) this.scrollHelp(-this.helpPage());
+      else if (is("pageDown")) this.scrollHelp(this.helpPage());
       return;
     }
     if (is("q", "ctrl+c")) {
@@ -321,6 +359,7 @@ export class App implements Component {
     }
     if (is("?")) {
       this.help = true;
+      this.helpScroll = 0;
       this.tui.requestRender();
       return;
     }
@@ -378,14 +417,16 @@ export class App implements Component {
       case "rooms": {
         // Design: the Rooms header shows all rooms on the right; opening one replaces the list with its conversation.
         const rooms = this.allRooms();
-        const room = rooms[this.item];
+        const room = this.files ? this.sandboxRoom() : rooms[this.item];
         if ((focused || this.focus === "workers" || this.files) && room)
           return this.roomColumns(room, followed, unavailable, focused);
         return [roomList(rooms, this.item, listFocused)];
       }
-      case "room":
+      case "room": {
         // Design: no list for a room; the right is its manager's conversation, or a session opened from its Workers list.
-        return this.roomColumns(section.room, followed, unavailable, focused);
+        const room = this.files ? this.sandboxRoom() : section.room;
+        return room ? this.roomColumns(room, followed, unavailable, focused) : [];
+      }
       case "worker": {
         // Like Rooms: the worker's sessions, or the selected one's conversation in their place.
         const found = this.workerSession();
@@ -411,7 +452,7 @@ export class App implements Component {
       }
       case "page":
         return [
-          pageList(this.pageNodes(), this.item, listFocused),
+          pageList(this.pageNodes(), this.pageJump ? -1 : this.item, listFocused),
           pageDetail(
             this.selectedPage(),
             board.pages,
@@ -464,12 +505,11 @@ export class App implements Component {
     ];
   }
 
-  /** Only the keys that work where the focus is, fitting the widest useful hints into the bar. */
+  /** Only the keys that work where the focus is, keeping whole hints and always keeping Quit. */
   private keys(section: Section, width: number): string {
     const key = (k: string, label: string) => `${theme.muted(k)} ${theme.dim(label)}`;
-    const hints: { text: string; drop?: number }[] = [];
-    const add = (k: string, label: string, drop?: number) =>
-      hints.push({ text: key(k, label), ...(drop !== undefined && { drop }) });
+    const hints: { text: string; drop: number | null }[] = [];
+    const add = (k: string, label: string, drop: number | null = 25) => hints.push({ text: key(k, label), drop });
     if (this.focus === "sidebar") {
       add("↑↓", "Select");
       add("→", "Open");
@@ -488,50 +528,82 @@ export class App implements Component {
       add("←", "Back");
     } else if (this.focus === "files") {
       const changes = this.files?.changes !== undefined;
-      add("↑↓", "Select");
-      add("→", changes ? "Read" : "Open");
-      if (changes) add("e", this.files?.full ? "Collapse" : "Expand", 60);
+      const room = this.sandboxRoom();
+      const change = changes && this.files ? room?.diff?.files[this.files.changes ?? -1] : undefined;
+      const rows = changes ? (room?.diff?.files.length ?? 0) : this.fileRows().length;
+      if (rows > 0) add("↑↓", "Select");
+      if (changes) {
+        if (change) add("→", "Read");
+        if (change) add("e", this.files?.full ? "Collapse" : "Expand", 55);
+      } else if (this.fileRows()[this.files?.item ?? 0]) add("→", "Open");
       if (this.currentRoom()) add("d", changes ? "Files" : "Changes");
       add("←", changes ? "Files" : this.files?.up.length ? "Up" : "Back");
-      if (this.currentRoom()) add("s", "Conversation");
+      if (this.currentRoom()) add("s", this.current()?.kind === "sandboxes" ? "List" : "Conversation");
     } else {
       add("↑↓", "Scroll");
-      if (this.hasSiblings()) add("[ ]", "Cycle", 50);
-      if (this.roomWorkers().length && !this.opened && !this.files) add("tab", "Workers", 90);
+      if (this.hasSiblings()) add("[ ]", "Cycle", 45);
+      if (this.roomWorkers().length && !this.opened && !this.files) add("tab", "Workers", 80);
       if (this.currentRoom() && !this.files) add("s", "Sandbox");
       if (this.currentRoom() && !this.files) add("d", "Changes");
-      if (this.showsConversation()) add("a", "Activity", 70);
-      if (this.files?.changes !== undefined) add("e", this.files.full ? "Collapse" : "Expand", 60);
+      if (this.showsConversation()) add("a", "Activity", 60);
+      const change =
+        this.files?.changes !== undefined ? this.sandboxRoom()?.diff?.files[this.files.changes ?? -1] : undefined;
+      if (change) add("e", this.files?.full ? "Collapse" : "Expand", 55);
       if (this.files?.changes !== undefined) add("d", "Files");
       add("←", this.files?.changes !== undefined ? "Changes" : this.files ? "Files" : this.opened ? "Manager" : "Back");
     }
     if (this.previous) add("-", "Prev", 100);
-    add("/", "Jump", 95);
-    add("?", "Help", 5);
-    add("q", "Quit");
+    add("/", "Jump", 90);
+    add("?", "Help", 10);
+    add("q", "Quit", null);
     let shown = hints;
-    const line = () => ` ${shown.map((hint) => hint.text).join(theme.dim(" · "))}`;
-    while (visibleWidth(line()) > width) {
+    const line = () => shown.map((hint) => hint.text).join(theme.dim(" · "));
+    while (visibleWidth(line()) > Math.max(0, width - 1)) {
       let drop = -1;
       shown.forEach((hint, index) => {
-        if (hint.drop !== undefined && (drop < 0 || hint.drop > (shown[drop]?.drop ?? 0))) drop = index;
+        if (hint.drop === null) return;
+        if (drop < 0 || hint.drop > (shown[drop]?.drop ?? -1)) drop = index;
       });
       if (drop < 0) break;
       shown = [...shown.slice(0, drop), ...shown.slice(drop + 1)];
     }
-    return shown.map((hint) => hint.text).join(theme.dim(" · "));
+    return line();
   }
 
   // ── help ───────────────────────────────────────────────────────────────────
 
-  /** `?`: every key on one page, with group spacing when the terminal has room for it. */
+  /** Help lines wrapped to `width`, spaced when they fit, and the visible row window. */
+  private helpView(width: number): { lines: string[]; rows: number; max: number } {
+    const inner = Math.max(0, width - 4);
+    const rows = Math.max(1, this.tui.terminal.rows - 3);
+    const spaced = helpLines(true, inner);
+    const lines = spaced.length <= rows ? spaced : helpLines(false, inner);
+    return { lines, rows, max: Math.max(0, lines.length - rows) };
+  }
+
+  private helpPage(): number {
+    return Math.max(1, this.tui.terminal.rows - 4);
+  }
+
+  private scrollHelp(step: number): void {
+    const width = Math.max(1, this.tui.terminal.columns);
+    const { max } = this.helpView(width);
+    this.helpScroll = Math.max(0, Math.min(this.helpScroll + step, max));
+    this.tui.requestRender();
+  }
+
+  /** `?`: every key, wrapped to the terminal and scrollable when it does not all fit. */
   private renderHelp(board: BoardView, width: number): string[] {
-    const spaced = this.tui.terminal.rows - 3 >= 24;
-    const lines = helpLines(spaced);
+    const { lines, rows, max } = this.helpView(width);
+    const top = Math.max(0, Math.min(this.helpScroll, max));
+    this.helpScroll = top;
     const title = `${theme.strong(`${board.name.charAt(0).toUpperCase()}${board.name.slice(1)}`)} ${theme.dim("·")} ${theme.muted("Help")}`;
-    const column: Column = { width: 0, render: () => lines };
+    const column: Column = { width: 0, render: () => lines.slice(top, top + rows) };
     const frame = renderFrame([column], width, this.tui.terminal.rows - 1, { title, dropFirst: false });
-    const footer = ` ${theme.muted("? / esc")} ${theme.dim("Close")}`;
+    const scroll = max > 0 ? `${theme.muted("↑↓")} ${theme.dim("Scroll")} ${theme.dim("·")} ` : "";
+    const close = `${theme.muted("? / esc")} ${theme.dim("Close")} ${theme.dim("·")} ${theme.muted("q")} ${theme.dim("Quit")}`;
+    const full = ` ${scroll}${close}`;
+    const footer = visibleWidth(full) <= width ? full : ` ${close}`;
     return [...frame, footer].map((line) => truncateToWidth(line, width, ""));
   }
 
@@ -659,6 +731,8 @@ export class App implements Component {
     this.focus = "detail";
     this.listViewport.follow();
     this.resetDetail();
+    // A top-level page has no row of its own in its section's list: keep it shown while its children list sits below.
+    this.pageJump = path === this.insidePath() ? path : undefined;
     return true;
   }
 
@@ -757,6 +831,8 @@ export class App implements Component {
     });
     while (this.inside.length && !this.pageNodes().length) this.inside.pop();
     this.item = section ? this.resolveItem(section, place) : 0;
+    this.pageJump =
+      section.kind === "page" && place.itemKey && place.itemKey === this.insidePath() ? place.itemKey : undefined;
     const workers = this.roomWorkers();
     const workerIndex =
       place.workerKey !== undefined ? workers.findIndex((session) => session.key === place.workerKey) : -1;
@@ -907,8 +983,20 @@ export class App implements Component {
     this.resetDetail();
   }
 
-  /** `r`: the Rooms list, or the next open room's sidebar entry each time it is pressed. */
+  /** `r`: the Rooms list at first, then the next open room's sidebar entry each time it is pressed. */
   private shortcutRooms(): void {
+    const board = this.board;
+    const section = this.current();
+    if (!board || !section) return;
+    if (section.kind !== "rooms" && section.kind !== "room") {
+      const rooms = sections(board).findIndex((entry) => entry.kind === "rooms");
+      if (rooms >= 0) {
+        this.changeSection(rooms);
+        this.focus = this.focus === "sidebar" ? "sidebar" : "list";
+        this.constrainFocus();
+        return;
+      }
+    }
     this.cycleRoomSection(1);
     this.constrainFocus();
   }
@@ -1016,8 +1104,9 @@ export class App implements Component {
     this.resetDetail();
   }
 
-  /** The current room: shown or selected in Rooms or Sandboxes, or the selected worker session's. */
+  /** The current room: pinned while its sandbox is open, else shown or selected in Rooms or Sandboxes, or a session's. */
   private currentRoom(): RoomView | undefined {
+    if (this.files) return this.sandboxRoom();
     const section = this.current();
     if (!section) return undefined;
     switch (section.kind) {
@@ -1101,8 +1190,9 @@ export class App implements Component {
     // A room has no list: → goes straight to its conversation.
     if (this.focus === "sidebar" && this.files) this.focus = this.files.open ? "detail" : "files";
     else if (this.focus === "sidebar") this.focus = this.current()?.kind === "room" ? "detail" : "list";
-    else if (this.focus === "files" && this.files?.changes !== undefined) this.focus = "detail";
-    else if (this.focus === "files") this.openFile();
+    else if (this.focus === "files" && this.files?.changes !== undefined) {
+      if (this.sandboxRoom()?.diff?.files[this.files.changes ?? -1]) this.focus = "detail";
+    } else if (this.focus === "files") this.openFile();
     else if (this.focus === "workers") {
       this.opened = this.roomWorkers()[this.worker]?.key as number | undefined;
       this.focus = "detail";
@@ -1125,8 +1215,10 @@ export class App implements Component {
       this.closeSession();
       this.focus = "workers";
     } else if (this.focus === "workers") this.focus = "detail";
-    else if (this.focus === "detail") this.focus = this.current()?.kind === "room" ? "sidebar" : "list";
-    else if (this.focus === "list" && this.inside.length) {
+    else if (this.focus === "detail") {
+      if (this.current()?.kind === "page") this.pageJump = undefined;
+      this.focus = this.current()?.kind === "room" ? "sidebar" : "list";
+    } else if (this.focus === "list" && this.inside.length) {
       this.item = this.inside.pop()?.item ?? 0;
       this.listViewport.follow();
       this.resetDetail();
@@ -1170,19 +1262,21 @@ export class App implements Component {
     return section?.kind === "worker" && this.board ? workerSessions(this.board, section.name)[this.item] : undefined;
   }
 
-  /** The room on the right: the room section's, or the one selected under Rooms. */
+  /** The room on the right, pinned to an open sandbox's room, else the room section's or the one selected under Rooms. */
   private shownRoom(): RoomView | undefined {
+    if (this.files) return this.board?.rooms.find((room) => room.id === this.files?.room);
     const section = this.current();
     if (section?.kind === "room") return section.room;
     return section?.kind === "rooms" ? this.allRooms()[this.item] : undefined;
   }
 
-  /** The room whose sandbox is shown: the shown room's, or the one selected under Sandboxes. */
+  /** The room whose sandbox is shown: an open sandbox stays on its room, else the shown or selected sandbox room. */
   private sandboxRoom(): RoomView | undefined {
-    if (this.current()?.kind !== "sandboxes" || !this.board) return this.shownRoom();
-    // An open sandbox stays on its room while the list reorders.
-    const { files } = this;
-    return files ? this.board.rooms.find((room) => room.id === files.room) : sandboxRooms(this.board)[this.item];
+    const board = this.board;
+    if (!board) return undefined;
+    if (this.files) return board.rooms.find((room) => room.id === this.files?.room);
+    if (this.current()?.kind !== "sandboxes") return this.shownRoom();
+    return sandboxRooms(board)[this.item];
   }
 
   /** The sessions in the shown room's Workers list. */
@@ -1275,6 +1369,7 @@ export class App implements Component {
    * scrolled up.
    */
   private resetDetail(): void {
+    this.pageJump = undefined;
     this.workersViewport.follow();
     const kind = this.current()?.kind;
     this.scroll = !this.files && (kind === "room" || kind === "rooms" || kind === "worker") ? scrollEnd() : scrollTop();
@@ -1333,6 +1428,7 @@ export class App implements Component {
   private selectedPage(): PageNode | undefined {
     const inside = this.insidePath();
     if (!this.board || !inside) return undefined;
+    if (this.pageJump) return pageNode(this.board.pages, this.pageJump);
     const nodes = this.pageNodes();
     return nodes.length ? nodes[this.item] : pageNode(this.board.pages, inside);
   }
@@ -1342,10 +1438,32 @@ export class App implements Component {
   /** A new overview: keeps the selection on sections and items that still exist, and follows what it shows. */
   private show(board: BoardView): void {
     const first = !this.board;
+    const currentSection = this.current();
+    const previousSection = currentSection ? sectionRef(currentSection) : undefined;
     this.board = board;
     if (first) this.resetDetail();
+    const vanished =
+      this.files && !board.rooms.some((room) => room.id === this.files?.room) ? this.files.room : undefined;
+    if (vanished !== undefined) {
+      // The room behind an open sandbox is gone: close it rather than show another room's sandbox.
+      this.files = undefined;
+      if (this.focus === "files" || this.focus === "detail") this.focus = "list";
+    }
     // Sections and items come and go (`board.yaml` changes on restart); keep the selection on ones that exist.
     this.section = clamp(this.section, sections(board).length);
+    if (this.files) this.pinSandbox(board);
+    else if (vanished !== undefined && previousSection?.kind === "room" && previousSection.room === vanished) {
+      const rooms = sections(board).findIndex((section) => section.kind === "rooms");
+      if (rooms >= 0) {
+        this.section = rooms;
+        this.item = 0;
+        this.inside = [];
+        this.worker = 0;
+        this.opened = undefined;
+      }
+    }
+    if (this.pageJump && (this.current()?.kind !== "page" || !board.pages.some((page) => page.path === this.pageJump)))
+      this.pageJump = undefined;
     // A page the list was inside may be gone: go back up to one that still has pages.
     while (this.inside.length && !this.pageNodes().length) this.item = this.inside.pop()?.item ?? 0;
     this.item = clamp(this.item, this.items().length);
@@ -1359,6 +1477,48 @@ export class App implements Component {
     if (!this.hasDetail() && this.focus !== "sidebar") this.focus = "list";
     this.followSelected();
     this.tui.requestRender();
+  }
+
+  /** Keeps an open sandbox's sidebar entry and selection on the room whose sandbox it is. */
+  private pinSandbox(board: BoardView): void {
+    const files = this.files;
+    if (!files) return;
+    const room = board.rooms.find((entry) => entry.id === files.room);
+    if (!room) return;
+    const all = sections(board);
+    const current = all[this.section];
+    if (current?.kind === "rooms") {
+      const at = this.allRooms().findIndex((entry) => entry.id === room.id);
+      if (at >= 0) {
+        this.item = at;
+        return;
+      }
+    }
+    if (current?.kind === "sandboxes") {
+      const at = sandboxRooms(board).findIndex((entry) => entry.id === room.id);
+      if (at >= 0) {
+        this.item = at;
+        return;
+      }
+    }
+    if (current?.kind === "room" && current.room.id === room.id) return;
+    const open = all.findIndex((entry) => entry.kind === "room" && entry.room.id === room.id);
+    if (open >= 0) {
+      this.section = open;
+      this.item = 0;
+      this.worker = 0;
+      this.opened = undefined;
+      this.inside = [];
+      return;
+    }
+    const rooms = all.findIndex((entry) => entry.kind === "rooms");
+    if (rooms < 0) return;
+    this.section = rooms;
+    const at = this.allRooms().findIndex((entry) => entry.id === room.id);
+    this.item = Math.max(at, 0);
+    this.worker = 0;
+    this.opened = undefined;
+    this.inside = [];
   }
 
   /** Follows the selected room, session, page or sandbox folder, and stops following the one before. */
