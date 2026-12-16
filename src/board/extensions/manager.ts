@@ -2,7 +2,7 @@ import { defineExtension, defineTool, type Harness, section } from "@earendil-wo
 import { obj, str } from "@earendil-works/pi-schema";
 import type { Worker } from "../../config/schema.ts";
 import type { Pages } from "../pages.ts";
-import { createWorker, listWorkers, sendWorker, stopWorker } from "../rooms/sessions.ts";
+import { activity, createWorker, listWorkers, sendWorker, stopWorker } from "../rooms/sessions.ts";
 import { briefing } from "./roles.ts";
 
 const BOARD_MANAGER_INSTRUCTION = `You manage this room for the coding agent, who works with the developer.
@@ -127,13 +127,18 @@ export function createManagerExtension(
         description: "List the workers in this room, with what each working one is doing now and for how long.",
         parameters: obj({}),
         async execute(_args, api, context) {
-          const workers = await listWorkers(harness(), api.conversationId, context);
-          const lines = workers.map(({ id, working, doing, since }) => {
-            const parts = [id, working ? "working" : "idle"];
-            if (working && doing) parts.push(doing);
-            if (working && since !== undefined) parts.push(elapsed(Date.now() - since));
-            return parts.join("  ");
-          });
+          const harnessReader = harness();
+          const workers = await listWorkers(harnessReader, api.conversationId, context);
+          const lines = await Promise.all(
+            workers.map(async ({ id, conversationId, working }) => {
+              const parts = [id, working ? "working" : "idle"];
+              if (!working) return parts.join("  ");
+              const { doing, since } = await activity(harnessReader, conversationId, context);
+              parts.push(doing);
+              if (since !== undefined) parts.push(elapsed(Date.now() - since));
+              return parts.join("  ");
+            }),
+          );
           return { output: [{ type: "text", text: lines.join("\n") || "No workers yet." }] };
         },
       }),

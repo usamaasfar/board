@@ -97,24 +97,15 @@ export async function activity(
 }
 
 /** A manager's workers, in the order it created them. */
-export async function listWorkers(
-  reader: Pick<Harness, "snapshot" | "conversation" | "getTask">,
-  manager: ConversationId,
-  context: Context,
-) {
+export async function listWorkers(reader: Pick<Harness, "snapshot">, manager: ConversationId, context: Context) {
   const doc = await reader.snapshot(Workers, manager, context);
   return Promise.all(
-    (doc?.workers ?? []).map(async (worker) => {
-      const working = await isWorking(reader, worker, context);
-      const current = working ? await activity(reader, worker.conversationId, context) : undefined;
-      return {
-        id: worker.id,
-        conversationId: worker.conversationId,
-        ...(worker.brief && { brief: worker.brief }),
-        working,
-        ...(current && { doing: current.doing, since: current.since }),
-      };
-    }),
+    (doc?.workers ?? []).map(async (worker) => ({
+      id: worker.id,
+      conversationId: worker.conversationId,
+      ...(worker.brief && { brief: worker.brief }),
+      working: await isWorking(reader, worker, context),
+    })),
   );
 }
 

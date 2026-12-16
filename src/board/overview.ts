@@ -181,36 +181,26 @@ export class Overview {
       worker: string;
       conversation: ConversationId;
       brief?: { text: string; at: number };
-      doing?: string;
     }[] = [
       { key: "manager", worker: "manager", conversation: room.conversationId },
-      ...(await listWorkers(this.harness, room.conversationId, context)).map(
-        ({ id, conversationId, brief, working, doing }) => {
-          const [number = "", ...role] = id.split("-");
-          return {
-            key: Number(number),
-            worker: role.join("-"),
-            conversation: conversationId,
-            ...(brief && { brief }),
-            ...(working && doing !== undefined && { doing }),
-          };
-        },
-      ),
+      ...(await listWorkers(this.harness, room.conversationId, context)).map(({ id, conversationId, brief }) => {
+        const [number = "", ...role] = id.split("-");
+        return { key: Number(number), worker: role.join("-"), conversation: conversationId, ...(brief && { brief }) };
+      }),
     ];
     return Promise.all(
-      people.map(async ({ key, worker, conversation, brief, doing }) => {
+      people.map(async ({ key, worker, conversation, brief }) => {
         const [agent, usage] = await Promise.all([
           this.harness.snapshot(AgentDoc, conversation, context),
           this.harness.snapshot(UsageDoc, conversation, context),
         ]);
         const model = agent?.model && this.models.getModel(agent.model.provider, agent.model.modelId);
         const now = busy.has(conversation);
-        const current = now ? (doing ?? (await activity(this.harness, conversation, context)).doing) : undefined;
         return {
           key,
           worker,
           working: now,
-          ...(current && { doing: current }),
+          ...(now && { doing: (await activity(this.harness, conversation, context)).doing }),
           ...(brief && { brief }),
           ...(agent?.model && { model: `${agent.model.provider}/${agent.model.modelId}` }),
           ...(agent?.thinkingLevel && { thinking: agent.thinkingLevel }),
