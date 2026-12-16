@@ -1,6 +1,6 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { InMemoryModelsStore } from "@earendil-works/pi-ai";
-import { createRegistry, defineExtension } from "@earendil-works/pi-durable";
+import { createRegistry, defineExtension, type Harness } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import type { BoardPaths } from "../config/paths.ts";
 import type { Config, Worker } from "../config/schema.ts";
@@ -47,7 +47,8 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
   let config = initial;
   const tasks = new Tasks(db, () => config.statuses);
   const pages = new Pages(db);
-  let extensions = createExtensions(config.manager, config.workers, tasks, pages);
+  let harness: Harness;
+  let extensions = createExtensions(config.manager, config.workers, tasks, pages, () => harness);
 
   const repository = new Repository(config.cwd);
   const identity = await repository.identity();
@@ -81,7 +82,7 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
     registry.install(extension);
   }
 
-  const harness = stack.adopt(
+  harness = stack.adopt(
     await openHarness(paths.durable, {
       models,
       registry,
@@ -138,7 +139,7 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
     const problems = await checkModels(loadModels(auth, catalogs), workers);
     if (problems.length) throw new Error(problems.join("\n"));
 
-    const replaced = createExtensions(next.manager, next.workers, tasks, pages);
+    const replaced = createExtensions(next.manager, next.workers, tasks, pages, () => harness);
     await mcp.update(next.mcp);
     await refreshModels(models, workers);
     const removed = extensions.roles.filter(({ name }) => !replaced.roles.some((role) => role.name === name));

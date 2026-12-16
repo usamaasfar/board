@@ -89,6 +89,8 @@ Existing configurations with `cpus`, `memory`, or `disk` directly under `sandbox
 
 Board runs `setup` in the clone on first use, not every time the VM wakes. Use it to install project dependencies. The image needs a shell and Git, or a setup command that installs Git. The host’s Git 2.41 minimum does not apply inside the VM.
 
+Commands that coding tools run in a sandbox stop after 10 minutes by default and keep their output when they time out. A `bash` call can pass its own `timeout` in seconds, such as `timeout: 1800`, when a command legitimately needs longer. There is no board setting for the default: per-call timeouts cover the exceptions.
+
 ## Task statuses
 
 Without `statuses` the choices are `todo`, `working`, `done`, and `canceled`. A custom mapping replaces them. New tasks start in the first status, so put the starting state first.

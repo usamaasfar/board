@@ -1,4 +1,4 @@
-import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool, type Harness, section } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
 import type { Worker } from "../../config/schema.ts";
 import type { Pages } from "../pages.ts";
@@ -71,7 +71,20 @@ Your final answer leads with where things stand: what changed and where
 what is still open or needs a decision. Say how you know each thing:
 seen, run, or only read.`;
 
-export function createManagerExtension(manager: Worker, roles: readonly Worker[], pages: Pages) {
+/** How long something ran: `45s`, `8m`, `2h 5m`. */
+function elapsed(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+export function createManagerExtension(
+  manager: Worker,
+  roles: readonly Worker[],
+  pages: Pages,
+  harness: () => Harness,
+) {
   return defineExtension({
     name: "board-manager",
     sections: [
@@ -111,11 +124,16 @@ export function createManagerExtension(manager: Worker, roles: readonly Worker[]
       }),
       defineTool({
         name: "worker_list",
-        description: "List the workers in this room and their current status.",
+        description: "List the workers in this room, with what each working one is doing now and for how long.",
         parameters: obj({}),
         async execute(_args, api, context) {
-          const workers = await listWorkers(api, api.conversationId, context);
-          const lines = workers.map(({ id, working }) => `${id}  ${working ? "working" : "idle"}`);
+          const workers = await listWorkers(harness(), api.conversationId, context);
+          const lines = workers.map(({ id, working, doing, since }) => {
+            const parts = [id, working ? "working" : "idle"];
+            if (working && doing) parts.push(doing);
+            if (working && since !== undefined) parts.push(elapsed(Date.now() - since));
+            return parts.join("  ");
+          });
           return { output: [{ type: "text", text: lines.join("\n") || "No workers yet." }] };
         },
       }),

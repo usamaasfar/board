@@ -6,7 +6,6 @@ import {
   CompactionEntry,
   type ConversationId,
   type Harness,
-  LiveDoc,
   type TaskGraph,
   UsageDoc,
   type UsageState,
@@ -14,11 +13,10 @@ import {
 } from "@earendil-works/pi-durable";
 import type { Config } from "../config/schema.ts";
 import type { BoardView, RoomView, SessionKey, SessionView } from "../shared/overview.ts";
-import { toolCalls } from "../shared/transcript.ts";
 import { observe, taskGraph } from "./observation.ts";
 import type { Pages } from "./pages.ts";
 import { type createRooms, EXPIRES_AFTER } from "./rooms/rooms.ts";
-import { listWorkers } from "./rooms/sessions.ts";
+import { activity, listWorkers } from "./rooms/sessions.ts";
 import type { Sandboxes } from "./sandbox/sandboxes.ts";
 import type { Tasks } from "./tasks.ts";
 
@@ -183,26 +181,36 @@ export class Overview {
       worker: string;
       conversation: ConversationId;
       brief?: { text: string; at: number };
+      doing?: string;
     }[] = [
       { key: "manager", worker: "manager", conversation: room.conversationId },
-      ...(await listWorkers(this.harness, room.conversationId, context)).map(({ id, conversationId, brief }) => {
-        const [number = "", ...role] = id.split("-");
-        return { key: Number(number), worker: role.join("-"), conversation: conversationId, ...(brief && { brief }) };
-      }),
+      ...(await listWorkers(this.harness, room.conversationId, context)).map(
+        ({ id, conversationId, brief, working, doing }) => {
+          const [number = "", ...role] = id.split("-");
+          return {
+            key: Number(number),
+            worker: role.join("-"),
+            conversation: conversationId,
+            ...(brief && { brief }),
+            ...(working && doing !== undefined && { doing }),
+          };
+        },
+      ),
     ];
     return Promise.all(
-      people.map(async ({ key, worker, conversation, brief }) => {
+      people.map(async ({ key, worker, conversation, brief, doing }) => {
         const [agent, usage] = await Promise.all([
           this.harness.snapshot(AgentDoc, conversation, context),
           this.harness.snapshot(UsageDoc, conversation, context),
         ]);
         const model = agent?.model && this.models.getModel(agent.model.provider, agent.model.modelId);
         const now = busy.has(conversation);
+        const current = now ? (doing ?? (await activity(this.harness, conversation, context)).doing) : undefined;
         return {
           key,
           worker,
           working: now,
-          ...(now && { doing: await this.doing(conversation) }),
+          ...(current && { doing: current }),
           ...(brief && { brief }),
           ...(agent?.model && { model: `${agent.model.provider}/${agent.model.modelId}` }),
           ...(agent?.thinkingLevel && { thinking: agent.thinkingLevel }),
@@ -225,18 +233,6 @@ export class Overview {
       operations.set(input.room, [...(operations.get(input.room) ?? []), label]);
     }
     return operations;
-  }
-
-  /** What a busy conversation is doing now: the tool call it runs, from its newest answer, or `thinking…`. */
-  private async doing(conversation: ConversationId): Promise<string> {
-    const live = await this.harness.snapshot(LiveDoc, conversation, context);
-    const running = live?.tools?.find((slot) => slot.status !== "done");
-    if (!running) return "thinking…";
-    // Its call is in the answer before the round's results.
-    const { items } = (await (
-      await this.harness.conversation(conversation, context)
-    )?.entries({}, 20, undefined, context)) ?? { items: [] };
-    return items.flatMap(toolCalls).find((call) => call.id === running.callId)?.line ?? running.name;
   }
 
   /**

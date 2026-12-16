@@ -10,6 +10,7 @@ import {
 } from "@earendil-works/pi-durable";
 import type { Worker } from "../../config/schema.ts";
 import { splitModel } from "../../integrations/models.ts";
+import { toolCalls } from "../../shared/transcript.ts";
 import { mcpExtensionName } from "../extensions/mcp.ts";
 import { shareSandbox } from "../sandbox/env.ts";
 import { Anchor, Reporter, type WorkerRef } from "./reporter.ts";
@@ -76,16 +77,44 @@ export async function sendWorker(api: ToolExecutionApi, id: string, text: string
   }, context);
 }
 
+/** What a working conversation is doing now: the tool call it runs (`bash  bun test`) or `thinking…`, and when it began. */
+export async function activity(
+  reader: Pick<Harness, "snapshot" | "conversation" | "getTask">,
+  conversation: ConversationId,
+  context: Context,
+): Promise<{ doing: string; since?: number }> {
+  const live = await reader.snapshot(LiveDoc, conversation, context);
+  const running = live?.tools?.find((slot) => slot.status !== "done");
+  const taskId = running?.taskId ?? live?.run?.taskId;
+  const since = taskId === undefined ? undefined : (await reader.getTask(taskId, context))?.startedAt;
+  if (!running) return { doing: "thinking…", ...(since !== undefined && { since }) };
+  // Its call is in the answer before the round's results.
+  const { items } = (await (await reader.conversation(conversation, context))?.entries({}, 20, undefined, context)) ?? {
+    items: [],
+  };
+  const doing = items.flatMap(toolCalls).find((call) => call.id === running.callId)?.line ?? running.name;
+  return { doing, ...(since !== undefined && { since }) };
+}
+
 /** A manager's workers, in the order it created them. */
-export async function listWorkers(reader: Pick<Harness, "snapshot">, manager: ConversationId, context: Context) {
+export async function listWorkers(
+  reader: Pick<Harness, "snapshot" | "conversation" | "getTask">,
+  manager: ConversationId,
+  context: Context,
+) {
   const doc = await reader.snapshot(Workers, manager, context);
   return Promise.all(
-    (doc?.workers ?? []).map(async (worker) => ({
-      id: worker.id,
-      conversationId: worker.conversationId,
-      ...(worker.brief && { brief: worker.brief }),
-      working: await isWorking(reader, worker, context),
-    })),
+    (doc?.workers ?? []).map(async (worker) => {
+      const working = await isWorking(reader, worker, context);
+      const current = working ? await activity(reader, worker.conversationId, context) : undefined;
+      return {
+        id: worker.id,
+        conversationId: worker.conversationId,
+        ...(worker.brief && { brief: worker.brief }),
+        working,
+        ...(current && { doing: current.doing, since: current.since }),
+      };
+    }),
   );
 }
 
