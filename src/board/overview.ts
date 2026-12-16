@@ -36,8 +36,8 @@ function working(graph: TaskGraph): Set<ConversationId> {
  */
 export class Overview {
   private readonly reconfigurations = new Set<() => void>();
+  /** When each working room's current stretch began. */
   private readonly workingSince = new Map<number, number>();
-  private started: Promise<void> | undefined;
 
   constructor(
     private readonly harness: Harness,
@@ -49,15 +49,25 @@ export class Overview {
     private readonly config: () => Config,
   ) {}
 
-  /** Seeds rooms already working when the Board starts from their current live tasks' earliest start. */
-  async start(): Promise<void> {
-    await this.ensureStarted(taskGraph(this.harness));
+  /**
+   * Follows the live tasks for the Board's lifetime, so each room's working stretch is known whether or not a terminal
+   * watches. Returns how to stop.
+   */
+  async start(): Promise<() => Promise<void>> {
+    const graph = await this.harness.watchTaskGraph(context);
+    await this.track(graph.value);
+    // A failed read leaves the stretches as they were; the next change reads again.
+    graph.start(async (call) => {
+      if (call.kind === "value") await this.track(call.value).catch(() => {});
+    });
+    return async () => {
+      await graph.stop();
+    };
   }
 
   async board(graph?: TaskGraph): Promise<BoardView> {
     const { name, cwd, statuses, workers } = this.config();
     graph ??= await taskGraph(this.harness);
-    await this.ensureStarted(graph);
     const operations = await this.operations(graph);
     const rooms = await Promise.all(
       (await this.rooms.all()).map((room) => this.roomView(room, graph, operations.get(room.id) ?? [])),
@@ -102,31 +112,25 @@ export class Overview {
     for (const changed of this.reconfigurations) changed();
   }
 
-  private ensureStarted(graph: TaskGraph | Promise<TaskGraph>): Promise<void> {
-    if (!this.started) {
-      this.started = Promise.resolve(graph).then((value) => this.seedWorking(value));
-      void this.started.catch(() => {
-        this.started = undefined;
-      });
-    }
-    return this.started;
-  }
-
-  /** Seeds each room working at Board start from the earliest start of its manager's or workers' live tasks. */
-  private async seedWorking(graph: TaskGraph): Promise<void> {
-    const busy = working(graph);
-    const now = Date.now();
+  /**
+   * A room's stretch starts when it goes from idle to working, at its earliest live task's start, or now; it holds
+   * while the room works and ends when it's idle. Kept in memory: a restart starts a working room's stretch again from
+   * its live tasks.
+   */
+  private async track(graph: TaskGraph): Promise<void> {
     await Promise.all(
       (await this.rooms.all()).map(async (room) => {
         const conversations = new Set(await this.conversations(room));
-        if (![...conversations].some((conversation) => busy.has(conversation))) return;
-        const starts = await Promise.all(
-          Object.values(graph.tasks)
-            .filter((task) => !task.background && conversations.has(task.conversationId))
-            .map(async ({ id }) => (await this.harness.getTask(id, context))?.startedAt),
+        const live = Object.values(graph.tasks).filter(
+          (task) => !task.background && conversations.has(task.conversationId),
         );
-        const known = starts.filter((value): value is number => value !== undefined);
-        this.workingSince.set(room.id, known.length ? Math.min(...known) : now);
+        if (!live.length) this.workingSince.delete(room.id);
+        if (!live.length || this.workingSince.has(room.id)) return;
+        const starts = await Promise.all(
+          live.map(async ({ id }) => (await this.harness.getTask(id, context))?.startedAt),
+        );
+        const known = starts.filter((start): start is number => start !== undefined);
+        this.workingSince.set(room.id, known.length ? Math.min(...known) : Date.now());
       }),
     );
   }
@@ -137,17 +141,6 @@ export class Overview {
     return [room.conversationId, ...workers.map(({ conversationId }) => conversationId)];
   }
 
-  /** Sets a room's stretch start on idle to working, keeps it while working, and clears it when idle. */
-  private trackWorking(id: number, working: boolean): number | undefined {
-    if (!working) {
-      this.workingSince.delete(id);
-      return undefined;
-    }
-    const since = this.workingSince.get(id) ?? Date.now();
-    this.workingSince.set(id, since);
-    return since;
-  }
-
   private async roomView(
     room: Awaited<ReturnType<typeof this.rooms.all>>[number],
     graph: TaskGraph,
@@ -155,7 +148,7 @@ export class Overview {
   ): Promise<RoomView> {
     const sessions = await this.sessions(room, graph);
     const workingNow = sessions.some((session) => session.working);
-    const workingSince = this.trackWorking(room.id, workingNow);
+    const workingSince = workingNow ? this.workingSince.get(room.id) : undefined;
     const costs = sessions.map((session) => session.cost);
     const sandbox = this.sandboxes.state(room.id);
     const closed = room.state !== "open";
