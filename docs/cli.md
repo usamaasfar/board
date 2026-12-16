@@ -40,6 +40,7 @@ The Rooms list shows each room’s cost, including its manager and workers. Unde
 | `d`                | Open the current room’s changes                                   |
 | `a`                | Show or hide conversation activity                                |
 | `e`                | Expand or collapse changes                                        |
+| `/`                | Jump to a room number, task id, page path or worker name          |
 | `q` or Ctrl+C      | Quit the viewer, leaving the Board running                        |
 
 ## Manage the process

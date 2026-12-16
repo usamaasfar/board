@@ -1,5 +1,6 @@
 import {
   type Component,
+  decodePrintableKey,
   type KeyId,
   matchesKey,
   type TUI,
@@ -11,12 +12,13 @@ import { tilde } from "../config/paths.ts";
 import type { BoardView, RoomView, SessionView } from "../shared/overview.ts";
 import { type PageContent, type PageNode, pageNode, pagesUnder } from "../shared/pages.ts";
 import type { FileDiff, SandboxPath } from "../shared/sandbox.ts";
+import type { Task } from "../shared/tasks.ts";
 import type { Transcript } from "../shared/transcript.ts";
 import { type Board, Connection, type Detail, type Followed } from "./connection.ts";
 import { type Column, renderFrame, type Scroll, scrollBy, scrollEnd, scrollTop } from "./frame.ts";
 import { ListViewport } from "./list-viewport.ts";
 import { SPINNER_INTERVAL_MS } from "./style.ts";
-import { clamp } from "./text.ts";
+import { clamp, spread } from "./text.ts";
 import { theme } from "./theme.ts";
 import { changeDetail } from "./views/diff.ts";
 import { pageDetail, pageList } from "./views/pages.ts";
@@ -133,6 +135,19 @@ function placeShape(place: Place): string {
 
 const wrapped = (index: number, length: number) => ((index % length) + length) % length;
 
+/** What a key types into the prompt, ignoring control sequences and keys. */
+function printableText(data: string): string | undefined {
+  const decoded = decodePrintableKey(data);
+  if (decoded !== undefined) return decoded;
+  if (data.startsWith("\u001b")) return undefined;
+  return [...data].every((char) => {
+    const code = char.codePointAt(0) ?? 0;
+    return code >= 32 && code !== 127;
+  })
+    ? data
+    : undefined;
+}
+
 /**
  * The whole screen, view only. Owns what is selected and focused, turns keys into changes of both, and tells its
  * connection which detail the selection shows.
@@ -153,6 +168,8 @@ export class App implements Component {
   private files: Files | undefined;
   /** Where `-` returns to; `-` swaps it with where you are now. */
   private previous: Place | undefined;
+  /** The `/` jump prompt's text, while it is open. */
+  private prompt: string | undefined;
   /** Whether finished runs show their activity in full (`a`), in every conversation. */
   private expanded = false;
   /** The detail's scrolling part. */
@@ -225,7 +242,8 @@ export class App implements Component {
         registerWheel: (x, y, width, rows, wheel) => this.wheelRegions.push({ x, y, width, rows, wheel }),
       },
     );
-    return [...frame, ` ${this.keys(section)}`].map((line) => truncateToWidth(line, width, ""));
+    const footer = this.prompt !== undefined ? this.promptLine(width) : ` ${this.keys(section)}`;
+    return [...frame, footer].map((line) => truncateToWidth(line, width, ""));
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
@@ -240,11 +258,20 @@ export class App implements Component {
 
   handleInput(data: string): void {
     const is = (...keys: KeyId[]) => keys.some((key) => matchesKey(data, key));
+    if (this.prompt !== undefined) {
+      this.promptInput(data, is);
+      return;
+    }
     if (is("q", "ctrl+c")) {
       this.quit();
       return;
     }
     if (!this.board) return;
+    if (is("/")) {
+      this.prompt = "";
+      this.tui.requestRender();
+      return;
+    }
     if (is("-")) {
       this.togglePrevious();
       return;
@@ -426,7 +453,147 @@ export class App implements Component {
       );
     }
     if (this.previous) keys.push(key("-", "Previous"));
+    keys.push(key("/", "Jump"));
     return [...keys, key("q", "Quit")].join(theme.dim(" · "));
+  }
+
+  // ── jump prompt ────────────────────────────────────────────────────────────
+
+  /** The prompt line in place of the key hints while `/` is open. */
+  private promptLine(width: number): string {
+    const query = this.prompt ?? "";
+    const shown = query ? theme.text(query) : theme.dim("room #, task id, page path or worker");
+    const left = ` ${theme.strong("/")} ${shown}${theme.muted("▌")}`;
+    const right = `${theme.muted("enter")} ${theme.dim("Jump")} ${theme.dim("·")} ${theme.muted("esc")} ${theme.dim("Cancel")}`;
+    return spread(left, right, width);
+  }
+
+  /** While the prompt is open it swallows every key: typing edits, Enter jumps and Esc cancels. */
+  private promptInput(data: string, is: (...keys: KeyId[]) => boolean): void {
+    if (this.prompt === undefined) return;
+    if (is("escape")) {
+      this.prompt = undefined;
+      this.tui.requestRender();
+      return;
+    }
+    if (is("enter")) {
+      const query = this.prompt.trim();
+      if (!query) return;
+      const before = this.capture();
+      if (!this.jumpTo(query)) return;
+      this.prompt = undefined;
+      this.record(before);
+      this.sidebarViewport.follow();
+      this.listViewport.follow();
+      this.followSelected();
+      this.tui.requestRender();
+      return;
+    }
+    if (is("backspace")) {
+      this.prompt = this.prompt.slice(0, -1);
+      this.tui.requestRender();
+      return;
+    }
+    const text = printableText(data);
+    if (text) {
+      this.prompt += text;
+      this.tui.requestRender();
+    }
+  }
+
+  /** Resolves a room number, task id, page path or worker name; false when nothing matches. */
+  private jumpTo(query: string): boolean {
+    const board = this.board;
+    if (!board) return false;
+    const room = query.match(/^#?(\d+)$/);
+    if (room) {
+      const found = board.rooms.find((entry) => entry.id === Number(room[1]));
+      if (found) return this.jumpRoom(found);
+    }
+    const task = board.tasks.find((entry) => entry.id === query);
+    if (task) return this.jumpTask(task);
+    const page = board.pages.find((entry) => entry.path === query);
+    if (page) return this.jumpPage(page.path);
+    if (board.workers.includes(query)) return this.jumpWorker(query);
+    return false;
+  }
+
+  /** Jumps to a room's conversation: its sidebar entry when open, else its row in Rooms. */
+  private jumpRoom(room: RoomView): boolean {
+    const board = this.board;
+    if (!board) return false;
+    const all = sections(board);
+    const open = all.findIndex((section) => section.kind === "room" && section.room.id === room.id);
+    if (open >= 0) {
+      this.changeSection(open);
+      this.focus = "detail";
+      this.resetDetail();
+      return true;
+    }
+    const rooms = all.findIndex((section) => section.kind === "rooms");
+    if (rooms < 0) return false;
+    this.changeSection(rooms);
+    const at = this.allRooms().findIndex((entry) => entry.id === room.id);
+    this.item = Math.max(at, 0);
+    this.focus = "detail";
+    this.resetDetail();
+    return true;
+  }
+
+  /** Jumps to a task's status and selects it. */
+  private jumpTask(task: Task): boolean {
+    const board = this.board;
+    if (!board) return false;
+    const status = sections(board).findIndex(
+      (section) => section.kind === "status" && section.status.name === task.status,
+    );
+    if (status < 0) return false;
+    this.changeSection(status);
+    const tasks = board.tasks.filter((entry) => entry.status === task.status);
+    const at = tasks.findIndex((entry) => entry.id === task.id);
+    this.item = Math.max(at, 0);
+    this.focus = "detail";
+    this.constrainFocus();
+    return true;
+  }
+
+  /** Jumps to a page path, rebuilding the nested level stack the list is inside. */
+  private jumpPage(path: string): boolean {
+    const board = this.board;
+    if (!board) return false;
+    const segments = path.split("/");
+    const top = segments[0] ?? path;
+    const index = sections(board).findIndex((section) => section.kind === "page" && section.path === top);
+    if (index < 0) return false;
+    this.changeSection(index);
+    for (let depth = 2; depth < segments.length; depth++) {
+      const parent = segments.slice(0, depth - 1).join("/");
+      const entered = segments.slice(0, depth).join("/");
+      const nodes = pagesUnder(board.pages, parent);
+      const at = nodes.findIndex((node) => node.path === entered);
+      if (at >= 0) this.inside.push({ path: entered, item: at });
+    }
+    if (segments.length > 1) {
+      const nodes = this.pageNodes();
+      const at = nodes.findIndex((node) => node.path === path);
+      this.item = Math.max(at, 0);
+    }
+    this.focus = "detail";
+    this.listViewport.follow();
+    this.resetDetail();
+    return true;
+  }
+
+  /** Jumps to a worker's sessions list. */
+  private jumpWorker(name: string): boolean {
+    const board = this.board;
+    if (!board) return false;
+    const index = sections(board).findIndex((section) => section.kind === "worker" && section.name === name);
+    if (index < 0) return false;
+    this.changeSection(index);
+    this.focus = "list";
+    this.constrainFocus();
+    return true;
   }
 
   // ── history ────────────────────────────────────────────────────────────────
