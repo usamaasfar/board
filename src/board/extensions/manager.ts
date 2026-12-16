@@ -1,8 +1,8 @@
-import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool, type Harness, section } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
 import type { Worker } from "../../config/schema.ts";
 import type { Pages } from "../pages.ts";
-import { createWorker, listWorkers, sendWorker, stopWorker } from "../rooms/sessions.ts";
+import { activity, createWorker, listWorkers, sendWorker, stopWorker } from "../rooms/sessions.ts";
 import { briefing } from "./roles.ts";
 
 const BOARD_MANAGER_INSTRUCTION = `You manage this room for the coding agent, who works with the developer.
@@ -66,12 +66,31 @@ checked. One review and one check of the fixes is usually enough. If
 another round looks worth it, say why in your final answer and let the
 coding agent decide.
 
+When the work is done and before you hand it back, judge it yourself for
+slop: does it stay in the brief's scope, is any of it poor, and is any of
+it more than the outcome needs? Load the unslop skill when you have it.
+Fix or hand back what you find; don't start a new round for it unless it
+matters to the outcome.
+
 Your final answer leads with where things stand: what changed and where
 (branch and commits), what you verified and how, what review found, and
 what is still open or needs a decision. Say how you know each thing:
 seen, run, or only read.`;
 
-export function createManagerExtension(manager: Worker, roles: readonly Worker[], pages: Pages) {
+/** How long something ran: `45s`, `8m`, `2h 5m`. */
+function elapsed(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+export function createManagerExtension(
+  manager: Worker,
+  roles: readonly Worker[],
+  pages: Pages,
+  harness: () => Harness,
+) {
   return defineExtension({
     name: "board-manager",
     sections: [
@@ -111,11 +130,21 @@ export function createManagerExtension(manager: Worker, roles: readonly Worker[]
       }),
       defineTool({
         name: "worker_list",
-        description: "List the workers in this room and their current status.",
+        description: "List the workers in this room, with what each working one is doing now and for how long.",
         parameters: obj({}),
         async execute(_args, api, context) {
-          const workers = await listWorkers(api, api.conversationId, context);
-          const lines = workers.map(({ id, working }) => `${id}  ${working ? "working" : "idle"}`);
+          const harnessReader = harness();
+          const workers = await listWorkers(harnessReader, api.conversationId, context);
+          const lines = await Promise.all(
+            workers.map(async ({ id, conversationId, working }) => {
+              const parts = [id, working ? "working" : "idle"];
+              if (!working) return parts.join("  ");
+              const { doing, since } = await activity(harnessReader, conversationId, context);
+              parts.push(doing);
+              if (since !== undefined) parts.push(elapsed(Date.now() - since));
+              return parts.join("  ");
+            }),
+          );
           return { output: [{ type: "text", text: lines.join("\n") || "No workers yet." }] };
         },
       }),

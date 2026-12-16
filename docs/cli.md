@@ -20,30 +20,30 @@ To change ports, stop the Board, start it with `--port`, then update the URL in 
 
 Run `board open`. With one running Board you go straight in; with several you can choose. With none running you’ll see startup guidance. `board open <name>` goes directly to a running Board. Bare `board` prints the same help as `board --help` and does not open the viewer.
 
-The terminal is read-only. Select a room to see its conversation and workers. When there’s room on the header line, an opened transcript shows the session’s own model ID (without the provider) and thinking level next to its title, even after the Board’s defaults change. Follow the key hints at the bottom; they depend on the focused panel. Press `?` for every key, or `/` to jump to a room, task, page or worker. A mouse wheel or trackpad scrolls the pane under the pointer without changing keyboard focus or selection.
+The terminal is read-only. Select a room to see its conversation and workers. When there’s room on the header line, an opened transcript shows the session’s own model ID (without the provider) and thinking level next to its title, even after the Board’s defaults change. Follow the key hints at the bottom; they depend on the focused panel. Press `?` for every key. To move between sections, press `r`, `t`, `p` or `w`. To go to one thing by name, press `/`, type it and press Enter: `14` (or `#14`) for room #14, `t-6` for a task, `architecture/board` for a page (or just `board` when only one page has that name), or `engineer` for a worker. If nothing matches, the prompt says so. A page shows its path at the bottom right, which is what `/` takes. A mouse wheel or trackpad scrolls the pane under the pointer without changing keyboard focus or selection.
 
-The Rooms list shows each room’s cost, including its manager and workers; a working room shows how long its current continuous stretch of work has lasted instead of when it was last active, while idle and closed rooms keep the last-active age. Under a full-width divider, the footer shows open and closed counts on the left and totals for model tokens (including cached tokens) and cost on the right. If a room’s cost is unknown, both its row and the total show `$–`. In the sidebar, a working room shows how long its current continuous stretch of work has lasted and how many sessions are working; idle rooms show neither. As the sidebar narrows, the duration drops before the title is cut too short, while the count stays. Restarting the Board may restart the count for a mid-run room.
+The Rooms list shows each room’s cost, including its manager and workers; a working room shows how long its current continuous stretch of work has lasted instead of when it was last active, while idle and closed rooms keep the last-active age. Under a divider that meets the borders, the footer shows open and closed counts on the left and totals for model tokens (including cached tokens) and cost on the right. If a room’s cost is unknown, both its row and the total show `$–`. In the sidebar, a working room shows how long its current continuous stretch of work has lasted and how many sessions are working; idle rooms show neither. As the sidebar narrows, the duration drops before the title is cut too short, while the count stays. Restarting the Board may restart the count for a mid-run room.
 
-| Keys               | Action                                                            |
-| ------------------ | ----------------------------------------------------------------- |
-| ↑ / ↓ or `k` / `j` | Select or scroll                                                  |
-| →, Enter or `l`    | Open the selection                                                |
-| ←, Esc or `h`      | Go back or up a level                                             |
-| Tab / Shift+Tab    | Move to the next or previous pane                                 |
-| PageUp / PageDown  | Scroll the help key list                                          |
-| `[` / `]`          | Previous or next sibling detail                                   |
-| `-`                | Toggle the previous place                                         |
-| `r`                | Rooms; repeat to cycle open rooms                                 |
-| `t`                | Tasks; starts at the first populated status, then cycles statuses |
-| `p`                | Pages; repeat to cycle top-level pages                            |
-| `w`                | Workers; repeat to cycle workers                                  |
-| `s`                | Open the current room’s sandbox, or the Sandboxes list if none    |
-| `d`                | Open the current room’s changes                                   |
-| `a`                | Show or hide conversation activity                                |
-| `e`                | Expand or collapse changes                                        |
-| `/`                | Jump to a room number, task id, page path or worker name          |
-| `?`                | Show every key                                                    |
-| `q` or Ctrl+C      | Quit the viewer, leaving the Board running                        |
+| Keys               | Action                                                                                  |
+| ------------------ | --------------------------------------------------------------------------------------- |
+| ↑ / ↓ or `k` / `j` | Select or scroll                                                                        |
+| →, Enter or `l`    | Open the selection                                                                      |
+| ←, Esc or `h`      | Go back or up a level                                                                   |
+| Tab / Shift+Tab    | Move to the next or previous pane                                                       |
+| PageUp / PageDown  | Scroll the help key list                                                                |
+| `[` / `]`          | Previous or next sibling detail                                                         |
+| `-`                | Toggle the previous place                                                               |
+| `r`                | Rooms; repeat to cycle open rooms                                                       |
+| `t`                | Tasks; starts at the first populated status, then cycles statuses                       |
+| `p`                | Pages; repeat to cycle top-level pages                                                  |
+| `w`                | Workers; repeat to cycle workers                                                        |
+| `s`                | Open the current room’s sandbox, or the Sandboxes list if none                          |
+| `d`                | Open the current room’s changes                                                         |
+| `a`                | Show or hide conversation activity                                                      |
+| `e`                | Expand or collapse changes                                                              |
+| `/`                | Jump to a room (`14`), task (`t-6`), page (`architecture/board`) or worker (`engineer`) |
+| `?`                | Show every key                                                                          |
+| `q` or Ctrl+C      | Quit the viewer, leaving the Board running                                              |
 
 ## Manage the process
 

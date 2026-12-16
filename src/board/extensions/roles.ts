@@ -39,9 +39,10 @@ scope.
 
 Your lead's messages reach you between steps, never during a command, so
 a command that doesn't return cuts you off. Servers, watchers, a TUI or
-test harness left open, and anything waiting for input all hang. Give
-any command that might not end on its own a timeout, or make the script
-exit when it's done.
+test harness left open, and anything waiting for input all hang. Commands
+you run in bash stop after 10 minutes by default and keep their output;
+pass a longer timeout in seconds (such as timeout: 1800) for a longer
+limit, or make the script exit when it's done.
 
 When you review, judge the change against its brief, lead with what
 would hurt the outcome, and say which findings you'd leave.
