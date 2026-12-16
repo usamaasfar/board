@@ -30,6 +30,7 @@ The Rooms list shows each room’s cost, including its manager and workers. Unde
 | →, Enter or `l`    | Open the selection                                                |
 | ←, Esc or `h`      | Go back or up a level                                             |
 | Tab / Shift+Tab    | Move to the next or previous pane                                 |
+| PageUp / PageDown  | Scroll the help key list                                          |
 | `[` / `]`          | Previous or next sibling detail                                   |
 | `-`                | Toggle the previous place                                         |
 | `r`                | Rooms; repeat to cycle open rooms                                 |
