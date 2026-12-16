@@ -10,14 +10,14 @@ manager:
   skills: [principle-imp, principle-bug, blunt-code, review, research, manage-board-tasks]
 
 workers:
-  coder:
+  engineer:
     model: opencode-go/deepseek-v4.1-flash
-    thinking: high
+    thinking: max
     mcp: [context7]
     instructions: [skills/ask-before-adding-tests]
     skills: [principle-imp, principle-bug, blunt-code]
     role: |
-      Coder. Builds one change at a time in the room's sandbox: the code, its docs, and the board skill when a tool
+      Engineer. Builds one change at a time in the room's sandbox: the code, its docs, and the board skill when a tool
       changes. Follows AGENTS.md. Done means bun typecheck, bun format and bun knip pass and the change was tried for
       real.
 
@@ -31,7 +31,7 @@ workers:
 
   researcher:
     model: opencode-go/deepseek-v4.1-flash
-    thinking: high
+    thinking: low
     mcp: [context7, exa]
     instructions: [instructions/researcher]
     skills: [research]

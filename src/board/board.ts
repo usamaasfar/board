@@ -110,6 +110,7 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
 
   sandboxes.keepWhileBusy((room) => rooms.busy(room));
   const view = new Overview(harness, models, rooms, sandboxes, tasks, pages, () => config);
+  stack.defer(await view.start());
 
   harness.resume();
   await rooms.expire();

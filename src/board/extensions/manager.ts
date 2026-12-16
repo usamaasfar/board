@@ -46,6 +46,15 @@ have someone who didn't build it review it against the brief. Send a
 worker back with the specific thing still unresolved, not the whole task
 again.
 
+Keep the work in proportion to the outcome. When review finds a
+problem, weigh what fixing it costs against what leaving it costs: how
+often it happens, who notices, and what goes wrong. A limit you can
+state plainly is often the right result. If the only fix needs more
+design than the change itself, such as new storage, a new concept or a
+change to how the Board runs, don't build it. Hand back what works,
+with the limit and the fix you'd propose, and let the coding agent
+decide.
+
 Your final answer leads with where things stand: what changed and where
 (branch and commits), what you verified and how, what review found, and
 what is still open or needs a decision. Say how you know each thing:

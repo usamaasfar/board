@@ -36,6 +36,8 @@ function working(graph: TaskGraph): Set<ConversationId> {
  */
 export class Overview {
   private readonly reconfigurations = new Set<() => void>();
+  /** When each working room's current stretch began. */
+  private readonly workingSince = new Map<number, number>();
 
   constructor(
     private readonly harness: Harness,
@@ -46,6 +48,22 @@ export class Overview {
     private readonly pages: Pages,
     private readonly config: () => Config,
   ) {}
+
+  /**
+   * Follows the live tasks for the Board's lifetime, so each room's working stretch is known whether or not a terminal
+   * watches. Returns how to stop.
+   */
+  async start(): Promise<() => Promise<void>> {
+    const graph = await this.harness.watchTaskGraph(context);
+    await this.track(graph.value);
+    // A failed read leaves the stretches as they were; the next change reads again.
+    graph.start(async (call) => {
+      if (call.kind === "value") await this.track(call.value).catch(() => {});
+    });
+    return async () => {
+      await graph.stop();
+    };
+  }
 
   async board(graph?: TaskGraph): Promise<BoardView> {
     const { name, cwd, statuses, workers } = this.config();
@@ -94,12 +112,43 @@ export class Overview {
     for (const changed of this.reconfigurations) changed();
   }
 
+  /**
+   * A room's stretch starts when it goes from idle to working, at its earliest live task's start, or now; it holds
+   * while the room works and ends when it's idle. Kept in memory: a restart starts a working room's stretch again from
+   * its live tasks.
+   */
+  private async track(graph: TaskGraph): Promise<void> {
+    await Promise.all(
+      (await this.rooms.all()).map(async (room) => {
+        const conversations = new Set(await this.conversations(room));
+        const live = Object.values(graph.tasks).filter(
+          (task) => !task.background && conversations.has(task.conversationId),
+        );
+        if (!live.length) this.workingSince.delete(room.id);
+        if (!live.length || this.workingSince.has(room.id)) return;
+        const starts = await Promise.all(
+          live.map(async ({ id }) => (await this.harness.getTask(id, context))?.startedAt),
+        );
+        const known = starts.filter((start): start is number => start !== undefined);
+        this.workingSince.set(room.id, known.length ? Math.min(...known) : Date.now());
+      }),
+    );
+  }
+
+  /** A manager's and its workers' conversations. */
+  private async conversations(room: Awaited<ReturnType<typeof this.rooms.all>>[number]): Promise<ConversationId[]> {
+    const workers = await listWorkers(this.harness, room.conversationId, context);
+    return [room.conversationId, ...workers.map(({ conversationId }) => conversationId)];
+  }
+
   private async roomView(
     room: Awaited<ReturnType<typeof this.rooms.all>>[number],
     graph: TaskGraph,
     operations: string[],
   ): Promise<RoomView> {
     const sessions = await this.sessions(room, graph);
+    const workingNow = sessions.some((session) => session.working);
+    const workingSince = workingNow ? this.workingSince.get(room.id) : undefined;
     const costs = sessions.map((session) => session.cost);
     const sandbox = this.sandboxes.state(room.id);
     const closed = room.state !== "open";
@@ -109,7 +158,8 @@ export class Overview {
       createdAt: room.createdAt,
       activeAt: room.activeAt,
       ...(room.closedAt !== undefined && closed && { closedAt: room.closedAt }),
-      working: sessions.some((session) => session.working),
+      working: workingNow,
+      ...(workingSince !== undefined && { workingSince }),
       branch: this.sandboxes.branch(room.id),
       ...sandbox,
       ...(room.closedAt !== undefined &&

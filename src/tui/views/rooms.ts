@@ -40,8 +40,8 @@ const contextUse = ({ context }: SessionView) =>
   `context ${context === undefined ? "–" : `${Math.round(context * 100)}%`}`;
 
 /**
- * Every room: `#n title`, then status, when it was last used, and what it cost. Closed rooms are dim.
- * Design: numbers pad to the widest (`#1 ` vs `#12`), so titles line up; the number is dim.
+ * Every room: `#n title`, then status, the current working duration or when it was last used, and what it cost.
+ * Closed rooms are dim. Design: numbers pad to the widest (`#1 ` vs `#12`), so titles line up; the number is dim.
  */
 export function roomList(rooms: RoomView[], selected: number, focused: boolean): Column {
   const digits = Math.max(0, ...rooms.map((room) => String(room.id).length)) + 1;
@@ -58,10 +58,17 @@ export function roomList(rooms: RoomView[], selected: number, focused: boolean):
       const n = room.sessions.filter((session) => session.working).length;
       const status = room.closedAt ? "closed" : n ? String(n) : "";
       const cost = dollars(room.cost);
-      const timedCost = `${ago(room.activeAt).padStart(3)}  ${cost.padStart(costWidth)}`;
-      // Keep the room identifiable and its cost legible before adding status or age.
-      const factsWidth = width - id.length - "…  ".length;
-      const right = [`${status}  ${timedCost}`, timedCost].find((facts) => facts.length <= factsWidth) ?? cost;
+      const since = room.workingSince;
+      const when =
+        !room.closedAt && room.working && since !== undefined ? duration(Date.now() - since) : ago(room.activeAt);
+      const timedCost = `${when.padStart(3)}  ${cost.padStart(costWidth)}`;
+      // Keep the title identifiable and the cost legible before adding status or time.
+      const minTitle = Math.min(visibleWidth(title), 8);
+      const numberWidth = digits + 1;
+      const right =
+        [`${status}  ${timedCost}`, timedCost, cost].find(
+          (facts) => visibleWidth(facts) + 2 + numberWidth + minTitle <= width,
+        ) ?? cost;
       return spread(`${number}${title}`, theme.dim(right), width);
     },
     { foot: { render: (width) => roomTotals(rooms, width), flush: true } },
@@ -79,8 +86,10 @@ function roomTotals(rooms: RoomView[], width: number): string[] {
     : undefined;
   const counts = `${rooms.length - closed} open · ${closed} closed`;
   const usage = `${compactTokens.format(tokens).replace("K", "k")} tokens · ${dollars(cost)}`;
-  const left = counts.length + usage.length + 2 <= width ? counts : counts.replace(" · ", " ");
-  return [theme.line("─".repeat(Math.max(0, width))), spread(theme.dim(left), theme.dim(usage), width)];
+  // The frame gives a flush footer the full column width; keep the divider flush and the totals inside its margins.
+  const inner = Math.max(0, width - 2);
+  const left = counts.length + usage.length + 2 <= inner ? counts : counts.replace(" · ", " ");
+  return [theme.line("─".repeat(Math.max(0, width))), ` ${spread(theme.dim(left), theme.dim(usage), inner)} `];
 }
 
 export interface RoomDetail {
@@ -92,7 +101,7 @@ export interface RoomDetail {
   unavailable: boolean;
   scroll: Scroll;
   focused: boolean;
-  /** Whether finished runs show their activity in full (`t`). */
+  /** Whether finished runs show their activity in full (`a`). */
   expanded: boolean;
 }
 
