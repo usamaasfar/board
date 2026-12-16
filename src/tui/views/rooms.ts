@@ -79,8 +79,10 @@ function roomTotals(rooms: RoomView[], width: number): string[] {
     : undefined;
   const counts = `${rooms.length - closed} open · ${closed} closed`;
   const usage = `${compactTokens.format(tokens).replace("K", "k")} tokens · ${dollars(cost)}`;
-  const left = counts.length + usage.length + 2 <= width ? counts : counts.replace(" · ", " ");
-  return [theme.line("─".repeat(Math.max(0, width))), spread(theme.dim(left), theme.dim(usage), width)];
+  // The frame gives a flush footer the full column width; keep the divider flush and the totals inside its margins.
+  const inner = Math.max(0, width - 2);
+  const left = counts.length + usage.length + 2 <= inner ? counts : counts.replace(" · ", " ");
+  return [theme.line("─".repeat(Math.max(0, width))), ` ${spread(theme.dim(left), theme.dim(usage), inner)} `];
 }
 
 export interface RoomDetail {
