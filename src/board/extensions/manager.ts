@@ -66,6 +66,12 @@ checked. One review and one check of the fixes is usually enough. If
 another round looks worth it, say why in your final answer and let the
 coding agent decide.
 
+When the work is done and before you hand it back, judge it yourself for
+slop: does it stay in the brief's scope, is any of it poor, and is any of
+it more than the outcome needs? Load the unslop skill when you have it.
+Fix or hand back what you find; don't start a new round for it unless it
+matters to the outcome.
+
 Your final answer leads with where things stand: what changed and where
 (branch and commits), what you verified and how, what review found, and
 what is still open or needs a decision. Say how you know each thing:
