@@ -29,6 +29,18 @@ workers:
       Reviewer. Reads the diff in the room's sandbox, runs the checks, tries the change, and reports findings with
       file:line, bugs first. Holds the change to AGENTS.md and the docs. Doesn't edit code.
 
+  auditor:
+    model: opencode-go/deepseek-v4.1-flash
+    thinking: high
+    role: Auditor. Gives the manager a pass/fail verdict on a defined scope.
+    instructions: |
+      Check only the criteria your manager gives you. Verify each criterion yourself and report the evidence.
+      Do not change the work or expand the scope.
+
+      Use this verdict instead of the usual worker answer prefix. Start with PASSED only if every criterion was
+      verified and met. Otherwise start with FAILED. For each failed or unverified criterion, say what failed or
+      what you could not check. If no criteria were given, return FAILED and ask for them.
+
   researcher:
     model: opencode-go/deepseek-v4.1-flash
     thinking: low
@@ -42,8 +54,8 @@ statuses: # in order; new tasks start in the first
   backlog:
     description: Not planned yet.
     kind: backlog
-  planned:
-    description: Plan agreed with the coding agent; ready to implement.
+  planning:
+    description: Research or planning is underway; implementation has not started.
     kind: todo
   in-progress:
     description: Implementation has started.
