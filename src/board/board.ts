@@ -7,10 +7,11 @@ import type { Config, Worker } from "../config/schema.ts";
 import type { Auth } from "../integrations/auth.ts";
 import { checkModels, loadModels, refreshModels, splitModel } from "../integrations/models.ts";
 import type { Author } from "../shared/author.ts";
-import { skillProblem } from "../shared/pages.ts";
+import { invalidSkill, skillPath } from "../shared/pages.ts";
 import { openDatabase } from "./database.ts";
 import { createExtensions } from "./extensions/index.ts";
 import { McpServers, mcpExtensionName } from "./extensions/mcp.ts";
+import { missingPageWarnings } from "./extensions/roles.ts";
 import { openHarness } from "./harness.ts";
 import { Overview } from "./overview.ts";
 import { Pages } from "./pages.ts";
@@ -47,6 +48,12 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
   let config = initial;
   const tasks = new Tasks(db, () => config.statuses);
   const pages = new Pages(db);
+  const warnings = () =>
+    missingPageWarnings(
+      [config.manager, ...config.workers],
+      pages.list().map(({ path }) => path),
+    );
+  for (const warning of warnings()) console.warn(warning);
   let harness: Harness;
   let extensions = createExtensions(config.manager, config.workers, tasks, pages, () => harness);
 
@@ -127,11 +134,15 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
         throw new Error(`Status "${task.status}" still has tasks, such as ${task.id}. Move them first.`);
     }
 
-    // A skill a role lists must be a page with a description, as skills are.
+    // A skill a role lists must be valid when its page exists; a missing page is warned about instead.
+    const list = pages.list();
     for (const worker of [next.manager, ...next.workers]) {
       for (const skill of worker.skills) {
-        const problem = skillProblem(skill, pages.list());
-        if (problem) throw new Error(`${problem}.`);
+        const path = skillPath(skill);
+        const page = list.find((candidate) => candidate.path === path);
+        if (!page) continue;
+        const why = invalidSkill(page);
+        if (why) throw new Error(`${path} ${why}.`);
       }
     }
 
@@ -148,6 +159,7 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
     extensions = replaced;
     config = next;
     view.reconfigured();
+    for (const warning of warnings()) console.warn(warning);
   }
   let reloading: Promise<void> = Promise.resolve();
 
@@ -155,6 +167,8 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
   return {
     /** The settings currently applied to new rooms and sessions. */
     modelSettings: () => ({ manager: modelSetting(config.manager), workers: config.workers.map(modelSetting) }),
+    /** Configured pages that don't exist now, one warning for each affected participant. */
+    warnings,
     rooms,
     tasks,
     pages,

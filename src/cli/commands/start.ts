@@ -52,5 +52,6 @@ export default defineCommand({
     const running = await health(reg);
     console.log(`${reg.name} is running.\nMCP: ${mcpUrlOf(reg.port)}`);
     if (running?.author) console.log(`Commits: ${authorNote(running.author, tilde(running.cwd))}`);
+    for (const warning of running?.warnings ?? []) console.warn(warning);
   },
 });

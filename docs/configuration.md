@@ -60,7 +60,7 @@ Supply a `manager` and a `workers` mapping. Worker keys are role names the manag
 
 All participants can read every shared page; only your coding agent writes them. Unknown fields are errors.
 
-A string like `instructions: instructions/review` is literal text. Use `instructions: [instructions/review]` to read a page instead. Create the [pages](guides/4-pages.md) before referring to them.
+A string like `instructions: instructions/review` is literal text. Use `instructions: [instructions/review]` to read a page instead. Create the [pages](guides/4-pages.md) before referring to them. If a configured instruction or skill page doesn't exist, Board warns on start and reload with its path and the affected role, and names it in that participant's next request. Missing pages don't block start or reload; writing the page applies to the next request without a reload.
 
 ## External tools
 
