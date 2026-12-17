@@ -1,8 +1,10 @@
 /**
  * Builds a release of board for one platform: `dist/board-<platform>.tar.gz`, with `board` (this code and Bun in one
- * binary) and `runtime/`, microsandbox's native addon, `bin/msb` and `lib/libkrunfw`, as its platform package lays them
- * out, and `pi-env/`, the pi-env daemon that runs a room's tools inside its Linux VM. `bun scripts/build.ts [darwin-arm64|linux-x64|linux-arm64]`, this machine's by default. The version is
- * `package.json`'s: the release job sets it from the tag first.
+ * binary), `runtime/pi-env/` (the pi-env daemon that runs a room's tools inside its Linux VM) and `runtime-version`
+ * (the microsandbox version embedded in board); and `dist/runtime-<platform>.tar.gz`, microsandbox's native addon,
+ * `bin/msb` and `lib/libkrunfw`, as its platform package lays them out. The installer reuses a matching runtime
+ * instead of downloading it. `bun scripts/build.ts [darwin-arm64|linux-x64|linux-arm64]`, this machine's by default.
+ * The version is `package.json`'s: the release job sets it from the tag first.
  */
 import { cp, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -40,9 +42,13 @@ else {
   await rm(join(out, "runtime.tgz"));
 }
 
+const runtimeVersion = (await Bun.file(join(runtime, "package.json")).json()).version as string | undefined;
+if (runtimeVersion !== version) throw new Error(`${pkg}@${version} has version ${runtimeVersion}.`);
+
 // pi-env ships its daemons in its package; a compiled binary has no package, so the VM's goes beside it.
 const daemon = join("bin", target.daemon, "pi-env");
 await cp(join(root, "node_modules/@earendil-works/pi-env", daemon), join(runtime, "pi-env", daemon));
+await Bun.write(join(out, "runtime-version"), `${version}\n`);
 
 /**
  * Three places find files in `node_modules`, which a compiled binary has none of: microsandbox's SDK version, read
@@ -86,6 +92,10 @@ const result = await Bun.build({
 });
 if (!result.success) throw new AggregateError(result.logs, "Build failed.");
 
+const nodeFile = `microsandbox.${target.microsandbox}.node`;
 const archive = join(root, "dist", `board-${platform}.tar.gz`);
-await $`tar czf ${archive} -C ${out} board runtime`;
+await $`tar czf ${archive} -C ${out} board runtime/pi-env runtime-version`;
+const runtimeArchive = join(root, "dist", `runtime-${platform}.tar.gz`);
+await $`tar czf ${runtimeArchive} -C ${out} runtime/bin runtime/lib runtime/${nodeFile} runtime/package.json`;
 console.log(archive);
+console.log(runtimeArchive);

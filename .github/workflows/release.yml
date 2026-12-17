@@ -32,10 +32,44 @@ jobs:
           bun run build darwin-arm64
           bun run build linux-x64
           bun run build linux-arm64
+      # Check every split archive before it can be published, including pre-releases that skip smoke.
+      - name: Check archives
+        run: |
+          set -eu
+          for entry in \
+            "darwin-arm64:microsandbox.darwin-arm64.node" \
+            "linux-x64:microsandbox.linux-x64-gnu.node" \
+            "linux-arm64:microsandbox.linux-arm64-gnu.node"; do
+            platform=${entry%%:*}
+            node=${entry#*:}
+            dir=$(mktemp -d)
+            tar xzf "dist/board-$platform.tar.gz" -C "$dir"
+            test -x "$dir/board"
+            test -f "$dir/runtime-version"
+            # Board carries pi-env, not microsandbox's native runtime.
+            test ! -e "$dir/runtime/bin"
+            test ! -e "$dir/runtime/lib"
+            test ! -e "$dir/runtime/package.json"
+            test ! -e "$dir/runtime/$node"
+            found=""
+            for daemon in "$dir"/runtime/pi-env/bin/pi-env-linux-*/pi-env; do
+              test -x "$daemon" && found=1
+            done
+            test -n "$found"
+            tar xzf "dist/runtime-$platform.tar.gz" -C "$dir"
+            test -f "$dir/runtime/package.json"
+            test "$(cat "$dir/runtime-version")" = "$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$dir/runtime/package.json" | head -n 1)"
+            test -x "$dir/runtime/bin/msb"
+            test -f "$dir/runtime/$node"
+            ls "$dir"/runtime/lib/libkrunfw* >/dev/null
+            rm -rf "$dir"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: builds
-          path: dist/board-*.tar.gz
+          path: |
+            dist/board-*.tar.gz
+            dist/runtime-*.tar.gz
           if-no-files-found: error
 
   smoke:
@@ -56,7 +90,10 @@ jobs:
           name: builds
           path: dist
       - name: Unpack
-        run: mkdir build && tar xzf "dist/board-${{ matrix.platform }}.tar.gz" -C build
+        run: |
+          mkdir build
+          tar xzf "dist/board-${{ matrix.platform }}.tar.gz" -C build
+          tar xzf "dist/runtime-${{ matrix.platform }}.tar.gz" -C build
       - run: scripts/smoke.sh build
 
   publish:
@@ -76,11 +113,11 @@ jobs:
           path: dist
       - name: Checksums
         working-directory: dist
-        run: sha256sum board-*.tar.gz > checksums.txt
+        run: sha256sum board-*.tar.gz runtime-*.tar.gz > checksums.txt
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           flags=$([ "${GITHUB_REF_NAME#*-}" != "$GITHUB_REF_NAME" ] && echo --prerelease || true)
-          gh release create "$GITHUB_REF_NAME" dist/board-*.tar.gz dist/checksums.txt --generate-notes --verify-tag $flags
+          gh release create "$GITHUB_REF_NAME" dist/board-*.tar.gz dist/runtime-*.tar.gz dist/checksums.txt --generate-notes --verify-tag $flags
