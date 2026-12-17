@@ -14,11 +14,11 @@ Start with `board version`, `git --version`, and `board status`. Note the Board 
 
 The skill by itself doesn’t connect a client. Verify that the process is running and compare the configured URL, including `/mcp`, with `board status`. Refresh tool discovery. A client on a different machine or in a container may not share the same loopback address. See [connection setup](setup.md#7-connect).
 
-## The first sandbox doesn’t work
+## A sandbox doesn’t start
 
 Confirm that virtualization is available to this user. Linux needs access to KVM; WSL2 needs nested virtualization. Check the image supports the host platform and includes Git or installs it during setup.
 
-For a setup failure, inspect the command output. Check that required lockfiles are committed and that setup doesn’t depend on files or credentials available only in your checkout. Correct the [configuration](configuration.md), reload, and retry. Setup is not rerun for an already initialized clone.
+If startup fails, the room stays open and calls no model: `view` and `room_read` show `sandbox failed` with the error. For a setup failure, inspect that output. Check that required lockfiles are committed and that setup doesn’t depend on files or credentials available only in your checkout. Correct the [configuration](configuration.md), run `board reload <name>`, then send the room a normal message to retry. Startup isn’t retried automatically, and setup is not rerun for an already initialized clone.
 
 ## A room looks stuck
 

@@ -28,6 +28,6 @@ export async function shareSandbox(tx: Tx, from: ConversationId, to: Conversatio
 export function sandboxEnv(sandboxes: Sandboxes): NonNullable<HarnessOptions["env"]> {
   return async ({ conversationId, read }, context): Promise<ExecutionEnv | undefined> => {
     const room = (await read.snapshot(SandboxDoc, conversationId, context))?.room;
-    return room === undefined ? undefined : sandboxes.env(room);
+    return room === undefined ? undefined : sandboxes.env(room, context.abortSignal);
   };
 }

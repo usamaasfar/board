@@ -4,7 +4,9 @@ Each room works in its own sandbox: a clone of your repository on its own branch
 
 Your checkout stays as you left it, and rooms can't step on each other. Models, credentials and pages stay outside the VM, in the Board.
 
-The VM starts when the room needs it and stops after five idle minutes. The clone stays.
+The room brings its sandbox up before its manager starts work: when it gets its first message, and when a later message wakes it after the VM stopped. Creating a room and sending a message return before the VM is ready. If startup fails, no model request runs and no tool runs: the room stays open, `view` and `room_read` show `sandbox failed` with the error, and nothing retries automatically. Fix the cause, reload the Board's configuration, and send a normal message to try again.
+
+The VM stops after five idle minutes and when the room closes. The clone stays.
 
 ## Review the work
 

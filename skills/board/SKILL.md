@@ -35,6 +35,8 @@ room_create({
 
 An acknowledgement means the room received the assignment, not that the work succeeded. Tell the developer what's underway and continue useful work. Don't hold the conversation open in a polling loop.
 
+Board brings a room's sandbox up before its manager starts work; `room_create` and `room_send` return without waiting for the VM. If sandbox startup fails, no model request runs and nothing retries automatically. `view` and `room_read` show `sandbox failed` with the error. Tell the developer what failed, fix the configuration if asked, reload the Board, then send the room a normal message to retry. Messages sent while the sandbox is starting wait and are delivered once it's ready.
+
 ## Read the result before deciding what to do
 
 Use the least detail that answers your question. These examples assume room 3; use the identifiers Board returns, including worker ids from `room_read`.
@@ -46,7 +48,7 @@ Use the least detail that answers your question. These examples assume room 3; u
 | What came before that?                               | `room_read({ room: 3, limit: 6, page: "<cursor>" })`  |
 | What did a worker conclude?                          | `room_read({ room: 3, worker: "1-coder", limit: 6 })` |
 
-A default read shows the room's starting commit, its activity and the manager's latest final answer. A room is working while its manager or any of its workers is. An earlier answer may predate the latest request. Check the room's activity and whether the answer asks for a decision before calling work complete.
+A default read shows the room's starting commit, its activity, its sandbox state and the manager's latest final answer. A room is working while its manager or any of its workers is; a room whose sandbox is starting or failed is not working yet. If the sandbox failed, report the error and what needs fixing. An earlier answer may predate the latest request. Check the room's activity and whether the answer asks for a decision before calling work complete.
 
 Passing `worker`, `page` or `limit` switches to history, newest first. Even `limit: 1` can return your own message instead of the manager's answer. When there's more, the read ends with `Earlier: page <cursor>`; pass that cursor as `page` to go further back.
 

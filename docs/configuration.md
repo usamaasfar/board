@@ -109,6 +109,8 @@ Run `board reload acme`. Sign in to new providers or services first. A failed re
 | Removed worker definition                      | No new sessions; existing ones keep running      |
 | Sandbox settings                               | Next VM; an existing clone does not rerun setup  |
 
+If a room's sandbox failed to start, fix the configuration, reload, then send the room a normal message to retry; Board does not retry automatically.
+
 Reload does not change the model IDs of existing sessions. If a provider removes a model from your account, sessions that still use it may no longer be able to run.
 
 `name` and `cwd` cannot change through reload. Neither can who rooms commit as: Board reads your Git `user.name` and `user.email` when it starts, so run `board restart` after changing them. Treat a new name as a different Board, not a way to migrate history. Avoid pointing an existing Board at an unrelated repository.

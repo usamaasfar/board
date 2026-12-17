@@ -32,7 +32,7 @@ Dependencies point down: the runtime never imports the server, MCP, CLI or termi
 ## From a brief to an answer
 
 1. [MCP](../src/mcp/) validates a call and presents its result. It calls the runtime’s capabilities rather than implementing a second set.
-2. [Rooms](../src/board/rooms/rooms.ts) records the room and starts its manager’s durable conversation. The call acknowledges the brief without holding the connection for the model’s answer.
+2. [Rooms](../src/board/rooms/rooms.ts) records the room and starts its manager’s durable conversation. The call acknowledges the brief without holding the connection for sandbox startup or the model’s answer. The room brings its sandbox up before its manager starts work; a startup failure is recorded on the room for `view` and `room_read`, and a later message retries it.
 3. The manager briefs a worker through its [tools](../src/board/extensions/manager.ts). A worker is its own conversation and shares the room’s sandbox. A background [reporter](../src/board/rooms/reporter.ts) delivers the worker’s final answer to the manager once, even across a restart. Workers don’t call the public MCP endpoint.
 4. [History](../src/board/rooms/history.ts) separates final answers from partial output and tool activity, and pages newest first. A new client can read the latest answer without replaying the conversation.
 

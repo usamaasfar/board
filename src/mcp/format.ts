@@ -12,9 +12,13 @@ function ago(time: number): string {
   return `${Math.floor(seconds / 86400)}d ago`;
 }
 
-/** `#3  Cold start  (open, idle)` */
-export const roomLine = ({ id, title, state, activity }: Room) =>
-  `#${id}  ${title}  (${state === "open" ? `open, ${activity}` : state})`;
+/** `#3  Cold start  (open, idle)  sandbox idle`, or the sandbox's failure with its error. */
+export const roomLine = ({ id, title, state, activity, sandbox, sandboxError }: Room) => {
+  const status = state === "open" ? `open, ${activity}` : state;
+  const failure = sandboxError?.replace(/\s+/g, " ").trim();
+  const note = sandbox === "failed" ? `  sandbox failed${failure ? `: ${failure}` : ""}` : `  sandbox ${sandbox}`;
+  return `#${id}  ${title}  (${status})${note}`;
+};
 
 export const roomLines = (rooms: Room[]) =>
   rooms
