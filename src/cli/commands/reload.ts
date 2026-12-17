@@ -8,8 +8,9 @@ export default defineCommand({
   run: ({ args }) =>
     each(args.name, args.all === true, async (reg) => {
       if (!(await health(reg))) throw new Error("isn't running: board start applies its board.yaml.");
-      const { ok, error } = await post(reg, "/board/reload");
+      const { ok, error, warnings = [] } = await post(reg, "/board/reload");
       if (!ok) throw new Error(`kept its configuration: ${error}`);
+      for (const warning of warnings) console.warn(warning);
       return `${reg.name} reloaded.`;
     }),
 });

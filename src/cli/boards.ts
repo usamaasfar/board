@@ -62,8 +62,11 @@ export async function health(reg: Registration): Promise<Health | undefined> {
   return found.name === reg.name ? found : undefined;
 }
 
-export async function post(reg: Registration, path: string): Promise<{ ok: boolean; error?: string }> {
-  return (await call(reg, "POST", path)).json() as Promise<{ ok: boolean; error?: string }>;
+export async function post(
+  reg: Registration,
+  path: string,
+): Promise<{ ok: boolean; error?: string; warnings?: string[] }> {
+  return (await call(reg, "POST", path)).json() as Promise<{ ok: boolean; error?: string; warnings?: string[] }>;
 }
 
 /** Runs `action` on the Board `name` names, or the only one, or with `all` every registered Board; prints each result. */

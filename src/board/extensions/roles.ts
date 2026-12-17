@@ -1,11 +1,34 @@
 import { defineExtension, section } from "@earendil-works/pi-durable";
 import type { Worker } from "../../config/schema.ts";
+import { skillPath } from "../../shared/pages.ts";
 import type { Pages } from "../pages.ts";
 import { roleExtensionName } from "../rooms/sessions.ts";
 
+/** Configured page paths a participant names: instructions in order, then skills, without duplicates. */
+function configuredPages(participant: Worker): string[] {
+  const instructions = Array.isArray(participant.instructions) ? participant.instructions : [];
+  return [...new Set([...instructions, ...participant.skills.map(skillPath)])];
+}
+
+/** Configured pages this participant names that aren't in `paths` yet. */
+function missingPages(participant: Worker, paths: readonly string[]): string[] {
+  const existing = new Set(paths);
+  return configuredPages(participant).filter((path) => !existing.has(path));
+}
+
+/** One warning for each participant whose configured pages don't exist yet: its role, and the missing paths. */
+export function missingPageWarnings(participants: readonly Worker[], paths: readonly string[]): string[] {
+  return participants.flatMap((participant) => {
+    const missing = missingPages(participant, paths);
+    if (!missing.length) return [];
+    const label = missing.length === 1 ? "page" : "pages";
+    return [`${participant.name}: missing configured ${label} ${missing.join(", ")}`];
+  });
+}
+
 /**
  * What a participant's `board.yaml` adds to its prompt: its instructions, each page read again on every request so
- * its latest text applies, and the skills it can load.
+ * its latest text applies, the skills it can load, and a note for configured pages that don't exist yet.
  */
 export function briefing(participant: Worker, pages: Pages): string[] {
   const { instructions, skills } = participant;
@@ -13,10 +36,14 @@ export function briefing(participant: Worker, pages: Pages): string[] {
   const written = Array.isArray(instructions)
     ? instructions.filter((path) => paths.includes(path)).map((path) => pages.read(path).content)
     : [instructions];
-  const loadable = skills.map((name) => `skills/${name}`).filter((path) => paths.includes(path));
-  return [...written, loadable.length > 0 ? `Skills you can load with page_read: ${loadable.join(", ")}.` : ""].filter(
-    Boolean,
-  );
+  const loadable = skills.map(skillPath).filter((path) => paths.includes(path));
+  const missing = missingPages(participant, paths);
+  const note = missing.length > 0 ? `Missing configured pages: ${missing.join(", ")}.` : "";
+  return [
+    ...written,
+    loadable.length > 0 ? `Skills you can load with page_read: ${loadable.join(", ")}.` : "",
+    note,
+  ].filter(Boolean);
 }
 
 /** What every worker is, whatever its role: how it works for its manager and reports back. */

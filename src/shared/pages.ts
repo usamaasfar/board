@@ -64,19 +64,7 @@ function field(yaml: string, key: string): string | undefined {
 }
 
 /** `react`: `skills/react`. */
-const skillPath = (name: string) => `${SKILLS}/${name}`;
-
-/**
- * Why the page for the skill `name` isn't one, as the Agent Skills format has it (agentskills.io, as Pi loads
- * `SKILL.md`): it must exist, and its frontmatter must have a `description`, the text that says when to load it. A
- * `name` there must match. Undefined when it's a skill.
- */
-export function skillProblem(name: string, pages: PageView[]): string | undefined {
-  const page = pages.find((p) => p.path === skillPath(name));
-  if (!page) return `${skillPath(name)} doesn't exist`;
-  const why = invalidSkill(page);
-  return why && `${skillPath(name)} ${why}`;
-}
+export const skillPath = (name: string) => `${SKILLS}/${name}`;
 
 /** Why a skill's page isn't a valid skill: `has no description in its frontmatter`; undefined when it is. */
 export function invalidSkill(page: PageView): string | undefined {

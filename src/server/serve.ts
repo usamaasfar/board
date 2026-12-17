@@ -26,6 +26,7 @@ export type Health = {
   ready: boolean;
   author?: Author;
   settings?: ReturnType<Board["modelSettings"]>;
+  warnings?: string[];
 };
 
 /**
@@ -72,7 +73,7 @@ export async function serve(path: string, port: number): Promise<void> {
     pid: process.pid,
     port,
     ready: !!board,
-    ...(board && { author: board.author, settings: board.modelSettings() }),
+    ...(board && { author: board.author, settings: board.modelSettings(), warnings: board.warnings() }),
   });
 
   const http = Bun.serve({
@@ -113,7 +114,7 @@ export async function serve(path: string, port: number): Promise<void> {
           if (!board || stopping) return new Response("The Board isn't ready.", { status: 503 });
           try {
             await board.reload(await loadConfig(config.file));
-            return Response.json({ ok: true });
+            return Response.json({ ok: true, warnings: board.warnings() });
           } catch (error) {
             return Response.json({ ok: false, error: error instanceof Error ? error.message : String(error) });
           }
