@@ -157,6 +157,7 @@ export class Overview {
       createdAt: room.createdAt,
       activeAt: room.activeAt,
       ...(room.closedAt !== undefined && closed && { closedAt: room.closedAt }),
+      ...(room.state === "expired" && { expired: true }),
       working: workingNow,
       ...(workingSince !== undefined && { workingSince }),
       branch: this.sandboxes.branch(room.id),

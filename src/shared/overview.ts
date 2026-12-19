@@ -46,6 +46,8 @@ export type RoomView = {
   sandbox: SandboxStatus;
   /** When a closed room's sandbox is removed, and the room can't open again; absent while it's open. */
   removeAt?: number;
+  /** True once the room is over and its sandbox has been removed; absent while the room can still open. */
+  expired?: boolean;
   /** Git transfers and cleanup under way: `pull main`, `close`. */
   operations: string[];
   /** The manager first, then the sessions by number. */
