@@ -34,4 +34,6 @@ Rooms and tasks are independent. A brief mentions a task's id when the room work
 
 Closing your terminal or chat doesn't affect running work. Stopping the Board pauses it until the next start.
 
+A room brings its sandbox up before its manager starts work. If startup fails, the room stays open and reports the error in `view` and `room_read`; a later normal message retries after you fix the cause and reload.
+
 A room is **open** or **closed**, and **working** or **idle**: working while its manager or any worker is. Idle isn't done: read the manager's latest answer.

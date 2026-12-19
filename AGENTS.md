@@ -191,6 +191,17 @@ Each room gets an isolated clone on its own branch,
 `board/<board>/room-<n>`, recorded with the room, and a microVM
 configured by `board.yaml`.
 
+When a room starts work, its sandbox comes up before its manager
+starts: for the first message and for a later message that wakes an
+idle room. Room creation and messaging stay asynchronous. If startup
+fails, no model request runs and no tool runs; the actual sandbox error
+is recorded once on the room and shown by `view` and `room_read`. The
+room stays open and readable, with no automatic retry or push
+notification: after fixing the cause and reloading, a normal message
+retries it. Messages waiting for startup keep their steer or follow-up
+mode, and stopping or closing the room withdraws them and cancels the
+startup.
+
 Coding tools run in the VM. Models, MCP, pages, and credentials
 stay in the server.
 

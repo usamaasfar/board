@@ -13,7 +13,7 @@ export function roomTools(server: McpServer, answer: Answer) {
     "room_create",
     {
       description:
-        "Open a room at the current commit of the local default branch and brief its manager. Use sandbox_import to bring in another branch. The title defaults to the message's first line.",
+        "Open a room at the current commit of the local default branch and brief its manager. The room brings its sandbox up before its manager starts. Use sandbox_import to bring in another branch. The title defaults to the message's first line.",
       inputSchema: z.object({ message: z.string().min(1), title: z.string().min(1).max(80).optional() }),
     },
     ({ message, title }) =>
@@ -26,7 +26,7 @@ export function roomTools(server: McpServer, answer: Answer) {
     "room_read",
     {
       description:
-        "A room now, its starting commit, and its manager's latest final answer. With worker, page or limit, an exchange instead, newest first; each page names the next. worker reads one of its workers, like 2-coder.",
+        "A room now, its sandbox, its starting commit, and its manager's latest final answer. A failed sandbox shows its error. With worker, page or limit, an exchange instead, newest first; each page names the next. worker reads one of its workers, like 2-coder.",
       inputSchema: z.object({
         room,
         worker: z.string().optional(),
@@ -51,7 +51,7 @@ export function roomTools(server: McpServer, answer: Answer) {
     "room_send",
     {
       description:
-        "Message a room's manager. It steers a run in progress, or starts one, and reopens a closed room. With followUp, it waits for the current answer first.",
+        "Message a room's manager. It steers a run in progress, or starts one, and reopens a closed room. A message that starts work waits for the sandbox to come up first. With followUp, it waits for the current answer first.",
       inputSchema: z.object({ room, message: z.string().min(1), followUp: z.boolean().optional() }),
     },
     ({ room: id, message, followUp }) =>

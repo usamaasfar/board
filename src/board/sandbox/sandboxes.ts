@@ -16,6 +16,26 @@ const IDLE = 5 * 60_000;
 /** A room's work is reported once its tools have been quiet this long. */
 const QUIET = 1500;
 
+/** `promise`, or a rejection on `signal`'s abort; the promise's own result or error is still handled. */
+function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason instanceof Error ? signal.reason : new Error("Aborted."));
+    signal.addEventListener("abort", abort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", abort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", abort);
+        reject(error);
+      },
+    );
+  });
+}
+
 /** What the overview shows of a room's sandbox: its VM, and its work as last reported. */
 export type SandboxState = { sandbox: "running" | "idle" | "none"; diff?: Diff };
 
@@ -49,7 +69,15 @@ export class Sandboxes {
   ) {}
 
   /** The room's execution environment: starts its VM, and clones the repository into it the first time. */
-  async env(room: number): Promise<ExecutionEnv> {
+  async env(room: number, signal?: AbortSignal): Promise<ExecutionEnv> {
+    return this.start(room, signal);
+  }
+
+  /**
+   * Brings the room's sandbox up and resolves when it's ready. With `signal`, stops waiting when the caller is aborted;
+   * the VM work itself finishes, and the next call joins it.
+   */
+  async start(room: number, signal?: AbortSignal): Promise<ExecutionEnv> {
     let connection = this.connections.get(room);
     if (!connection) {
       connection = this.connect(room);
@@ -57,8 +85,8 @@ export class Sandboxes {
       connection.catch(() => this.connections.delete(room));
     }
     this.restartIdle(room);
-    const { env } = await connection;
-    this.scheduleReport(room);
+    const { env } = await untilAborted(connection, signal);
+    if (this.up.has(room)) this.scheduleReport(room);
     return env;
   }
 
@@ -233,6 +261,7 @@ export class Sandboxes {
 
   private scheduleReport(room: number): void {
     clearTimeout(this.reporting.get(room));
+    if (!this.up.has(room)) return;
     this.reporting.set(
       room,
       setTimeout(() => void this.report(room), QUIET),

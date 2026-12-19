@@ -15,7 +15,7 @@ import type { Config } from "../config/schema.ts";
 import type { BoardView, RoomView, SessionKey, SessionView } from "../shared/overview.ts";
 import { observe, taskGraph } from "./observation.ts";
 import type { Pages } from "./pages.ts";
-import { type createRooms, EXPIRES_AFTER } from "./rooms/rooms.ts";
+import { type createRooms, EXPIRES_AFTER, sandboxStatus } from "./rooms/rooms.ts";
 import { activity, listWorkers } from "./rooms/sessions.ts";
 import type { Sandboxes } from "./sandbox/sandboxes.ts";
 import type { Tasks } from "./tasks.ts";
@@ -148,7 +148,11 @@ export class Overview {
     const workingNow = sessions.some((session) => session.working);
     const workingSince = workingNow ? this.workingSince.get(room.id) : undefined;
     const costs = sessions.map((session) => session.cost);
-    const sandbox = this.sandboxes.state(room.id);
+    const physical = this.sandboxes.state(room.id);
+    const sandbox = {
+      sandbox: sandboxStatus(room, physical.sandbox),
+      ...(physical.diff && { diff: physical.diff }),
+    };
     const closed = room.state !== "open";
     return {
       id: room.id,

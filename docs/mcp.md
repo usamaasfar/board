@@ -6,25 +6,25 @@ The signatures below show fields of **one JSON object**. A question mark marks a
 
 ## Catch up
 
-`view()` shows the rooms with their activity and workers, the tasks, and the pages. Start here.
+`view()` shows the rooms with their activity, sandbox state and workers, the tasks, and the pages. Start here.
 
 ## Rooms
 
 Room ids are numbers: `3` for `#3`. Titles are at most 80 characters.
 
-| Tool                                      | Result                                                                                                         |
-| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `room_create(message, title?)`            | Opens a room and briefs its manager. The title defaults to the message's first line.                           |
-| `room_read(room, worker?, page?, limit?)` | The room now, its starting commit, and the manager's latest final answer. See below for history.               |
-| `room_send(room, message, followUp?)`     | Steers the manager's run, or starts one. Reopens a closed room. `followUp: true` waits for the current answer. |
-| `room_rename(room, title)`                | Changes the title. Its identity, history and branch stay.                                                      |
-| `room_stop(room)`                         | Stops the manager's run and all its workers. The room stays open.                                              |
-| `room_close(room)`                        | Stops the room's work and its VM. Writes nothing to your repository. It stays readable.                        |
-| `room_reopen(room)`                       | Reopens a closed room without sending anything.                                                                |
+| Tool                                      | Result                                                                                                                                         |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `room_create(message, title?)`            | Opens a room and briefs its manager. The title defaults to the message's first line; the sandbox starts first.                                 |
+| `room_read(room, worker?, page?, limit?)` | The room now, its sandbox, starting commit, and the manager's latest final answer. See below for history.                                      |
+| `room_send(room, message, followUp?)`     | Steers the manager's run, or starts one (waiting for the sandbox first). Reopens a closed room. `followUp: true` waits for the current answer. |
+| `room_rename(room, title)`                | Changes the title. Its identity, history and branch stay.                                                                                      |
+| `room_stop(room)`                         | Stops the manager's run and all its workers. The room stays open.                                                                              |
+| `room_close(room)`                        | Stops the room's work and its VM. Writes nothing to your repository. It stays readable.                                                        |
+| `room_reopen(room)`                       | Reopens a closed room without sending anything.                                                                                                |
 
 A new room starts from the current commit of the local default branch, whatever is checked out: the branch `origin/HEAD` names, or else `main`, then `master`. Board doesn't fetch. Use `sandbox_import` to bring in another branch.
 
-Creating and sending return once the room has the message, not when the manager answers.
+Creating and sending return once the room has the message, not when the sandbox is ready or the manager answers. When a room starts work, its sandbox comes up first; the manager starts only once it's ready. If startup fails, no model request runs: the room stays open and readable, `view` and `room_read` show `sandbox failed` with the error, and nothing retries automatically. Fix the cause, reload the Board's configuration, and send a normal message to try again. Messages sent while the sandbox is starting are kept and delivered once it's ready, in order.
 
 A closed room can be reopened for 32 days after its last close. After that its sandbox is removed and it can't open again; its history stays readable.
 

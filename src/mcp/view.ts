@@ -7,7 +7,8 @@ export function viewTool(server: McpServer, answer: Answer) {
   server.registerTool(
     "view",
     {
-      description: "What is on the Board now: its rooms and their workers, its tasks, and its pages. Start here.",
+      description:
+        "What is on the Board now: its rooms with their sandbox state and workers, its tasks, and its pages. Start here.",
       inputSchema: z.object({}),
     },
     () =>

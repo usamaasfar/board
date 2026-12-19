@@ -25,6 +25,9 @@ export type SessionView = {
   cost?: number;
 };
 
+/** A room's sandbox now: starting, failed, running, idle (clone only), or none (no clone). */
+export type SandboxStatus = "starting" | "failed" | "running" | "idle" | "none";
+
 /** A room now. */
 export type RoomView = {
   id: number;
@@ -40,8 +43,8 @@ export type RoomView = {
   workingSince?: number;
   /** Its work's branch: `board/<board>/room-<n>`. */
   branch: string;
-  /** `running` while its VM runs, `idle` with only its clone, `none` without a clone. */
-  sandbox: "running" | "idle" | "none";
+  /** Its VM's state: `starting` before it's ready, `failed` if startup failed, `running`, `idle` with only its clone, `none` without a clone. */
+  sandbox: SandboxStatus;
   /** When a closed room's sandbox is removed, and the room can't open again; absent while it's open. */
   removeAt?: number;
   /**

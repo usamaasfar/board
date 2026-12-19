@@ -275,9 +275,13 @@ export class App implements Component {
 
   start(): void {
     void this.connection.open();
-    // Spinners turn only while something is busy.
+    // Spinners turn and a starting sandbox dot blinks only while something is busy.
     this.ticker = setInterval(() => {
-      if (!this.connection.disconnected && this.board?.rooms.some((room) => room.working)) this.tui.requestRender();
+      if (
+        !this.connection.disconnected &&
+        this.board?.rooms.some((room) => room.working || room.sandbox === "starting")
+      )
+        this.tui.requestRender();
     }, SPINNER_INTERVAL_MS);
   }
 

@@ -1,5 +1,35 @@
-import type { InputSubmissionDraft, SubmissionNotify } from "@earendil-works/pi-durable";
+import {
+  type ConversationId,
+  defineDoc,
+  type InputSubmissionDraft,
+  type SubmissionNotify,
+  type Tx,
+} from "@earendil-works/pi-durable";
 import { MessageEntry } from "../../shared/transcript.ts";
+
+/** A message waiting for the room's sandbox to be ready before it reaches the manager. */
+export type PendingInput = {
+  requestId: string;
+  from: string;
+  text: string;
+  whenBusy: "steer" | "followUp";
+};
+
+/** Inputs waiting for the room's next sandbox start attempt, per manager conversation. */
+export const PendingInputs = defineDoc<{ items: PendingInput[] }>({
+  kind: "board.inputs",
+  version: 1,
+  scope: "conversation",
+  history: "latest",
+  fork: "initial",
+  initial: () => ({ items: [] }),
+  checkpointWhen: (_value, _ops, { deltasSinceBase }) => deltasSinceBase >= 100,
+});
+
+/** Stops withdraw the room's pending inputs, as they withdraw inputs already queued in the conversation. */
+export async function clearPendingInputs(tx: Tx, conversationId: ConversationId): Promise<void> {
+  (await tx.doc(PendingInputs, conversationId)).items = [];
+}
 
 /**
  * `from`'s input, recorded as a `board.message` beside the model's user message, so readers know who sent it:
