@@ -213,8 +213,8 @@ Moving work between the repository and a sandbox is explicit, and
 nothing else writes to the repository:
 `sandbox_import` merges a repository branch into the room,
 `sandbox_export` puts the room's work on a repository branch. Each is
-a durable task that reports in the room's history. Reading a room
-never starts its VM or changes Git state.
+a durable task that reports in the room's history. Reading a room's
+transcript or the overview never starts its VM or changes Git state.
 
 A clone is the VM's, its Git configuration included, so the host
 never runs Git in it and never reads its files: Git that reads or
@@ -235,8 +235,9 @@ after the idle timeout. An expired room's sandbox is never recreated.
 
 The TUI follows one Board over two private streams: an overview of
 rooms, sessions, tasks and pages, and the one thing selected (a
-transcript, a page, or a file in a sandbox). Closing it stops only
-the observation.
+transcript, a page, or files or changes in a sandbox). Sandbox reads
+run directly in the room's VM when opened or refreshed. Closing it
+stops only the observation.
 
 ## Where things live
 
