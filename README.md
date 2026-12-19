@@ -1,10 +1,8 @@
-<p align="center"><img src="docs/assets/board.svg" alt="" width="80" height="80"></p>
-
-<h1 align="center">Board</h1>
+<h1 align="center"><img src="docs/assets/board-header.png" alt="Board — Run many coding agents. Talk to one."></h1>
 
 <p align="center">Your own workspace for running many coding agents at once.</p>
 
-![Board's terminal showing rooms, tasks and workers](docs/assets/dashboard-preview.png)
+![Pixel-art view of Board at work](docs/assets/dashboard-preview.png)
 
 Board runs on your machine, beside your repository. You keep working with your usual coding agent. When there's work to hand off, it opens a **room**, and that room carries on by itself: a manager plans the work and runs workers in an isolated copy of your repository.
 
