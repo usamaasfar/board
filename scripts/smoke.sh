@@ -1,9 +1,102 @@
 #!/bin/sh
 # Runs a built board as a user would, before it is published: `scripts/smoke.sh <dir with the board binary>`.
 # Starts a Board on a scratch repository, lists its MCP tools, and stops it. No model is called, and no VM starts.
+#
+# `scripts/smoke.sh --vm <dir>` is the opt-in real-VM release smoke for Apple silicon macOS or Linux with KVM.
+# It uses the extracted or installed release directory and its runtime/ (not Bun source), a scratch repository,
+# Board home and microsandbox home, and scripts/smoke-vm.py's loopback Azure Responses fake (no model credentials).
+# It needs git and Python 3.8+. The default path stays no-VM.
 set -eu
 
-board=$(cd "$1" && pwd)/board
+usage() {
+  echo "Usage: $0 <dir with the board binary>" >&2
+  echo "       $0 --vm <dir with the board binary>" >&2
+}
+
+fail() {
+  printf 'smoke: %s\n' "$*" >&2
+  exit 1
+}
+
+mode=default
+dir=
+case $# in
+  1)
+    dir=$1
+    ;;
+  2)
+    if [ "$1" = "--vm" ]; then
+      mode=vm
+      dir=$2
+    else
+      usage
+      exit 2
+    fi
+    ;;
+  *) usage; exit 2 ;;
+esac
+
+[ -d "$dir" ] || fail "No directory $dir."
+artifact=$(cd "$dir" && pwd)
+board=$artifact/board
+
+if [ "$mode" = vm ]; then
+  [ -x "$board" ] || fail "No executable board in $artifact. Pass an unpacked or installed release directory."
+  [ -d "$artifact/runtime" ] || fail "No runtime/ beside $board. Pass a release artifact, not a source checkout."
+  [ -x "$artifact/runtime/bin/msb" ] || fail "Release artifact is missing runtime/bin/msb."
+  ls "$artifact"/runtime/microsandbox.*.node >/dev/null 2>&1 ||
+    fail "Release artifact is missing runtime/microsandbox.*.node."
+  ls "$artifact"/runtime/lib/libkrunfw* >/dev/null 2>&1 ||
+    fail "Release artifact is missing runtime/lib/libkrunfw*."
+  ls "$artifact"/runtime/pi-env/bin/pi-env-linux-*/pi-env >/dev/null 2>&1 ||
+    fail "Release artifact is missing runtime/pi-env/bin/pi-env-linux-*/pi-env."
+
+  "$board" version || fail "The release board binary doesn't run on this machine."
+  command -v python3 >/dev/null 2>&1 || fail "The real-VM smoke needs python3 (standard library only)."
+  python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 8) else 1)' ||
+    fail "The real-VM smoke needs Python 3.8 or newer."
+  command -v git >/dev/null 2>&1 || fail "The real-VM smoke needs git."
+
+  host=$(uname -s)-$(uname -m)
+  case "$host" in
+    Linux-x86_64 | Linux-aarch64 | Linux-arm64)
+      [ -e /dev/kvm ] || fail "Linux real-VM smoke needs /dev/kvm, and this machine has none. The VM can't boot here; no privileged workaround is used."
+      [ -c /dev/kvm ] || fail "/dev/kvm isn't a character device. The VM can't boot here; no privileged workaround is used."
+      [ -r /dev/kvm ] && [ -w /dev/kvm ] ||
+        fail "This user can't read and write /dev/kvm. Give the user KVM access; this script doesn't use sudo or privileged workarounds."
+      ;;
+    Darwin-arm64)
+      hypervisor=$(sysctl -n kern.hv_support 2>/dev/null || true)
+      [ "$hypervisor" = 1 ] ||
+        fail "Apple silicon real-VM smoke needs Hypervisor.framework (kern.hv_support=1, got '${hypervisor:-unknown}'). Run it on a capable Mac, not a host without nested virtualization."
+      ;;
+    *)
+      fail "Real-VM smoke needs Apple silicon macOS or Linux x64/arm64 with KVM, not $host."
+      ;;
+  esac
+
+  helper=$(CDPATH= cd "$(dirname "$0")" && pwd)/smoke-vm.py
+  [ -f "$helper" ] || fail "Missing $helper."
+  scratch=$(mktemp -d)
+  name="smoke-$$"
+  cleanup() {
+    if [ -d "$scratch" ]; then
+      if HOME="$scratch/home" MSB_HOME="$scratch/msb-home" \
+        python3 "$helper" --stop "$board" "$scratch" "$name" >/dev/null 2>&1; then
+        rm -rf "$scratch" || { printf 'smoke: cleanup incomplete; kept %s\n' "$scratch" >&2; exit 1; }
+      else
+        printf 'smoke: cleanup incomplete; kept %s\n' "$scratch" >&2
+        exit 1
+      fi
+    fi
+  }
+  trap cleanup EXIT
+  trap 'exit 1' INT TERM HUP
+  HOME="$scratch/home" MSB_HOME="$scratch/msb-home" \
+    python3 "$helper" "$board" "$scratch" "$name"
+  exit $?
+fi
+
 scratch=$(mktemp -d)
 export BOARD_HOME="$scratch/home"
 # A Board starts only with its manager's provider signed in; nothing here calls the model.

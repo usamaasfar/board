@@ -23,6 +23,8 @@ board version
 
 This puts the local build first for this shell without replacing your installation. Keep the binary beside its `runtime/` directory. You can skip the native build if you only want to run the development Board.
 
+`scripts/smoke.sh <dir>` is the no-VM smoke the release workflow runs. On an Apple silicon Mac or a Linux machine with KVM, `scripts/smoke.sh --vm <dir>` runs the opt-in real-VM smoke against an unpacked or installed release directory and its `runtime/`. It uses a scratch repository, Board home and microsandbox home and a local loopback fake model endpoint, boots a real room, runs a command and edits a file in its VM, reads the Changes detail feed, and exports to a scratch branch without model credentials. It needs Git and Python 3.8+. GitHub-hosted runners generally don't expose hardware virtualization, so this is opt-in and not a CI gate.
+
 ## Run a development Board
 
 Read [AGENTS.md](AGENTS.md) for the project conventions and [architecture](docs/architecture.md) for a tour of the runtime. Check the [prerequisites](docs/setup.md#1-check-the-machine) and review [board-dev.yaml](board-dev.yaml) for model access before starting.
