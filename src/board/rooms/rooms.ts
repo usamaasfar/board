@@ -77,11 +77,13 @@ type StartCheckpoint = { phase: "start" } | { phase: "legacy" } | { phase: "deli
 
 /**
  * Ensures the room's sandbox is up before any startup phase admits work, recording the failure on the room once if it
- * cannot start. A resumed phase must check again: the VM may have stopped while the Board was away.
+ * cannot start. A resumed phase must check again: the VM may have stopped while the Board was away. A v1 brief that
+ * only lives in the task input stays queued for the next start attempt.
  */
 async function ensureSandbox(
   sandboxes: Sandboxes,
   roomId: number,
+  brief: string | undefined,
   runtime: TaskRuntime<StartInput, StartCheckpoint, null, object>,
   context: Context,
 ): Promise<boolean> {
@@ -96,6 +98,13 @@ async function ensureSandbox(
       if (stored && (stored.startup === runtime.taskId || stored.startup === undefined)) {
         delete stored.startup;
         stored.sandboxError = { message, at: runtime.now() };
+        if (brief) {
+          const pending = await tx.doc(PendingInputs, runtime.conversationId);
+          const requestId = `start-${runtime.taskId}`;
+          if (!pending.items.some((item) => item.requestId === requestId)) {
+            pending.items.unshift({ requestId, from: "coding agent", text: brief, whenBusy: "steer" });
+          }
+        }
       }
       return COMPLETED;
     }, context);
@@ -128,7 +137,7 @@ export function createStartTask(sandboxes: Sandboxes) {
             : known.id === task.input.room,
         );
         if (!room) throw new Error(`No room for conversation ${runtime.conversationId}.`);
-        if (!(await ensureSandbox(sandboxes, room.id, runtime, context))) return;
+        if (!(await ensureSandbox(sandboxes, room.id, task.input.text, runtime, context))) return;
         const next: StartCheckpoint = task.input.text ? { phase: "legacy" } : { phase: "deliver", round: 0 };
         await runtime.commit(() => ({ status: "running", checkpoint: next }), context);
       },
@@ -139,7 +148,7 @@ export function createStartTask(sandboxes: Sandboxes) {
             : known.id === task.input.room,
         );
         if (!room) throw new Error(`No room for conversation ${runtime.conversationId}.`);
-        if (!(await ensureSandbox(sandboxes, room.id, runtime, context))) return;
+        if (!(await ensureSandbox(sandboxes, room.id, task.input.text, runtime, context))) return;
         const conversation = await runtime.conversation(runtime.conversationId, context);
         if (!conversation) throw new Error(`Manager ${runtime.conversationId} has no conversation.`);
         await runtime.commit(async (tx) => {
@@ -168,7 +177,7 @@ export function createStartTask(sandboxes: Sandboxes) {
           await runtime.commit(() => COMPLETED, context);
           return;
         }
-        if (!(await ensureSandbox(sandboxes, target.id, runtime, context))) return;
+        if (!(await ensureSandbox(sandboxes, target.id, undefined, runtime, context))) return;
         const conversation = await runtime.conversation(runtime.conversationId, context);
         if (!conversation) throw new Error(`Manager ${runtime.conversationId} has no conversation.`);
         const round = task.state.checkpoint.round;
