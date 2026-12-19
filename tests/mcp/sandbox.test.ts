@@ -148,7 +148,7 @@ describe("sandboxes over MCP", () => {
     expect(recovered.text).toContain("No changes.");
   });
 
-  test("export refuses a checked-out repository branch without changing either side", async () => {
+  test("export refuses a checked-out repository branch with room work already committed without changing either side", async () => {
     // Arrange
     await using fixture = await createFixture();
     const board = await fixture.open();
@@ -156,7 +156,7 @@ describe("sandboxes over MCP", () => {
     await waitForAnswer(board);
     const clone = fixture.vm.clone;
 
-    // Room work is committed; the repository's checked-out branch has its own uncommitted work.
+    // Commit room work first so a refused export leaves both sides unchanged; the repository has an uncommitted change.
     await writeFile(join(clone, "room.txt"), "room work\n");
     shell(clone, `git add room.txt && git commit -q -m "Room work"`, clone);
     await writeFile(join(fixture.repo, "README.md"), "# Fixture\nrepository working change\n");
@@ -185,7 +185,7 @@ describe("sandboxes over MCP", () => {
     expect((await board.call("sandbox_diff", { room: 1 })).text).toContain("room.txt");
   });
 
-  test("export refuses a diverged repository branch without changing either side", async () => {
+  test("export refuses a diverged repository branch with room work already committed without changing either side", async () => {
     // Arrange
     await using fixture = await createFixture();
     const board = await fixture.open();
@@ -199,6 +199,7 @@ describe("sandboxes over MCP", () => {
       `git checkout -q -b review/diverged && echo "repository work" > repo.txt && git add repo.txt && git commit -q -m "Repository work" && git checkout -q main`,
       fixture.repo,
     );
+    // Commit room work first so a refused export leaves both sides unchanged.
     await writeFile(join(clone, "room.txt"), "room work\n");
     shell(clone, `git add room.txt && git commit -q -m "Room work"`, clone);
 
