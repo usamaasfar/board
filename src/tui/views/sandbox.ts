@@ -1,3 +1,4 @@
+import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { RoomView } from "../../shared/overview.ts";
 import type { Diff, FileEntry, SandboxPath } from "../../shared/sandbox.ts";
 import { type Column, detailColumn, type Scroll } from "../frame.ts";
@@ -48,7 +49,7 @@ export function changesList(
     diff?.files ?? [],
     selected,
     focused,
-    placeholder,
+    (width: number) => wrapTextWithAnsi(theme.dim(placeholder), Math.max(1, width - 2)).map((line) => `  ${line}`),
     ({ status, path }, width) => {
       const fits = width - 3;
       const shown = path.length <= fits ? path : `…${path.slice(path.length - fits + 1)}`;
@@ -92,7 +93,13 @@ export function sandboxList(
         const line = `${i === selected ? "›" : " "} ${entryText(entry, width - 2)}`;
         lines.push(i === selected && focused ? invert(line, width) : line);
       });
-      if (!entries.length) lines.push(theme.dim(`  ${emptyFolder(folder, error, starting)}`));
+      if (!entries.length) {
+        lines.push(
+          ...wrapTextWithAnsi(theme.dim(emptyFolder(folder, error, starting)), Math.max(1, width - 2)).map(
+            (line) => `  ${line}`,
+          ),
+        );
+      }
       registerWheel(0, height, viewport.wheel);
       return [...head, ...viewport.view(lines, at, height - head.length)];
     },
@@ -122,10 +129,10 @@ export function sandboxFile(
 ): Column {
   return detailColumn(scroll, focused, () => ({
     head: [`${theme.strong(`#${room.id}`)} ${theme.dim("› sandbox ›")} ${theme.text(path)}`, ""],
-    body: () => {
-      if (error) return [theme.dim(error)];
+    body: (w) => {
+      if (error) return wrapTextWithAnsi(theme.dim(error), Math.max(1, w));
       if (value === undefined) return [theme.dim(starting ? "Starting sandbox…" : "Loading…")];
-      if (value.kind === "missing") return [theme.dim(value.reason)];
+      if (value.kind === "missing") return wrapTextWithAnsi(theme.dim(value.reason), Math.max(1, w));
       if (value.kind !== "file") return [];
       if (value.text === undefined) return [theme.dim(`Not shown: a ${value.skipped} file.`)];
       return value.text.replace(/\t/g, "  ").split("\n").map(theme.muted);

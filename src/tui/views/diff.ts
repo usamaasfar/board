@@ -32,7 +32,7 @@ export function changeDetail(
       "",
     ],
     body: (w) => {
-      if (error) return [theme.dim(error)];
+      if (error) return wrapTextWithAnsi(theme.dim(error), Math.max(1, w));
       if (!value) return [theme.dim(starting ? "Starting sandbox…" : "Loading…")];
       if (!value.patch.includes("\n@@")) return [theme.dim(value.patch.trim() ? "A binary file." : "No changes.")];
       return diffLines(value, full, w);
