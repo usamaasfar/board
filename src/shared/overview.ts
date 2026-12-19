@@ -1,5 +1,4 @@
 import type { PageView } from "./pages.ts";
-import type { Diff } from "./sandbox.ts";
 import type { Status, Task } from "./tasks.ts";
 
 /** A room's manager (`manager`) or one of its sessions, by its number in the room. */
@@ -25,6 +24,9 @@ export type SessionView = {
   cost?: number;
 };
 
+/** A room's sandbox now: starting, failed, running, idle (clone only), or none (no clone). */
+export type SandboxStatus = "starting" | "failed" | "running" | "idle" | "none";
+
 /** A room now. */
 export type RoomView = {
   id: number;
@@ -40,15 +42,12 @@ export type RoomView = {
   workingSince?: number;
   /** Its work's branch: `board/<board>/room-<n>`. */
   branch: string;
-  /** `running` while its VM runs, `idle` with only its clone, `none` without a clone. */
-  sandbox: "running" | "idle" | "none";
+  /** Its VM's state: `starting` before it's ready, `failed` if startup failed, `running`, `idle` with only its clone, `none` without a clone. */
+  sandbox: SandboxStatus;
   /** When a closed room's sandbox is removed, and the room can't open again; absent while it's open. */
   removeAt?: number;
-  /**
-   * Its work against the commit it opened on, uncommitted work included, as its VM last reported it. Absent without a
-   * sandbox, or before its first report.
-   */
-  diff?: Diff;
+  /** True once the room is over and its sandbox has been removed; absent while the room can still open. */
+  expired?: boolean;
   /** Git transfers and cleanup under way: `pull main`, `close`. */
   operations: string[];
   /** The manager first, then the sessions by number. */

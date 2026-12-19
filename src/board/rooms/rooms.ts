@@ -1,17 +1,19 @@
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { randomUUID } from "node:crypto";
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import {
   type AgentChange,
   type ConversationId,
   configure,
   defineDoc,
-  defineExtension,
   defineTask,
   type Harness,
   LiveDoc,
   ROOT_CONVERSATION_ID,
   type TaskId,
+  type TaskRuntime,
   type Tx,
 } from "@earendil-works/pi-durable";
+import type { SandboxStatus } from "../../shared/overview.ts";
 import { ABORTED, COMPLETED } from "../outcomes.ts";
 import { assignSandbox } from "../sandbox/env.ts";
 import type { Repository, RoomBase } from "../sandbox/repository.ts";
@@ -19,7 +21,7 @@ import type { Sandboxes } from "../sandbox/sandboxes.ts";
 import type { createTransferTask } from "../sandbox/transfer.ts";
 import type { createCloseTask } from "./close.ts";
 import { latestAnswer, readExchange } from "./history.ts";
-import { input } from "./inputs.ts";
+import { clearPendingInputs, input, PendingInputs } from "./inputs.ts";
 import { findWorker, listWorkers } from "./sessions.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -40,34 +42,182 @@ type Room = {
   closedAt?: number;
   /** The task of its latest close: a message or reopen waits until it's done. */
   closing?: TaskId;
+  /** The task bringing the sandbox up and delivering the room's pending inputs. */
+  startup?: TaskId;
+  /** The last sandbox startup failure, shown until a later attempt starts. */
+  sandboxError?: { message: string; at: number };
 };
 
 const Rooms = defineDoc<{ rooms: Room[] }>({
   kind: "board.rooms",
-  version: 2,
+  version: 3,
   scope: "session",
   initial: () => ({ rooms: [] }),
-  migrate: (value) => ({ rooms: (value.rooms as Omit<Room, "base">[]).map((room) => ({ ...room, base: null })) }),
+  migrate: (value, fromVersion) => ({
+    rooms: (value.rooms as (Omit<Room, "base"> & { base?: RoomBase | null })[]).map((room) => ({
+      ...room,
+      base: fromVersion < 2 ? null : (room.base ?? null),
+    })),
+  }),
   checkpointWhen: (_value, _ops, { deltasSinceBase }) => deltasSinceBase >= 100,
 });
 
-/** Sends a new room's manager its first message. Created with the room, so it is delivered once, even across a restart. */
-const Start = defineTask<{ text: string }, { phase: "send" }, null>({
-  name: "board.start",
-  version: 1,
-  initial: () => ({ phase: "send" }),
-  phases: {
-    send: async (task, runtime, context) => {
-      const manager = await runtime.conversation(runtime.conversationId, context);
-      if (!manager) throw new Error(`Manager ${runtime.conversationId} has no conversation.`);
-      await manager.submit(input("coding agent", task.input.text, { requestId: `start-${task.id}` }), context);
-      await runtime.commit(() => COMPLETED, context);
-    },
-  },
-  abort: (_task, runtime, context) => runtime.commit(() => ABORTED, context),
-});
+/** The room's sandbox state from its stored attempt and error and the VM process's physical state. */
+export function sandboxStatus(
+  room: Pick<Room, "startup" | "sandboxError">,
+  physical: "running" | "idle" | "none",
+): SandboxStatus {
+  if (physical === "running") return "running";
+  if (room.startup !== undefined) return "starting";
+  return room.sandboxError ? "failed" : physical;
+}
 
-export const roomTasks = defineExtension({ name: "board-rooms", tasks: [Start] });
+type StartInput = { room?: number; text?: string };
+type StartCheckpoint = { phase: "start" } | { phase: "legacy" } | { phase: "deliver"; round: number };
+
+/**
+ * Ensures the room's sandbox is up before any startup phase admits work, recording the failure on the room once if it
+ * cannot start. A resumed phase must check again: the VM may have stopped while the Board was away. A v1 brief that
+ * only lives in the task input stays queued for the next start attempt.
+ */
+async function ensureSandbox(
+  sandboxes: Sandboxes,
+  roomId: number,
+  brief: string | undefined,
+  runtime: TaskRuntime<StartInput, StartCheckpoint, null, object>,
+  context: Context,
+): Promise<boolean> {
+  try {
+    await sandboxes.start(roomId, runtime.signal);
+    return true;
+  } catch (error) {
+    if (runtime.signal.aborted) throw error;
+    const message = (error instanceof Error ? error.message : String(error)).trim() || "Sandbox startup failed.";
+    await runtime.commit(async (tx) => {
+      const stored = (await tx.doc(Rooms)).rooms.find((known) => known.id === roomId);
+      if (stored && (stored.startup === runtime.taskId || stored.startup === undefined)) {
+        delete stored.startup;
+        stored.sandboxError = { message, at: runtime.now() };
+        if (brief) {
+          const pending = await tx.doc(PendingInputs, runtime.conversationId);
+          const requestId = `start-${runtime.taskId}`;
+          if (!pending.items.some((item) => item.requestId === requestId)) {
+            pending.items.unshift({ requestId, from: "coding agent", text: brief, whenBusy: "steer" });
+          }
+        }
+      }
+      return COMPLETED;
+    }, context);
+    return false;
+  }
+}
+
+/**
+ * Brings a room's sandbox up before its manager starts work, delivers the inputs waiting for it, and records a startup
+ * failure once. Created with the room and whenever an idle room gets a message its sandbox isn't ready for; the Board's
+ * manager conversation owns it, so stopping or closing the room reaches it.
+ */
+export function createStartTask(sandboxes: Sandboxes) {
+  return defineTask<StartInput, StartCheckpoint, null>({
+    name: "board.start",
+    version: 2,
+    initial: () => ({ phase: "start" }),
+    migrate: (input, _checkpoint, fromVersion) => {
+      if (fromVersion === 1) {
+        const text = (input as { text?: unknown }).text;
+        return { input: typeof text === "string" ? { text } : {}, checkpoint: { phase: "start" } };
+      }
+      return { input: input as StartInput, checkpoint: { phase: "start" } };
+    },
+    phases: {
+      start: async (task, runtime, context) => {
+        const room = (await runtime.snapshot(Rooms, context))?.rooms.find((known) =>
+          task.input.room === undefined
+            ? known.conversationId === runtime.conversationId
+            : known.id === task.input.room,
+        );
+        if (!room) throw new Error(`No room for conversation ${runtime.conversationId}.`);
+        if (!(await ensureSandbox(sandboxes, room.id, task.input.text, runtime, context))) return;
+        const next: StartCheckpoint = task.input.text ? { phase: "legacy" } : { phase: "deliver", round: 0 };
+        await runtime.commit(() => ({ status: "running", checkpoint: next }), context);
+      },
+      legacy: async (task, runtime, context) => {
+        const room = (await runtime.snapshot(Rooms, context))?.rooms.find((known) =>
+          task.input.room === undefined
+            ? known.conversationId === runtime.conversationId
+            : known.id === task.input.room,
+        );
+        if (!room) throw new Error(`No room for conversation ${runtime.conversationId}.`);
+        if (!(await ensureSandbox(sandboxes, room.id, task.input.text, runtime, context))) return;
+        const conversation = await runtime.conversation(runtime.conversationId, context);
+        if (!conversation) throw new Error(`Manager ${runtime.conversationId} has no conversation.`);
+        await runtime.commit(async (tx) => {
+          const pending = await tx.doc(PendingInputs, runtime.conversationId);
+          const room = (await tx.doc(Rooms)).rooms.find((known) => known.conversationId === runtime.conversationId);
+          await conversation.admit(
+            tx,
+            input("coding agent", task.input.text ?? "", { requestId: `start-${runtime.taskId}` }),
+          );
+          if (pending.items.length === 0) {
+            if (room?.startup === runtime.taskId) {
+              delete room.startup;
+              delete room.sandboxError;
+            }
+            return COMPLETED;
+          }
+          return { status: "running", checkpoint: { phase: "deliver", round: 0 } };
+        }, context);
+      },
+      deliver: async (task, runtime, context) => {
+        const target = (await runtime.snapshot(Rooms, context))?.rooms.find(
+          (known) => known.conversationId === runtime.conversationId,
+        );
+        if (!target) throw new Error(`No room for conversation ${runtime.conversationId}.`);
+        if (target.startup !== runtime.taskId) {
+          await runtime.commit(() => COMPLETED, context);
+          return;
+        }
+        if (!(await ensureSandbox(sandboxes, target.id, undefined, runtime, context))) return;
+        const conversation = await runtime.conversation(runtime.conversationId, context);
+        if (!conversation) throw new Error(`Manager ${runtime.conversationId} has no conversation.`);
+        const round = task.state.checkpoint.round;
+        await runtime.commit(async (tx) => {
+          const pending = await tx.doc(PendingInputs, runtime.conversationId);
+          const room = (await tx.doc(Rooms)).rooms.find((known) => known.conversationId === runtime.conversationId);
+          if (room && room.startup !== runtime.taskId) return COMPLETED;
+          const next = pending.items[0];
+          if (!next) {
+            if (room?.startup === runtime.taskId) {
+              delete room.startup;
+              delete room.sandboxError;
+            }
+            return COMPLETED;
+          }
+          await conversation.admit(
+            tx,
+            input(next.from, next.text, { whenBusy: next.whenBusy, requestId: next.requestId }),
+          );
+          pending.items.shift();
+          if (!pending.items.length) {
+            if (room?.startup === runtime.taskId) {
+              delete room.startup;
+              delete room.sandboxError;
+            }
+            return COMPLETED;
+          }
+          return { status: "running", checkpoint: { phase: "deliver", round: round + 1 } };
+        }, context);
+      },
+    },
+    abort: (_task, runtime, context) =>
+      runtime.commit(async (tx) => {
+        const room = (await tx.doc(Rooms)).rooms.find((known) => known.conversationId === runtime.conversationId);
+        if (room?.startup === runtime.taskId) delete room.startup;
+        await clearPendingInputs(tx, runtime.conversationId);
+        return ABORTED;
+      }, context),
+  });
+}
 
 const activity = (working: boolean): "working" | "idle" => (working ? "working" : "idle");
 
@@ -92,6 +242,7 @@ export function createRooms(
     sandboxes: Sandboxes;
     transfer: ReturnType<typeof createTransferTask>;
     close: ReturnType<typeof createCloseTask>;
+    start: ReturnType<typeof createStartTask>;
   },
 ) {
   async function find(id: number): Promise<Room> {
@@ -112,11 +263,14 @@ export function createRooms(
     const working =
       workers.some((worker) => worker.working) ||
       (await harness.snapshot(LiveDoc, room.conversationId, context))?.run !== undefined;
+    const sandbox = sandboxStatus(room, jobs.sandboxes.state(room.id).sandbox);
     return {
       id: room.id,
       title: room.title,
       state: room.state,
       activity: activity(working),
+      sandbox,
+      ...(sandbox === "failed" && room.sandboxError && { sandboxError: room.sandboxError.message }),
       workers: workers.map(({ id, working }) => ({ id, activity: activity(working) })),
     } as const;
   }
@@ -125,14 +279,14 @@ export function createRooms(
    * Opens the room, unless it is over, in one commit with `change`. While a close is under way, waits for it first, so
    * nothing sent after a close is stopped by it.
    */
-  async function open(id: number, change?: (tx: Tx) => Promise<void>): Promise<void> {
+  async function open(id: number, change?: (tx: Tx, room: Room) => Promise<void>): Promise<void> {
     for (;;) {
       const closing = await harness.commit(async (tx) => {
         const room = (await tx.doc(Rooms)).rooms.find((known) => known.id === id);
         if (!room) throw new Error(`No room #${id}.`);
         if (room.closing && (await underway(tx, room.closing))) return room.closing;
         if (room.state === "expired") throw new Error(`Room #${id} is over: its sandbox was removed.`);
-        await change?.(tx);
+        await change?.(tx, room);
         room.state = "open";
         room.activeAt = Date.now();
         delete room.closing;
@@ -144,7 +298,9 @@ export function createRooms(
 
   /** Stops the room's work: the manager's run and all its workers. The room stays open. */
   async function stop(id: number): Promise<void> {
-    await (await manager(await find(id))).abort(context, { background: true });
+    const room = await find(id);
+    await harness.commit((tx) => clearPendingInputs(tx, room.conversationId), context);
+    await (await manager(room)).abort(context, { background: true });
   }
 
   return {
@@ -156,13 +312,24 @@ export function createRooms(
         const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
         await configure(tx, conversation.id, managerAgent());
         await assignSandbox(tx, conversation.id, id);
+        const pending = await tx.doc(PendingInputs, conversation.id);
+        pending.items.push({ requestId: `start-${id}`, from: "coding agent", text: brief, whenBusy: "steer" });
         const now = Date.now();
-        rooms.push({ id, title, conversationId: conversation.id, base, state: "open", createdAt: now, activeAt: now });
-        await tx.createTask(
-          Start,
-          { text: brief },
+        const startup = await tx.createTask(
+          jobs.start,
+          { room: id },
           { ownership: { kind: "conversation" }, conversationId: conversation.id, background: true },
         );
+        rooms.push({
+          id,
+          title,
+          conversationId: conversation.id,
+          base,
+          state: "open",
+          createdAt: now,
+          activeAt: now,
+          startup,
+        });
         return { id };
       }, context);
     },
@@ -206,9 +373,36 @@ export function createRooms(
 
     /** Steers the manager's run, or starts one; with `followUp`, waits for the current answer first. Reopens a closed room. */
     async send(id: number, message: string, { followUp = false } = {}): Promise<void> {
-      const conversation = await manager(await find(id));
-      await open(id, async (tx) => {
-        await conversation.admit(tx, input("coding agent", message, { whenBusy: followUp ? "followUp" : "steer" }));
+      const room = await find(id);
+      const conversation = await manager(room);
+      await open(id, async (tx, stored) => {
+        const pending = await tx.doc(PendingInputs, stored.conversationId);
+        const live = await tx.doc(LiveDoc, stored.conversationId);
+        // A running manager already has its sandbox, and a running sandbox is ready. Otherwise the message waits for
+        // the sandbox to start first, in order with messages already waiting.
+        const ready =
+          stored.startup === undefined &&
+          pending.items.length === 0 &&
+          (live.run !== undefined || jobs.sandboxes.state(id).sandbox === "running");
+        if (ready) {
+          delete stored.sandboxError;
+          await conversation.admit(tx, input("coding agent", message, { whenBusy: followUp ? "followUp" : "steer" }));
+          return;
+        }
+        pending.items.push({
+          requestId: randomUUID(),
+          from: "coding agent",
+          text: message,
+          whenBusy: followUp ? "followUp" : "steer",
+        });
+        if (stored.startup === undefined) {
+          delete stored.sandboxError;
+          stored.startup = await tx.createTask(
+            jobs.start,
+            { room: id },
+            { ownership: { kind: "conversation" }, conversationId: stored.conversationId, background: true },
+          );
+        }
       });
     },
 
@@ -220,6 +414,7 @@ export function createRooms(
       await harness.commit(async (tx) => {
         const stored = (await tx.doc(Rooms)).rooms.find((known) => known.id === id);
         if (stored?.state !== "open") return;
+        await clearPendingInputs(tx, stored.conversationId);
         stored.state = "closed";
         stored.closedAt = stored.activeAt = Date.now();
         stored.closing = await tx.createTask(jobs.close, { room: id, manager: room.conversationId }, BOARD_OWNED);
@@ -260,10 +455,18 @@ export function createRooms(
       return { conversationId: worker.conversationId, worker: worker.id };
     },
 
-    /** The room's last reported changes, without starting its VM. */
-    async diff(id: number, path?: string) {
+    /** The room's stored state, and whether its latest close is still underway. */
+    async state(id: number): Promise<{ state: Room["state"]; closing: boolean }> {
+      const room = await find(id);
+      if (room.closing === undefined) return { state: room.state, closing: false };
+      const status = (await harness.getTask(room.closing, context))?.state.status;
+      return { state: room.state, closing: status !== undefined && status !== "completing" && status !== "terminal" };
+    },
+
+    /** The room's changes now from its VM, or one file's patch; starts its VM if idle. */
+    async diff(id: number, path?: string, signal?: AbortSignal) {
       await find(id);
-      return jobs.sandboxes.diff(id, path);
+      return jobs.sandboxes.changes(id, path, signal);
     },
 
     /** Merges a repository branch into the room's sandbox. The manager is told how it went. */

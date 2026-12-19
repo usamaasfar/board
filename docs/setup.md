@@ -145,7 +145,7 @@ Then `board reload <name>`.
 
 Suggest a small, real first job from what you learned, such as finding and running one fast test and explaining what it covers, without changing code. Open it with `room_create` once the developer agrees.
 
-Show them `board open` to watch it work. The first sandbox takes a little longer while setup runs.
+Show them `board open` to watch it work. Board brings the sandbox up before the manager starts; the first sandbox takes a little longer while setup runs.
 
 Tell them the Board is ready, and what to try next: [rooms](guides/1-rooms.md).
 

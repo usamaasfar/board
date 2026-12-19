@@ -14,6 +14,23 @@ import type { WorkerSession } from "./sidebar.ts";
 /** Messages from one author this close together share a header. */
 const GROUP_MS = 5 * 60_000;
 
+/** How fast the starting sandbox dot blinks. */
+const BLINK_MS = 600;
+
+/** The room header's sandbox dot: blinking amber starting, red failed, green running, gray idle. */
+function sandboxDot(sandbox: RoomView["sandbox"]): string {
+  switch (sandbox) {
+    case "starting":
+      return Math.floor(Date.now() / BLINK_MS) % 2 === 0 ? theme.amber("●") : " ";
+    case "failed":
+      return theme.red("●");
+    case "running":
+      return theme.green("●");
+    default:
+      return theme.dim("●");
+  }
+}
+
 /** `#2 engineer`, or `manager`. */
 const sessionName = (session: SessionView) =>
   session.key === "manager" ? "manager" : `#${session.key} ${session.worker}`;
@@ -237,14 +254,13 @@ export function sessionDetail(
 }
 
 /**
- * The room's sandbox, its work against the commit it opened on, Git work under way, how full its manager's context
- * is, and what the room has cost.
+ * The room's sandbox, Git work under way, how full its manager's context is, and what the room has cost.
  */
 function roomStatus(room: RoomView, manager: SessionView | undefined): string[] {
-  // Design: the sandbox is a dot, green while its VM runs, gray otherwise; its state needs no word.
+  // Design: the sandbox is a dot in the room header: blinking amber starting, red failed, green running, gray idle; its
+  // state needs no word.
   return [
-    `${room.sandbox === "running" ? theme.green("●") : theme.dim("●")} ${theme.muted("Sandbox")}`,
-    ...(room.diff ? [diffSummary(room.diff)] : []),
+    `${sandboxDot(room.sandbox)} ${theme.muted("Sandbox")}`,
     ...room.operations.map((operation) => `${spinner()} ${theme.muted(operation)}`),
     ...(manager && !room.closedAt ? [theme.muted(contextUse(manager))] : []),
     theme.muted(dollars(room.cost)),

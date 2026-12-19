@@ -35,6 +35,8 @@ room_create({
 
 An acknowledgement means the room received the assignment, not that the work succeeded. Tell the developer what's underway and continue useful work. Don't hold the conversation open in a polling loop.
 
+Board brings a room's sandbox up before its manager starts work; `room_create` and `room_send` return without waiting for the VM. If sandbox startup fails, no model request runs and nothing retries automatically. `view` and `room_read` show `sandbox failed` with the error. Tell the developer what failed, fix the configuration if asked, reload the Board, then send the room a normal message to retry. Messages sent while the sandbox is starting wait and are delivered once it's ready.
+
 ## Read the result before deciding what to do
 
 Use the least detail that answers your question. These examples assume room 3; use the identifiers Board returns, including worker ids from `room_read`.
@@ -46,7 +48,7 @@ Use the least detail that answers your question. These examples assume room 3; u
 | What came before that?                               | `room_read({ room: 3, limit: 6, page: "<cursor>" })`  |
 | What did a worker conclude?                          | `room_read({ room: 3, worker: "1-coder", limit: 6 })` |
 
-A default read shows the room's starting commit, its activity and the manager's latest final answer. A room is working while its manager or any of its workers is. An earlier answer may predate the latest request. Check the room's activity and whether the answer asks for a decision before calling work complete.
+A default read shows the room's starting commit, its activity, its sandbox state and the manager's latest final answer. A room is working while its manager or any of its workers is; a room whose sandbox is starting or failed is not working yet. If the sandbox failed, report the error and what needs fixing. An earlier answer may predate the latest request. Check the room's activity and whether the answer asks for a decision before calling work complete.
 
 Passing `worker`, `page` or `limit` switches to history, newest first. Even `limit: 1` can return your own message instead of the manager's answer. When there's more, the read ends with `Earlier: page <cursor>`; pass that cursor as `page` to go further back.
 
@@ -73,7 +75,7 @@ Managers and workers read pages but don’t write them. When a room finds someth
 
 Check the result against the original brief. Ask for evidence where it matters: the failing case, the exact change, the checks run, and what remains uncertain. Send gaps back to the same room.
 
-1. Read `sandbox_diff({ room: 3 })`, then `sandbox_diff({ room: 3, path: "src/example.ts" })` for each patch you need. This reads the last VM report against the room's base, including committed and uncommitted work, without starting the VM or writing a branch. Check its age: it may be stale, and ongoing work can change after review.
+1. Read `sandbox_diff({ room: 3 })`, then `sandbox_diff({ room: 3, path: "src/example.ts" })` for each patch you need. This asks the room's VM directly for its work against its base, including committed and uncommitted work, without writing a branch. If the VM is idle it starts first and waits until ready; every call is fresh, and ordinary `view` and `room_read` calls never start the VM. Inspecting a closed room's retained sandbox may wake its VM without reopening the room; an expired room's sandbox can't be read or recreated.
 2. Once work is accepted and the developer agrees to land it, use `sandbox_export({ room: 3, branch: "review/startup" })` to commit pending room work and create or fast-forward a local branch. Choose a branch that isn't checked out. This doesn't publish to a remote.
 3. The MCP response acknowledges a queued transfer, not its Git outcome. Read the report in recent room history. Don't retry blindly. Verify the branch tip and diff against the intended base; run appropriate checks on that revision without disturbing the developer's checkout. Make sure it matches what was accepted.
 4. If the target has commits the room lacks, use `sandbox_import({ room: 3, branch: "review/startup" })` or choose a new branch. On a merge conflict, import attempts to abort the merge. Check the room's Git state and reconcile the branches before retrying.

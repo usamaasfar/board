@@ -5,6 +5,9 @@ import { theme } from "../theme.ts";
 /** One item as a single line, without its selection marker. */
 export type Row<T> = (item: T, width: number) => string;
 
+/** What an empty list shows: one dim line, or lines laid out for its width. */
+export type EmptyCell = string | ((width: number) => string[]);
+
 /**
  * A row's main text: white, like the sidebar, so every column reads at the same weight.
  * Design: tried gray with white only when selected; gray titles next to the white sidebar read as a smaller font.
@@ -21,7 +24,7 @@ export function listColumn<T>(
   items: T[],
   selected: number,
   focused: boolean,
-  empty: string,
+  empty: EmptyCell,
   row: Row<T>,
   {
     head,
@@ -34,7 +37,7 @@ export function listColumn<T>(
     foot,
     render: (width) => {
       const top = head ? [head(width)] : [];
-      if (!items.length) return [...top, theme.dim(`  ${empty}`)];
+      if (!items.length) return [...top, ...(typeof empty === "function" ? empty(width) : [theme.dim(`  ${empty}`)])];
       return [
         ...top,
         ...items.map((item, i) => {

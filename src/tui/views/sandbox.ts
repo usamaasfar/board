@@ -1,3 +1,4 @@
+import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { RoomView } from "../../shared/overview.ts";
 import type { Diff, FileEntry, SandboxPath } from "../../shared/sandbox.ts";
 import { type Column, detailColumn, type Scroll } from "../frame.ts";
@@ -38,12 +39,17 @@ const STATUS_COLORS: Record<string, (text: string) => string> = { A: theme.green
  * Design: the sandbox opens on its files; `d` shows its changes like Tasks, this list in the middle and the selected
  * file's diff, with its counts, on the right.
  */
-export function changesList(diff: Diff | undefined, selected: number, focused: boolean): Column {
+export function changesList(
+  diff: Diff | undefined,
+  selected: number,
+  focused: boolean,
+  placeholder = "No changes",
+): Column {
   return listColumn(
     diff?.files ?? [],
     selected,
     focused,
-    "No changes",
+    (width: number) => wrapTextWithAnsi(theme.dim(placeholder), Math.max(1, width - 2)).map((line) => `  ${line}`),
     ({ status, path }, width) => {
       const fits = width - 3;
       const shown = path.length <= fits ? path : `…${path.slice(path.length - fits + 1)}`;
@@ -61,6 +67,8 @@ export function sandboxList(
   room: RoomView,
   dir: string,
   folder: SandboxPath | undefined,
+  error: string | undefined,
+  starting: boolean,
   selected: number,
   focused: boolean,
   viewport: ListViewport,
@@ -73,10 +81,7 @@ export function sandboxList(
       const head = [
         spread(
           `${theme.strong(`#${room.id} ${room.title}`)} ${theme.dim(`› ${where}`)}`,
-          [
-            ...(room.sandbox === "none" ? [] : [`${dot(room)} ${lifetime(room)}`]),
-            ...(room.diff ? [diffSummary(room.diff)] : []),
-          ].join("   "),
+          room.sandbox === "none" ? "" : `${dot(room)} ${lifetime(room)}`,
           width,
         ),
         "",
@@ -88,15 +93,22 @@ export function sandboxList(
         const line = `${i === selected ? "›" : " "} ${entryText(entry, width - 2)}`;
         lines.push(i === selected && focused ? invert(line, width) : line);
       });
-      if (!entries.length) lines.push(theme.dim(`  ${emptyFolder(folder)}`));
+      if (!entries.length) {
+        lines.push(
+          ...wrapTextWithAnsi(theme.dim(emptyFolder(folder, error, starting)), Math.max(1, width - 2)).map(
+            (line) => `  ${line}`,
+          ),
+        );
+      }
       registerWheel(0, height, viewport.wheel);
       return [...head, ...viewport.view(lines, at, height - head.length)];
     },
   };
 }
 
-function emptyFolder(folder: SandboxPath | undefined): string {
-  if (folder === undefined) return "Loading…";
+function emptyFolder(folder: SandboxPath | undefined, error: string | undefined, starting: boolean): string {
+  if (error) return error;
+  if (folder === undefined) return starting ? "Starting sandbox…" : "Loading…";
   return folder.kind === "missing" ? folder.reason : "Empty.";
 }
 
@@ -110,16 +122,17 @@ export function sandboxFile(
   room: RoomView,
   path: string,
   value: SandboxPath | undefined,
-  unavailable: boolean,
+  error: string | undefined,
+  starting: boolean,
   scroll: Scroll,
   focused: boolean,
 ): Column {
   return detailColumn(scroll, focused, () => ({
     head: [`${theme.strong(`#${room.id}`)} ${theme.dim("› sandbox ›")} ${theme.text(path)}`, ""],
-    body: () => {
-      if (unavailable) return [theme.dim("Not available. Press ← and open it again.")];
-      if (value === undefined) return [theme.dim("Loading…")];
-      if (value.kind === "missing") return [theme.dim(value.reason)];
+    body: (w) => {
+      if (error) return wrapTextWithAnsi(theme.dim(error), Math.max(1, w));
+      if (value === undefined) return [theme.dim(starting ? "Starting sandbox…" : "Loading…")];
+      if (value.kind === "missing") return wrapTextWithAnsi(theme.dim(value.reason), Math.max(1, w));
       if (value.kind !== "file") return [];
       if (value.text === undefined) return [theme.dim(`Not shown: a ${value.skipped} file.`)];
       return value.text.replace(/\t/g, "  ").split("\n").map(theme.muted);

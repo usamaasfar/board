@@ -10,7 +10,7 @@ Tell your coding agent what you want, the way you'd tell a colleague. It writes 
 
 A good brief has the outcome, what you already know, what's off limits, and how you'll judge the result. The room can't see your chat or your uncommitted edits, so anything it needs goes in the brief.
 
-The room starts from the latest commit on your local default branch. Your coding agent returns right away; the room keeps working.
+The room starts from the latest commit on your local default branch. Its sandbox comes up before the manager starts, and your coding agent returns right away; the room keeps working.
 
 ## Check on it
 

@@ -191,6 +191,17 @@ Each room gets an isolated clone on its own branch,
 `board/<board>/room-<n>`, recorded with the room, and a microVM
 configured by `board.yaml`.
 
+When a room starts work, its sandbox comes up before its manager
+starts: for the first message and for a later message that wakes an
+idle room. Room creation and messaging stay asynchronous. If startup
+fails, no model request runs and no tool runs; the actual sandbox error
+is recorded once on the room and shown by `view` and `room_read`. The
+room stays open and readable, with no automatic retry or push
+notification: after fixing the cause and reloading, a normal message
+retries it. Messages waiting for startup keep their steer or follow-up
+mode, and stopping or closing the room withdraws them and cancels the
+startup.
+
 Coding tools run in the VM. Models, MCP, pages, and credentials
 stay in the server.
 
@@ -202,24 +213,31 @@ Moving work between the repository and a sandbox is explicit, and
 nothing else writes to the repository:
 `sandbox_import` merges a repository branch into the room,
 `sandbox_export` puts the room's work on a repository branch. Each is
-a durable task that reports in the room's history. Reading a room
-never starts its VM or changes Git state.
+a durable task that reports in the room's history. Reading a room's
+transcript or the overview never starts its VM or changes Git state.
 
 A clone is the VM's, its Git configuration included, so the host
-never runs Git in it: Git that reads or changes a clone runs in its
-VM, and work moves between the clone and the repository as bundles.
-The VM reports the room's changes and files whenever its work may
-have changed; the host keeps the report beside the clone, out of
-the VM's reach, and reads only the files it lists, inside the
-clone, through no link. Host Git gets a minimal environment, never the
-Board's credentials.
+never runs Git in it and never reads its files: Git that reads or
+changes a clone runs in its VM, and work moves between the clone
+and the repository as bundles. Host Git gets a minimal environment,
+never the Board's credentials.
+
+Reviewing a room's files or changes asks its VM directly, on demand,
+starting the VM first if it was idle. Nothing is cached, persisted
+or watched in the background. Changes are always worked out in the
+VM against the commit the room opened on, including committed and
+fresh uncommitted work. Ordinary room reads, transcripts and the
+overview never start a VM. Inspecting a closed room's retained
+sandbox may start its VM without reopening the room; it stops again
+after the idle timeout. An expired room's sandbox is never recreated.
 
 ### The terminal
 
 The TUI follows one Board over two private streams: an overview of
 rooms, sessions, tasks and pages, and the one thing selected (a
-transcript, a page, or a file in a sandbox). Closing it stops only
-the observation.
+transcript, a page, or files or changes in a sandbox). Sandbox reads
+run directly in the room's VM when opened or refreshed. Closing it
+stops only the observation.
 
 ## Where things live
 

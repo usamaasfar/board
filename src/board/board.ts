@@ -18,7 +18,7 @@ import { Pages } from "./pages.ts";
 import { createCloseTask } from "./rooms/close.ts";
 import { watchTranscript } from "./rooms/history.ts";
 import { reporterTasks } from "./rooms/reporter.ts";
-import { createRooms, roomTasks } from "./rooms/rooms.ts";
+import { createRooms, createStartTask } from "./rooms/rooms.ts";
 import { sandboxEnv } from "./sandbox/env.ts";
 import { createMicrosandbox } from "./sandbox/microsandbox.ts";
 import { BOARD_IDENTITY, Repository, type RoomBase } from "./sandbox/repository.ts";
@@ -68,10 +68,12 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
     config.name,
     author,
     (room): Promise<RoomBase | null> => rooms.base(room),
+    (room) => rooms.state(room),
   );
   stack.defer(() => sandboxes.close());
   const transfer = createTransferTask(sandboxes);
   const close = createCloseTask(sandboxes);
+  const start = createStartTask(sandboxes);
 
   const registry = createRegistry();
   // The MCP servers `board.yaml` gives workers: connected now, so a missing sign-in stops the start, not a worker.
@@ -83,7 +85,7 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
     extensions.manager,
     ...extensions.roles,
     reporterTasks,
-    roomTasks,
+    defineExtension({ name: "board-rooms", tasks: [start] }),
     defineExtension({ name: "board-jobs", tasks: [transfer, close] }),
   ]) {
     registry.install(extension);
@@ -113,7 +115,7 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
         extensions: { add: [extensions.manager, ...manager.mcp.map((name) => ({ name: mcpExtensionName(name) }))] },
       };
     },
-    { sandboxes, transfer, close },
+    { sandboxes, transfer, close, start },
   );
 
   sandboxes.keepWhileBusy((room) => rooms.busy(room));
