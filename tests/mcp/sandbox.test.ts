@@ -1,0 +1,279 @@
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { ANSWER, createFixture, shell, untilMcp } from "./support.ts";
+
+type Fixture = Awaited<ReturnType<typeof createFixture>>;
+type Opened = Awaited<ReturnType<Fixture["open"]>>;
+
+async function waitForAnswer(opened: Opened) {
+  await untilMcp(opened.board, "initial manager answer through room_read", async () =>
+    (await opened.call("room_read", { room: 1 })).text.includes(ANSWER),
+  );
+}
+
+async function waitForTransferReport(opened: Opened, expected: string, description: string) {
+  await untilMcp(opened.board, description, async () => {
+    const exchange = await opened.call("room_read", { room: 1, limit: 50 });
+    if (!exchange.text.includes(expected)) return false;
+    return (await opened.call("room_read", { room: 1 })).text.includes("(open, idle)");
+  });
+  return opened.call("room_read", { room: 1, limit: 50 });
+}
+
+describe("sandboxes over MCP", () => {
+  setDefaultTimeout(30_000);
+
+  test("passive reads leave an idle VM stopped while an explicit diff starts it", async () => {
+    // Arrange
+    await using fixture = await createFixture();
+    const first = await fixture.open();
+    await first.call("room_create", { message: "Review the changes" });
+    await waitForAnswer(first);
+    await fixture.wait(first.close(), "first Board close");
+    const board = await fixture.open();
+    const starts = fixture.vm.counts.starts;
+
+    // Act: reads that only report room state and history must not start the stopped VM.
+    const view = await board.call("view");
+    const room = await board.call("room_read", { room: 1 });
+    const history = await board.call("room_read", { room: 1, limit: 20 });
+
+    // Assert: the VM stays stopped and the room is still readable.
+    expect(fixture.vm.counts.starts).toBe(starts);
+    expect(view.text).toContain("sandbox idle");
+    expect(room.text).toContain("sandbox idle");
+    expect(room.text).toContain(ANSWER);
+    expect(history.text).toContain("input: Review the changes");
+
+    // Act: an explicit diff asks the VM directly and starts it.
+    const diff = await board.call("sandbox_diff", { room: 1 });
+
+    // Assert: only the diff started the VM, and it returned the room's clean changes.
+    expect(fixture.vm.counts.starts).toBe(starts + 1);
+    expect(diff.isError).toBe(false);
+    expect(diff.text).toContain("No changes.");
+    expect((await board.call("view")).text).toContain("sandbox running");
+  });
+
+  test("a fresh diff stays pinned to the base and includes committed and uncommitted work", async () => {
+    // Arrange
+    await using fixture = await createFixture();
+    const board = await fixture.open();
+    await board.call("room_create", { message: "Review my work" });
+    await waitForAnswer(board);
+    const initial = await board.call("room_read", { room: 1 });
+    const base = initial.text.match(/base ([0-9a-f]{7}) \(main\)/)?.[1];
+    expect(base).toBeDefined();
+    const clone = fixture.vm.clone;
+
+    // The repository advances after the room pinned its base; the room's diff must stay against its own base.
+    await writeFile(join(fixture.repo, "repo-later.txt"), "later repository work\n");
+    shell(
+      fixture.repo,
+      `git add repo-later.txt && git commit -q -m "Repository work after room creation"`,
+      fixture.repo,
+    );
+    expect((await board.call("room_read", { room: 1 })).text).toContain(`base ${base} (main)`);
+
+    // Committed work in the room and fresh uncommitted work, including a new file.
+    await writeFile(join(clone, "committed.txt"), "committed in the room\n");
+    shell(clone, `git add committed.txt && git commit -q -m "Room commit"`, clone);
+    await writeFile(join(clone, "README.md"), "# Fixture\nuncommitted line\n");
+    await writeFile(join(clone, "draft.md"), "fresh uncommitted file\n");
+
+    // Act
+    const diff = await board.call("sandbox_diff", { room: 1 });
+    const patch = await board.call("sandbox_diff", { room: 1, path: "README.md" });
+
+    // Assert: committed, uncommitted and new files are all measured against the pinned base.
+    expect(diff.isError).toBe(false);
+    expect(diff.text).toContain(`#1 · base ${base}`);
+    expect(diff.text).toContain("Changes  +3 −0");
+    expect(diff.text).toContain("committed.txt");
+    expect(diff.text).toContain("draft.md");
+    expect(diff.text).toContain("README.md");
+    expect(diff.text).not.toContain("repo-later.txt");
+    expect(patch.isError).toBe(false);
+    expect(patch.text).toContain("+uncommitted line");
+
+    // Act: change the room again and read again; nothing is cached.
+    await writeFile(join(clone, "README.md"), "# Fixture\nuncommitted line\nlater line\n");
+    const fresh = await board.call("sandbox_diff", { room: 1 });
+    const freshPatch = await board.call("sandbox_diff", { room: 1, path: "README.md" });
+
+    // Assert: the fresh diff includes the later work as well.
+    expect(fresh.isError).toBe(false);
+    expect(fresh.text).toContain(`#1 · base ${base}`);
+    expect(fresh.text).toContain("Changes  +4 −0");
+    expect(freshPatch.text).toContain("+later line");
+  });
+
+  test("a clean read is not an error while a failed VM read is reported and can recover", async () => {
+    // Arrange
+    await using fixture = await createFixture();
+    const board = await fixture.open();
+    await board.call("room_create", { message: "Inspect an empty change set" });
+    await waitForAnswer(board);
+
+    // Act: read a clean sandbox.
+    const clean = await board.call("sandbox_diff", { room: 1 });
+
+    // Assert: a clean sandbox is a successful read with no changes, and an absent path is named.
+    expect(clean.isError).toBe(false);
+    expect(clean.text).toMatch(/#1 · base [0-9a-f]{7}\nNo changes\.$/);
+    const missing = await board.call("sandbox_diff", { room: 1, path: "missing.txt" });
+    expect(missing.isError).toBe(false);
+    expect(missing.text).toContain('Path "missing.txt" is not in #1\'s changes.');
+
+    // Act: fail the VM read.
+    fixture.vm.handlers.onRun = () => {
+      throw new Error("sandbox read failed: git is unavailable");
+    };
+    const failed = await board.call("sandbox_diff", { room: 1 });
+
+    // Assert: the failure is an error, not an empty/clean result, and the room stays readable.
+    expect(failed.isError).toBe(true);
+    expect(failed.text).toContain("sandbox read failed: git is unavailable");
+    expect(failed.text).not.toContain("No changes.");
+    expect((await board.call("room_read", { room: 1 })).text).toContain("(open, idle)");
+
+    // Act: clear the failure and read again.
+    fixture.vm.handlers.onRun = undefined;
+    const recovered = await board.call("sandbox_diff", { room: 1 });
+
+    // Assert: the next read succeeds cleanly.
+    expect(recovered.isError).toBe(false);
+    expect(recovered.text).toContain("No changes.");
+  });
+
+  test("export refuses a checked-out repository branch without changing either side", async () => {
+    // Arrange
+    await using fixture = await createFixture();
+    const board = await fixture.open();
+    await board.call("room_create", { message: "Land the room change" });
+    await waitForAnswer(board);
+    const clone = fixture.vm.clone;
+
+    // Room work is committed; the repository's checked-out branch has its own uncommitted work.
+    await writeFile(join(clone, "room.txt"), "room work\n");
+    shell(clone, `git add room.txt && git commit -q -m "Room work"`, clone);
+    await writeFile(join(fixture.repo, "README.md"), "# Fixture\nrepository working change\n");
+    const repoHead = shell(fixture.repo, "git rev-parse HEAD", fixture.repo);
+    const repoStatus = shell(fixture.repo, "git status --porcelain", fixture.repo);
+    const repoReadme = await readFile(join(fixture.repo, "README.md"), "utf8");
+    const roomHead = shell(clone, "git rev-parse HEAD", clone);
+    const roomStatus = shell(clone, "git status --porcelain", clone);
+
+    // Act: export onto main, which is checked out in the repository.
+    const queued = await board.call("sandbox_export", { room: 1, branch: "main" });
+    expect(queued.isError).toBe(false);
+    expect(queued.text).toContain("Exporting #1's work to main.");
+
+    // Assert: the repository and the room are both unchanged, and the manager sees Git's refusal.
+    const report = await waitForTransferReport(board, "refusing to fetch into branch", "checked-out export refusal");
+    expect(report.text).toContain("[sandbox] push failed:");
+    expect(report.text).toContain("refs/heads/main");
+    expect(shell(fixture.repo, "git rev-parse HEAD", fixture.repo)).toBe(repoHead);
+    expect(shell(fixture.repo, "git status --porcelain", fixture.repo)).toBe(repoStatus);
+    expect(await readFile(join(fixture.repo, "README.md"), "utf8")).toBe(repoReadme);
+    expect(existsSync(join(fixture.repo, "room.txt"))).toBe(false);
+    expect(shell(clone, "git rev-parse HEAD", clone)).toBe(roomHead);
+    expect(shell(clone, "git status --porcelain", clone)).toBe(roomStatus);
+    expect(await readFile(join(clone, "room.txt"), "utf8")).toBe("room work\n");
+    expect((await board.call("sandbox_diff", { room: 1 })).text).toContain("room.txt");
+  });
+
+  test("export refuses a diverged repository branch without changing either side", async () => {
+    // Arrange
+    await using fixture = await createFixture();
+    const board = await fixture.open();
+    await board.call("room_create", { message: "Land the room change" });
+    await waitForAnswer(board);
+    const clone = fixture.vm.clone;
+
+    // The repository branch has a commit the room does not, and is not checked out.
+    shell(
+      fixture.repo,
+      `git checkout -q -b review/diverged && echo "repository work" > repo.txt && git add repo.txt && git commit -q -m "Repository work" && git checkout -q main`,
+      fixture.repo,
+    );
+    await writeFile(join(clone, "room.txt"), "room work\n");
+    shell(clone, `git add room.txt && git commit -q -m "Room work"`, clone);
+
+    const mainHead = shell(fixture.repo, "git rev-parse HEAD", fixture.repo);
+    const divergedHead = shell(fixture.repo, "git rev-parse review/diverged", fixture.repo);
+    const repoStatus = shell(fixture.repo, "git status --porcelain", fixture.repo);
+    const roomHead = shell(clone, "git rev-parse HEAD", clone);
+    const roomStatus = shell(clone, "git status --porcelain", clone);
+
+    // Act
+    const queued = await board.call("sandbox_export", { room: 1, branch: "review/diverged" });
+    expect(queued.isError).toBe(false);
+    expect(queued.text).toContain("Exporting #1's work to review/diverged.");
+
+    // Assert: Git's non-fast-forward refusal is reported and neither branch moved.
+    const report = await waitForTransferReport(board, "non-fast-forward", "diverged export refusal");
+    expect(report.text).toContain("[sandbox] push failed:");
+    expect(report.text).toContain("review/diverged");
+    expect(shell(fixture.repo, "git rev-parse review/diverged", fixture.repo)).toBe(divergedHead);
+    expect(shell(fixture.repo, "git rev-parse HEAD", fixture.repo)).toBe(mainHead);
+    expect(shell(fixture.repo, "git status --porcelain", fixture.repo)).toBe(repoStatus);
+    expect(shell(fixture.repo, "git show review/diverged:repo.txt", fixture.repo)).toBe("repository work");
+    expect(existsSync(join(fixture.repo, "room.txt"))).toBe(false);
+    expect(shell(clone, "git rev-parse HEAD", clone)).toBe(roomHead);
+    expect(shell(clone, "git status --porcelain", clone)).toBe(roomStatus);
+    expect(await readFile(join(clone, "room.txt"), "utf8")).toBe("room work\n");
+    expect(existsSync(join(clone, "repo.txt"))).toBe(false);
+    expect((await board.call("sandbox_diff", { room: 1 })).text).toContain("room.txt");
+  });
+
+  test("a conflicting import reports the conflict and preserves the room's edits", async () => {
+    // Arrange
+    await using fixture = await createFixture();
+    const board = await fixture.open();
+    await board.call("room_create", { message: "Bring in the branch" });
+    await waitForAnswer(board);
+    const clone = fixture.vm.clone;
+
+    shell(
+      fixture.repo,
+      `git checkout -q -b feature/conflict && printf '# Fixture\\nbranch change\\n' > README.md && git add README.md && git commit -q -m "Branch change" && git checkout -q main`,
+      fixture.repo,
+    );
+    await writeFile(join(clone, "README.md"), "# Fixture\nroom change\n");
+    shell(clone, `git add README.md && git commit -q -m "Room change"`, clone);
+    await writeFile(join(clone, "keep.txt"), "room uncommitted\n");
+
+    const mainHead = shell(fixture.repo, "git rev-parse HEAD", fixture.repo);
+    const branchHead = shell(fixture.repo, "git rev-parse feature/conflict", fixture.repo);
+    const repoStatus = shell(fixture.repo, "git status --porcelain", fixture.repo);
+    const roomHead = shell(clone, "git rev-parse HEAD", clone);
+    const roomStatus = shell(clone, "git status --porcelain", clone);
+
+    // Act
+    const queued = await board.call("sandbox_import", { room: 1, branch: "feature/conflict" });
+    expect(queued.isError).toBe(false);
+    expect(queued.text).toContain("Importing feature/conflict into #1.");
+
+    // Assert: the conflict itself is reported to the manager through the room's history.
+    const report = await waitForTransferReport(board, "CONFLICT", "conflicting import report");
+    expect(report.text).toContain("input: [sandbox]");
+    expect(report.text).toContain("Automatic merge failed");
+
+    // Assert: Git's abort left both the repository and the room's committed and uncommitted work untouched.
+    expect(shell(fixture.repo, "git rev-parse feature/conflict", fixture.repo)).toBe(branchHead);
+    expect(shell(fixture.repo, "git rev-parse HEAD", fixture.repo)).toBe(mainHead);
+    expect(shell(fixture.repo, "git status --porcelain", fixture.repo)).toBe(repoStatus);
+    expect(await readFile(join(clone, "README.md"), "utf8")).toBe("# Fixture\nroom change\n");
+    expect(await readFile(join(clone, "keep.txt"), "utf8")).toBe("room uncommitted\n");
+    expect(existsSync(join(clone, ".git", "MERGE_HEAD"))).toBe(false);
+    expect(shell(clone, "git rev-parse HEAD", clone)).toBe(roomHead);
+    expect(shell(clone, "git status --porcelain", clone)).toBe(roomStatus);
+    const diff = await board.call("sandbox_diff", { room: 1 });
+    expect(diff.isError).toBe(false);
+    expect(diff.text).toContain("README.md");
+    expect(diff.text).toContain("keep.txt");
+  });
+});
