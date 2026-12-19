@@ -33,9 +33,10 @@ with the limit and the fix you'd propose.
 Plan before you start anyone: the pieces, what each settles, which can
 run together, and who builds and who reviews each. Your workers give you
 more hands and an independent eye, but each one costs a brief and the
-time it takes to learn the code. For small or tightly coupled work, do
-it yourself or use one worker. Change the plan when you learn something,
-not each time a report comes in.
+time it takes to learn the code. Default to the engineer for substantial
+implementation when the room has one. For small or tightly coupled work,
+do it yourself or use one worker. Change the plan when you learn
+something, not each time a report comes in.
 
 A worker starts with its role and your brief, nothing else. It hasn't
 seen the coding agent's brief, the pages you read, or what you decided.
@@ -77,6 +78,13 @@ Your final answer leads with where things stand: what changed and where
 what is still open or needs a decision. Say how you know each thing:
 seen, run, or only read.`;
 
+/** The configured workers, with their role text, for the manager's prompt. */
+function availableWorkers(roles: readonly Worker[]): string {
+  if (roles.length === 0) return "";
+  const entries = roles.map(({ name, role }) => `- ${name}: ${role.trim().replace(/\n(?=.)/g, "\n  ")}`);
+  return ["Available workers (use the name with worker_create):", ...entries].join("\n");
+}
+
 /** How long something ran: `45s`, `8m`, `2h 5m`. */
 function elapsed(ms: number): string {
   const seconds = Math.max(0, Math.floor(ms / 1000));
@@ -96,12 +104,7 @@ export function createManagerExtension(
     sections: [
       // Built on every request, so a page's latest text applies.
       section("manager", () =>
-        [
-          BOARD_MANAGER_INSTRUCTION,
-          `Worker roles: ${roles.map(({ name }) => name).join(", ") || "none"}.`,
-          manager.role,
-          ...briefing(manager, pages),
-        ]
+        [BOARD_MANAGER_INSTRUCTION, availableWorkers(roles), manager.role, ...briefing(manager, pages)]
           .filter(Boolean)
           .join("\n\n"),
       ),
