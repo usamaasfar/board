@@ -81,15 +81,19 @@ if [ "$mode" = vm ]; then
   name="smoke-$$"
   cleanup() {
     if [ -d "$scratch" ]; then
-      HOME="$scratch/home" MSB_HOME="$scratch/msb-home" \
-        python3 "$helper" --stop "$board" "$scratch" "$name" >/dev/null 2>&1 || true
-      rm -rf "$scratch"
+      if HOME="$scratch/home" MSB_HOME="$scratch/msb-home" \
+        python3 "$helper" --stop "$board" "$scratch" "$name" >/dev/null 2>&1; then
+        rm -rf "$scratch" || { printf 'smoke: cleanup incomplete; kept %s\n' "$scratch" >&2; exit 1; }
+      else
+        printf 'smoke: cleanup incomplete; kept %s\n' "$scratch" >&2
+        exit 1
+      fi
     fi
   }
   trap cleanup EXIT
   trap 'exit 1' INT TERM HUP
   HOME="$scratch/home" MSB_HOME="$scratch/msb-home" \
-    python3 "$helper" "$board" "$artifact" "$scratch" "$name"
+    python3 "$helper" "$board" "$scratch" "$name"
   exit $?
 fi
 

@@ -31,6 +31,10 @@ ROOM_TIMEOUT = 300
 EXPORT_TIMEOUT = 90
 REPORT_TIMEOUT = 60
 STOP_TIMEOUT = 35
+CLOSE_WAIT = 30
+KILL_WAIT = 3
+MSB_TIMEOUT = 30
+STOP_POLL = 0.1
 POLL = 1
 
 
@@ -192,8 +196,8 @@ def start_model(board):
 class Smoke:
     def __init__(self, argv):
         self.board = Path(argv[1])
-        self.scratch = Path(argv[3])
-        self.name = argv[4]
+        self.scratch = Path(argv[2])
+        self.name = argv[3]
         self.repo = self.scratch / "repo"
         self.home = self.scratch / "home"
         self.msb_home = self.scratch / "msb-home"
@@ -406,6 +410,57 @@ class Smoke:
             raise
 
 
+def read_pid(pid_file):
+    try:
+        pid = int(pid_file.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+    return pid if pid > 0 else None
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    stat = Path("/proc/%d/stat" % pid)
+    if stat.exists():
+        try:
+            if stat.read_text(encoding="utf-8").rsplit(")", 1)[1].split()[0] == "Z":
+                return False
+        except (OSError, IndexError):
+            pass
+    return True
+
+
+def remove_room_vm(board, scratch, name, env):
+    msb = Path(board).parent / "runtime" / "bin" / "msb"
+    try:
+        root = scratch.resolve()
+        state = (scratch / "msb-home").resolve()
+        if (
+            os.path.commonpath([str(root), str(state)]) != str(root)
+            or state == root
+            or not msb.is_file()
+            or not os.access(str(msb), os.X_OK)
+        ):
+            return False
+    except (OSError, ValueError):
+        return False
+    room = "%s-room-1" % name
+    try:
+        result = subprocess.run(
+            [str(msb), "remove", "--force", room], cwd=str(scratch), env=env, capture_output=True, text=True,
+            timeout=MSB_TIMEOUT,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return False
+    output = result.stdout + result.stderr
+    return result.returncode == 0 or ("sandbox not found" in output and room in output)
+
+
 def stop_board(board, scratch, name):
     scratch = Path(scratch)
     home = scratch / "home"
@@ -418,38 +473,56 @@ def stop_board(board, scratch, name):
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": "/dev/null",
     }
+    pid_file = home / "workspaces" / name / "pid"
+    if not pid_file.exists():
+        return True
     cwd = scratch / "repo" if (scratch / "repo").exists() else scratch
-    stopped = False
     try:
-        result = subprocess.run(
+        subprocess.run(
             [str(board), "stop", name], cwd=str(cwd), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             timeout=STOP_TIMEOUT,
         )
-        stopped = result.returncode == 0
     except (subprocess.TimeoutExpired, OSError):
         pass
-    if stopped:
-        return
-    pid_file = home / "workspaces" / name / "pid"
-    try:
-        pid = int(pid_file.read_text(encoding="utf-8").strip())
-        os.kill(pid, signal.SIGTERM)
-        deadline = time.monotonic() + 3
-        while time.monotonic() < deadline:
+    deadline = time.monotonic() + CLOSE_WAIT
+    while pid_file.exists() and time.monotonic() < deadline:
+        pid = read_pid(pid_file)
+        if pid is not None and not alive(pid):
+            break
+        time.sleep(STOP_POLL)
+    if not pid_file.exists():
+        return True
+    pid = read_pid(pid_file)
+    if pid is None:
+        return False
+    if alive(pid):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        except OSError:
+            return False
+        deadline = time.monotonic() + KILL_WAIT
+        while alive(pid) and time.monotonic() < deadline:
+            time.sleep(STOP_POLL)
+        if alive(pid):
             try:
-                os.kill(pid, 0)
+                os.kill(pid, signal.SIGKILL)
             except ProcessLookupError:
-                return
-            time.sleep(0.1)
-        os.kill(pid, signal.SIGKILL)
-    except (OSError, ValueError):
-        pass
+                pass
+            except OSError:
+                return False
+            deadline = time.monotonic() + KILL_WAIT
+            while alive(pid) and time.monotonic() < deadline:
+                time.sleep(STOP_POLL)
+        if alive(pid):
+            return False
+    return remove_room_vm(board, scratch, name, env)
 
 
 def main():
     if sys.argv[1:2] == ["--stop"]:
-        stop_board(sys.argv[2], sys.argv[3], sys.argv[4])
-        return 0
+        return 0 if stop_board(sys.argv[2], sys.argv[3], sys.argv[4]) else 1
     smoke = Smoke(sys.argv)
     try:
         smoke.run()
