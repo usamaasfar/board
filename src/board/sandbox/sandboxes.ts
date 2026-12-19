@@ -150,7 +150,12 @@ export class Sandboxes {
    */
   async changes(room: number, path?: string, signal?: AbortSignal): Promise<Changes> {
     return this.inspect(room, signal, async () => {
-      const base = (await Bun.file(this.base(room)).text()).trim();
+      const recorded = (
+        await Bun.file(this.base(room))
+          .text()
+          .catch(() => "")
+      ).trim();
+      const base = recorded || ((await this.roomBase(room))?.commit.trim() ?? "");
       if (!base) throw new Error(`Room #${room}'s sandbox has no pinned base.`);
       const output = frame();
       const { diff, patch } = changesOutput(
