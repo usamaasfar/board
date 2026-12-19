@@ -217,13 +217,19 @@ a durable task that reports in the room's history. Reading a room
 never starts its VM or changes Git state.
 
 A clone is the VM's, its Git configuration included, so the host
-never runs Git in it: Git that reads or changes a clone runs in its
-VM, and work moves between the clone and the repository as bundles.
-The VM reports the room's changes and files whenever its work may
-have changed; the host keeps the report beside the clone, out of
-the VM's reach, and reads only the files it lists, inside the
-clone, through no link. Host Git gets a minimal environment, never the
-Board's credentials.
+never runs Git in it and never reads its files: Git that reads or
+changes a clone runs in its VM, and work moves between the clone
+and the repository as bundles. Host Git gets a minimal environment,
+never the Board's credentials.
+
+Reviewing a room's files or changes asks its VM directly, on demand,
+starting the VM first if it was idle. Nothing is cached, persisted
+or watched in the background. Changes are always worked out in the
+VM against the commit the room opened on, including committed and
+fresh uncommitted work. Ordinary room reads, transcripts and the
+overview never start a VM. Inspecting a closed room's retained
+sandbox may start its VM without reopening the room; it stops again
+after the idle timeout. An expired room's sandbox is never recreated.
 
 ### The terminal
 

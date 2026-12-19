@@ -61,11 +61,11 @@ Paths are lowercase segments joined by `/`: `design/product`. Everyone reads pag
 
 | Tool                            | Result                                                                                                                                  |
 | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `sandbox_diff(room, path?)`     | The room's changes against its base, from the VM's last report: a summary, or with `path` that file's full patch. Doesn't start the VM. |
+| `sandbox_diff(room, path?)`     | The room's current changes against its base, read from its VM: a summary, or with `path` that file's full patch. Starts the VM if idle. |
 | `sandbox_export(room, branch?)` | Commits the room's pending work and puts it on a local branch, the room's own by default. Only a fast-forward.                          |
 | `sandbox_import(room, branch)`  | Merges a local branch into the room.                                                                                                    |
 
-`sandbox_diff` covers committed and uncommitted work, including new files. The report doesn't refresh when you read it; the summary says how old it is.
+`sandbox_diff` starts the room's VM if it is idle and waits until it's ready, then reads fresh changes from the pinned base through the VM, including committed and uncommitted work and new files. Every call is fresh: nothing is cached or refreshed in the background. A successful empty result says `No changes.`; a path not in the changes says so; startup or read failures return the error. Ordinary `view` and `room_read` calls never start the VM. Inspecting a closed room's retained sandbox wakes its VM without reopening the room; an expired room's sandbox is never recreated.
 
 Export and import run as durable transfers. The tool returns once the transfer is queued; the room's history reports how it went, and the manager is told. Neither fetches nor pushes. Stopping a room doesn't cancel a transfer.
 

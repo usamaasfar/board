@@ -10,7 +10,9 @@ The VM stops after five idle minutes and when the room closes. The clone stays.
 
 ## Review the work
 
-Ask your coding agent what changed. It reads the room's latest changes without starting the VM, file by file, and checks them against what you asked for. Gaps go back to the same room.
+Ask your coding agent what changed. `sandbox_diff` and the terminal’s sandbox views ask the room’s VM directly, on demand, and work out its changes against the starting commit, including committed and fresh uncommitted work. If the VM is idle, the read starts it first and waits until it’s ready; nothing is cached, so a read can’t be stale. Ordinary room reads don’t start the VM.
+
+The terminal shows `Starting sandbox…` while an idle VM boots for a file or changes view, then the content or the error. `Ctrl+R` reads the open view again. Inspecting a closed room’s retained sandbox also starts its VM if needed, without reopening the room; the VM stops again after five idle minutes. An expired room’s sandbox can’t be read or recreated. Gaps go back to the same room.
 
 ## Land it
 
