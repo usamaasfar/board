@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import {
   type AgentChange,
   type ConversationId,
@@ -10,6 +10,7 @@ import {
   LiveDoc,
   ROOT_CONVERSATION_ID,
   type TaskId,
+  type TaskRuntime,
   type Tx,
 } from "@earendil-works/pi-durable";
 import type { SandboxStatus } from "../../shared/overview.ts";
@@ -75,6 +76,34 @@ type StartInput = { room?: number; text?: string };
 type StartCheckpoint = { phase: "start" } | { phase: "legacy" } | { phase: "deliver"; round: number };
 
 /**
+ * Ensures the room's sandbox is up before any startup phase admits work, recording the failure on the room once if it
+ * cannot start. A resumed phase must check again: the VM may have stopped while the Board was away.
+ */
+async function ensureSandbox(
+  sandboxes: Sandboxes,
+  roomId: number,
+  runtime: TaskRuntime<StartInput, StartCheckpoint, null, object>,
+  context: Context,
+): Promise<boolean> {
+  try {
+    await sandboxes.start(roomId, runtime.signal);
+    return true;
+  } catch (error) {
+    if (runtime.signal.aborted) throw error;
+    const message = (error instanceof Error ? error.message : String(error)).trim() || "Sandbox startup failed.";
+    await runtime.commit(async (tx) => {
+      const stored = (await tx.doc(Rooms)).rooms.find((known) => known.id === roomId);
+      if (stored && (stored.startup === runtime.taskId || stored.startup === undefined)) {
+        delete stored.startup;
+        stored.sandboxError = { message, at: runtime.now() };
+      }
+      return COMPLETED;
+    }, context);
+    return false;
+  }
+}
+
+/**
  * Brings a room's sandbox up before its manager starts work, delivers the inputs waiting for it, and records a startup
  * failure once. Created with the room and whenever an idle room gets a message its sandbox isn't ready for; the Board's
  * manager conversation owns it, so stopping or closing the room reaches it.
@@ -99,25 +128,18 @@ export function createStartTask(sandboxes: Sandboxes) {
             : known.id === task.input.room,
         );
         if (!room) throw new Error(`No room for conversation ${runtime.conversationId}.`);
-        try {
-          await sandboxes.start(room.id, runtime.signal);
-        } catch (error) {
-          if (runtime.signal.aborted) throw error;
-          const message = (error instanceof Error ? error.message : String(error)).trim() || "Sandbox startup failed.";
-          await runtime.commit(async (tx) => {
-            const stored = (await tx.doc(Rooms)).rooms.find((known) => known.id === room.id);
-            if (stored && (stored.startup === runtime.taskId || stored.startup === undefined)) {
-              delete stored.startup;
-              stored.sandboxError = { message, at: runtime.now() };
-            }
-            return COMPLETED;
-          }, context);
-          return;
-        }
+        if (!(await ensureSandbox(sandboxes, room.id, runtime, context))) return;
         const next: StartCheckpoint = task.input.text ? { phase: "legacy" } : { phase: "deliver", round: 0 };
         await runtime.commit(() => ({ status: "running", checkpoint: next }), context);
       },
       legacy: async (task, runtime, context) => {
+        const room = (await runtime.snapshot(Rooms, context))?.rooms.find((known) =>
+          task.input.room === undefined
+            ? known.conversationId === runtime.conversationId
+            : known.id === task.input.room,
+        );
+        if (!room) throw new Error(`No room for conversation ${runtime.conversationId}.`);
+        if (!(await ensureSandbox(sandboxes, room.id, runtime, context))) return;
         const conversation = await runtime.conversation(runtime.conversationId, context);
         if (!conversation) throw new Error(`Manager ${runtime.conversationId} has no conversation.`);
         await runtime.commit(async (tx) => {
@@ -138,6 +160,15 @@ export function createStartTask(sandboxes: Sandboxes) {
         }, context);
       },
       deliver: async (task, runtime, context) => {
+        const target = (await runtime.snapshot(Rooms, context))?.rooms.find(
+          (known) => known.conversationId === runtime.conversationId,
+        );
+        if (!target) throw new Error(`No room for conversation ${runtime.conversationId}.`);
+        if (target.startup !== runtime.taskId) {
+          await runtime.commit(() => COMPLETED, context);
+          return;
+        }
+        if (!(await ensureSandbox(sandboxes, target.id, runtime, context))) return;
         const conversation = await runtime.conversation(runtime.conversationId, context);
         if (!conversation) throw new Error(`Manager ${runtime.conversationId} has no conversation.`);
         const round = task.state.checkpoint.round;
