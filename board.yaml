@@ -3,8 +3,8 @@ cwd: . # the repo workers work on, relative to this file
 
 # The team that builds board. A coding agent opens rooms over MCP; each room's manager runs this team.
 manager:
-  model: opencode-go/deepseek-v4.1-flash
-  thinking: high
+  model: openai-codex/gpt-6.2-sol
+  thinking: medium
   mcp: [context7]
   instructions: [skills/ask-before-adding-tests, instructions/manager-research]
   skills: [principle-imp, principle-bug, blunt-code, review, research, manage-board-tasks, unslop]
