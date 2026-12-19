@@ -266,8 +266,8 @@ export class App implements Component {
   private readonly connection: Connection;
   /** The latest direct read of the open room's changes, kept only for its selection and title. */
   private readonly changesDiffs = new Map<number, Diff>();
-  /** The room whose first changes summary may select its first file's patch once. */
-  private initialChanges: number | undefined;
+  /** The room whose next settled changes result may select and follow one available path. */
+  private changeFollow: number | undefined;
   private wheelRegions: { x: number; y: number; width: number; rows: number; wheel: (step: number) => void }[] = [];
   private ticker?: ReturnType<typeof setInterval>;
 
@@ -899,8 +899,7 @@ export class App implements Component {
     this.opened = place.opened;
     this.files = copyFiles(place.files);
     this.changesDiffs.clear();
-    this.initialChanges =
-      this.files?.changes !== undefined && this.files.changePath === undefined ? this.files.room : undefined;
+    this.changeFollow = this.files?.changes !== undefined ? this.files.room : undefined;
     this.focus = place.focus;
     this.scroll = { ...place.scroll };
     this.constrainFocus();
@@ -1041,7 +1040,7 @@ export class App implements Component {
     this.opened = undefined;
     this.files = undefined;
     this.changesDiffs.clear();
-    this.initialChanges = undefined;
+    this.changeFollow = undefined;
     this.inside = [];
     this.sidebarViewport.follow();
     this.listViewport.follow();
@@ -1129,7 +1128,7 @@ export class App implements Component {
     this.opened = undefined;
     this.files = { room: room.id, dir: "", item: 0, up: [], returnFocus };
     this.changesDiffs.delete(room.id);
-    this.initialChanges = undefined;
+    this.changeFollow = undefined;
     this.focus = "files";
     this.filesViewport.follow();
     this.resetDetail();
@@ -1240,7 +1239,7 @@ export class App implements Component {
       this.worker = 0;
       this.opened = undefined;
       this.files = undefined;
-      this.initialChanges = undefined;
+      this.changeFollow = undefined;
       this.changesDiffs.clear();
       this.inside = [];
       this.listViewport.follow();
@@ -1251,7 +1250,7 @@ export class App implements Component {
       this.worker = 0;
       this.opened = undefined;
       this.files = undefined;
-      this.initialChanges = undefined;
+      this.changeFollow = undefined;
       this.changesDiffs.clear();
       this.resetDetail();
     }
@@ -1381,7 +1380,7 @@ export class App implements Component {
     const returnFocus = this.files?.returnFocus;
     const leaving = this.files?.room;
     this.opened = undefined;
-    this.initialChanges = undefined;
+    this.changeFollow = undefined;
     const room = this.sandboxRoom();
     this.files = this.files || !room ? undefined : { room: room.id, dir: "", item: 0, up: [], returnFocus: this.focus };
     if (!this.files && leaving !== undefined) this.changesDiffs.delete(leaving);
@@ -1435,11 +1434,11 @@ export class App implements Component {
     if (files.changes === undefined) {
       files.changes = 0;
       files.changePath = undefined;
-      this.initialChanges = files.room;
+      this.changeFollow = files.room;
     } else {
       files.changes = undefined;
       files.changePath = undefined;
-      this.initialChanges = undefined;
+      this.changeFollow = undefined;
     }
     this.filesViewport.follow();
     this.focus = "files";
@@ -1580,7 +1579,7 @@ export class App implements Component {
       // The room behind an open sandbox is gone or expired: close it rather than show a stale sandbox.
       this.files = undefined;
       this.changesDiffs.delete(vanished);
-      this.initialChanges = undefined;
+      this.changeFollow = undefined;
       if (this.focus === "files" || this.focus === "detail") this.focus = "list";
     }
     // Sections and items come and go (`board.yaml` changes on restart); keep the selection on ones that exist.
@@ -1661,13 +1660,21 @@ export class App implements Component {
   /** A followed detail produced a value or error: keep the sandbox selection in step and redraw. */
   private detailChanged(): void {
     const followed = this.connection.current();
+    if (
+      followed?.error &&
+      followed.detail.kind === "changes" &&
+      this.files?.changes !== undefined &&
+      followed.detail.room === this.files.room &&
+      this.changeFollow === this.files.room
+    )
+      this.changeFollow = undefined;
     if (this.syncInspection(followed)) this.followSelected();
     this.tui.requestRender();
   }
 
   /**
-   * Records the latest changes summary and keeps the selected file by identity. Returns true only when an initial
-   * summary should select its first file's patch once; later responses never start another read.
+   * Records the latest changes summary and keeps the selected file by identity. On the first result after opening or
+   * refreshing, selects and follows one available path if it still needs its patch; later responses never chain reads.
    */
   private syncInspection(followed: Followed | undefined): boolean {
     const files = this.files;
@@ -1684,38 +1691,32 @@ export class App implements Component {
     const changes = value as Changes;
     this.changesDiffs.set(files.room, changes.diff);
     if (files.changes === undefined) return false;
+    const allow = this.changeFollow === files.room;
+    if (allow) this.changeFollow = undefined;
     const count = changes.diff.files.length;
     const requested = followed.detail.path;
-    if (requested === undefined) {
-      const initial = this.initialChanges === files.room;
-      this.initialChanges = undefined;
-      files.changes = count ? clamp(files.changes, count) : 0;
-      if (initial && count) {
-        files.changePath = changes.diff.files[files.changes]?.path;
-        return true;
-      }
-      if (files.changePath !== undefined) {
-        const at = changes.diff.files.findIndex((file) => file.path === files.changePath);
-        if (at >= 0) files.changes = at;
-      }
-      if (!count && this.focus === "detail") this.focus = "files";
-      return false;
+    const old = files.changePath;
+    const oldAt = old === undefined ? -1 : changes.diff.files.findIndex((file) => file.path === old);
+    const hasPatch = (path: string) => requested === path && (value as Changes).file !== undefined;
+    if (old !== undefined && oldAt >= 0) {
+      files.changes = oldAt;
+      files.changePath = old;
+      return allow && !hasPatch(old);
     }
-    const at = changes.diff.files.findIndex((file) => file.path === requested);
-    if (at >= 0) {
-      files.changes = at;
-      files.changePath = requested;
-    } else {
-      files.changes = count ? clamp(files.changes, count) : 0;
-      files.changePath = requested;
-      if (this.focus === "detail") this.focus = "files";
-    }
-    return false;
+    files.changes = count ? clamp(files.changes, count) : 0;
+    if (old !== undefined && this.focus === "detail") this.focus = "files";
+    if (!count && this.focus === "detail") this.focus = "files";
+    if (!allow || !count) return false;
+    const target = changes.diff.files[files.changes]?.path;
+    if (target === undefined) return false;
+    files.changePath = target;
+    return !hasPatch(target);
   }
 
-  /** Reads the open sandbox view again, fresh. */
+  /** Reads the open sandbox view again, fresh, allowing one follow from its first result. */
   private refreshInspection(): void {
     if (!this.files) return;
+    if (this.files.changes !== undefined) this.changeFollow = this.files.room;
     this.connection.refresh();
   }
 
