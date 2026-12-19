@@ -1,1 +1,3 @@
-{ "entry": ["src/**/*.test.ts"] }
+{
+  "entry": ["src/**/*.test.ts", "tests/**/*.test.ts"]
+}
