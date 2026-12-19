@@ -59,6 +59,8 @@ export type RoomState = { state: "open" | "closed" | "expired"; closing: boolean
 export class Sandboxes {
   private readonly connections = new Map<number, ReturnType<typeof connectExecution>>();
   private readonly idle = new Map<number, Timer>();
+  /** Stops under way, so a new start waits for them instead of racing the VM's stop. */
+  private readonly stopping = new Map<number, Promise<void>>();
   /** Rooms whose VM runs. */
   private readonly up = new Set<number>();
   /** Changes whenever a room's VM is stopped or removed, so an overlapping inspection can't revive it. */
@@ -98,9 +100,16 @@ export class Sandboxes {
    * the VM work itself finishes, and the next call joins it.
    */
   async start(room: number, signal?: AbortSignal): Promise<ExecutionEnv> {
+    signal?.throwIfAborted();
+    if (this.removed.has(room)) throw new Error(`Room #${room} is over: its sandbox was removed.`);
+    while (this.stopping.has(room)) {
+      await untilAborted(this.stopping.get(room) as Promise<void>, signal);
+      signal?.throwIfAborted();
+    }
     if (this.removed.has(room)) throw new Error(`Room #${room} is over: its sandbox was removed.`);
     let connection = this.connections.get(room);
     if (!connection) {
+      signal?.throwIfAborted();
       connection = this.connect(room);
       this.connections.set(room, connection);
       connection.catch(() => this.connections.delete(room));
@@ -117,7 +126,8 @@ export class Sandboxes {
 
   /** What the overview shows of the room's sandbox. Never starts its VM. */
   state(room: number): SandboxState {
-    const sandbox = this.up.has(room) ? "running" : existsSync(join(this.clone(room), ".git")) ? "idle" : "none";
+    const running = this.up.has(room) && !this.stopping.has(room);
+    const sandbox = running ? "running" : existsSync(join(this.clone(room), ".git")) ? "idle" : "none";
     return { sandbox };
   }
 
@@ -174,6 +184,17 @@ export class Sandboxes {
     this.generations.set(room, (this.generations.get(room) ?? 0) + 1);
     clearTimeout(this.idle.get(room));
     this.idle.delete(room);
+    const previous = this.stopping.get(room) ?? Promise.resolve();
+    const current = previous.catch(() => {}).then(() => this.stopRoom(room));
+    let done: Promise<void>;
+    done = current.finally(() => {
+      if (this.stopping.get(room) === done) this.stopping.delete(room);
+    });
+    this.stopping.set(room, done);
+    await done;
+  }
+
+  private async stopRoom(room: number): Promise<void> {
     const connection = this.connections.get(room);
     this.connections.delete(room);
     await (await connection?.catch(() => undefined))?.close();
@@ -213,9 +234,13 @@ export class Sandboxes {
     this.changed();
   }
 
-  /** Stops every VM this process started. */
+  /** Stops every VM this process started, including stops already under way. */
   async close(): Promise<void> {
-    await Promise.all([...this.connections.keys()].map((room) => this.stop(room)));
+    while (this.connections.size || this.stopping.size) {
+      const pending = [...this.stopping.values()];
+      const rooms = [...this.connections.keys()].filter((room) => !this.stopping.has(room));
+      await Promise.all([...pending, ...rooms.map((room) => this.stop(room))]);
+    }
   }
 
   private async connect(room: number) {
@@ -258,11 +283,13 @@ export class Sandboxes {
   /** Runs a read in the room's VM, guarding closed, expired and overlapping lifecycle changes. */
   private async inspect<T>(room: number, signal: AbortSignal | undefined, read: () => Promise<T>): Promise<T> {
     if (this.removed.has(room)) throw new Error(`Room #${room} is over: its sandbox was removed.`);
+    const generation = this.generations.get(room) ?? 0;
     const before = await this.roomState(room);
     if (before.state === "expired") throw new Error(`Room #${room} is over: its sandbox was removed.`);
     if (before.state === "closed" && before.closing) throw new Error(`Room #${room} is closing.`);
     if (before.state === "closed" && this.state(room).sandbox === "none") throw new Error(`#${room} has no sandbox.`);
-    const generation = this.generations.get(room) ?? 0;
+    if ((this.generations.get(room) ?? 0) !== generation || this.removed.has(room))
+      throw new Error(`Room #${room}'s sandbox stopped.`);
     await this.start(room, signal);
     const verify = async () => {
       if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new Error("Aborted.");
@@ -272,24 +299,25 @@ export class Sandboxes {
       const closed = before.state === "open" && after.state === "closed";
       const closing = after.state === "closed" && after.closing;
       if (!stopped && !expired && !closed && !closing) return;
-      if (closed || (expired && !this.removed.has(room))) await this.stop(room).catch(() => {});
       if (expired) throw new Error(`Room #${room} is over: its sandbox was removed.`);
       if (closed) throw new Error(`Room #${room} closed.`);
       if (closing) throw new Error(`Room #${room} is closing.`);
       throw new Error(`Room #${room}'s sandbox stopped.`);
     };
     await verify();
+    let value: T;
     try {
-      const value = await read();
-      await verify();
-      return value;
+      value = await read();
     } catch (error) {
       await verify();
       throw error;
     }
+    await verify();
+    return value;
   }
 
   private async run(room: number, script: string, signal?: AbortSignal): Promise<string> {
+    signal?.throwIfAborted();
     return untilAborted(this.vm.run(this.name(room), script), signal);
   }
 
