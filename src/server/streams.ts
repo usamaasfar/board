@@ -38,7 +38,8 @@ export function ndjson(watch: (signal: AbortSignal) => AsyncGenerator<unknown>):
 
 /**
  * What the terminal follows besides the overview, one at a time: a manager's or worker's conversation, a page's
- * current text, a folder or file in a room's clone, or one file's changes.
+ * current text, or one fresh direct read of a room's files, changes or one file's patch. Conversations and pages keep
+ * streaming; a sandbox read sends one value and ends.
  */
 export async function* detail(board: Board, params: URLSearchParams, signal: AbortSignal): AsyncGenerator<unknown> {
   const kind = params.get("kind");
@@ -54,11 +55,16 @@ export async function* detail(board: Board, params: URLSearchParams, signal: Abo
       yield* board.pages.watch(path, signal);
       return;
     case "files":
-      yield* board.sandboxes.files(room, path, signal);
+      yield await board.sandboxes.files(room, path, signal);
       return;
-    case "patch":
-      yield* board.sandboxes.changes(room, path, signal);
+    case "changes":
+      yield await board.sandboxes.changes(room, params.has("path") ? path : undefined, signal);
       return;
+    case "patch": {
+      const changes = await board.sandboxes.changes(room, path, signal);
+      yield changes.file ?? { patch: "" };
+      return;
+    }
   }
   throw new Error(`No detail "${kind}".`);
 }

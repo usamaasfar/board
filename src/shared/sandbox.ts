@@ -7,6 +7,9 @@ export type Diff = { files: FileChange[]; added: number; removed: number };
 /** One file's changes as `git diff` shows them, and its text now when it's readable, to show them in place. */
 export type FileDiff = { patch: string; text?: string };
 
+/** A room's work now against its pinned base, and one changed file's diff when a path was asked for. */
+export type Changes = { base: string; diff: Diff; file?: FileDiff };
+
 /** An entry of a folder in a sandbox's clone; `files` counts what a folder holds at any depth. */
 export type FileEntry =
   | { kind: "folder"; name: string; files: number }

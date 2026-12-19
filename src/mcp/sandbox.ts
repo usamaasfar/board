@@ -10,26 +10,19 @@ export function sandboxTools(server: McpServer, answer: Answer) {
     "sandbox_diff",
     {
       description:
-        "Read the last VM report of changes against the room's base, or one file's full patch. Does not refresh the report or start the VM.",
+        "Read the room's changes now against its base, or one file's full patch. Asks the VM directly and starts it if idle.",
       inputSchema: z.object({ room, path: z.string().optional() }),
     },
     ({ room: id, path }) =>
       answer(async ({ rooms }) => {
         const result = await rooms.diff(id, path);
-        switch (result.kind) {
-          case "no-report":
-            return `#${id} · No report yet.`;
-          case "missing":
+        if (path !== undefined) {
+          if (!result.diff.files.some((file) => file.path === path))
             return `Path ${JSON.stringify(path)} is not in #${id}'s changes.`;
-          case "unavailable":
-            throw new Error(
-              `The patch for ${JSON.stringify(path)} is unavailable in the last report; it will appear after the VM reports again.`,
-            );
-          case "patch":
-            return result.patch;
-          case "summary":
-            return sandboxDiff(id, result.base, result.at, result.diff);
+          if (!result.file) throw new Error(`The patch for ${JSON.stringify(path)} is unavailable.`);
+          return result.file.patch;
         }
+        return sandboxDiff(id, result.base, result.diff);
       }),
   );
   server.registerTool(

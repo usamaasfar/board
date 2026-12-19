@@ -254,15 +254,13 @@ export function sessionDetail(
 }
 
 /**
- * The room's sandbox, its work against the commit it opened on, Git work under way, how full its manager's context
- * is, and what the room has cost.
+ * The room's sandbox, Git work under way, how full its manager's context is, and what the room has cost.
  */
 function roomStatus(room: RoomView, manager: SessionView | undefined): string[] {
   // Design: the sandbox is a dot in the room header: blinking amber starting, red failed, green running, gray idle; its
   // state needs no word.
   return [
     `${sandboxDot(room.sandbox)} ${theme.muted("Sandbox")}`,
-    ...(room.diff ? [diffSummary(room.diff)] : []),
     ...room.operations.map((operation) => `${spinner()} ${theme.muted(operation)}`),
     ...(manager && !room.closedAt ? [theme.muted(contextUse(manager))] : []),
     theme.muted(dollars(room.cost)),

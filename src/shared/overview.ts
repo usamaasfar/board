@@ -1,5 +1,4 @@
 import type { PageView } from "./pages.ts";
-import type { Diff } from "./sandbox.ts";
 import type { Status, Task } from "./tasks.ts";
 
 /** A room's manager (`manager`) or one of its sessions, by its number in the room. */
@@ -47,11 +46,6 @@ export type RoomView = {
   sandbox: SandboxStatus;
   /** When a closed room's sandbox is removed, and the room can't open again; absent while it's open. */
   removeAt?: number;
-  /**
-   * Its work against the commit it opened on, uncommitted work included, as its VM last reported it. Absent without a
-   * sandbox, or before its first report.
-   */
-  diff?: Diff;
   /** Git transfers and cleanup under way: `pull main`, `close`. */
   operations: string[];
   /** The manager first, then the sessions by number. */

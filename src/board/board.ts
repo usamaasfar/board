@@ -68,6 +68,7 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
     config.name,
     author,
     (room): Promise<RoomBase | null> => rooms.base(room),
+    (room) => rooms.state(room),
   );
   stack.defer(() => sandboxes.close());
   const transfer = createTransferTask(sandboxes);

@@ -1,5 +1,6 @@
 import type { Board } from "../board/board.ts";
 import type { Task } from "../board/tasks.ts";
+import type { Diff } from "../shared/sandbox.ts";
 
 type Room = Awaited<ReturnType<Board["rooms"]["list"]>>[number];
 
@@ -31,11 +32,9 @@ export const taskLines = (tasks: Pick<Task, "id" | "status" | "title">[]) =>
 export const taskCard = ({ id, status, title, description, createdAt, updatedAt }: Task) =>
   `${id}  ${status}  ${title}\n\n${description || "(no description)"}\n\nCreated ${ago(createdAt)}, updated ${ago(updatedAt)}.`;
 
-/** The VM's last report, against the room's base. */
-export function sandboxDiff(room: number, base: string, at: number, diff: import("../shared/sandbox.ts").Diff): string {
-  const seconds = Math.max(0, Math.floor((Date.now() - at) / 1000));
-  const age = seconds < 60 ? `${seconds}s ago` : ago(at);
-  const header = `#${room} · base ${base.slice(0, 7)} · reported ${age}`;
+/** The room's changes now against its pinned base. */
+export function sandboxDiff(room: number, base: string, diff: Diff): string {
+  const header = `#${room} · base ${base.slice(0, 7)}`;
   if (!diff.files.length) return `${header}\nNo changes.`;
   const paths = diff.files.map((file) =>
     file.path.trim() !== file.path || file.path.includes('"') || [...file.path].some((char) => char.charCodeAt(0) < 32)

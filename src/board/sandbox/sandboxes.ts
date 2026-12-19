@@ -1,20 +1,30 @@
-import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { Template } from "../../config/schema.ts";
-import type { Diff, FileDiff, SandboxPath } from "../../shared/sandbox.ts";
-import { observe } from "../observation.ts";
+import type { Changes, SandboxPath } from "../../shared/sandbox.ts";
 import { exportBranch, mergeBundle, seedClone, setAuthor } from "./clones.ts";
 import { connectExecution } from "./execution.ts";
-import { type Observation, observation, observeScript, readPath } from "./files.ts";
+import {
+  changesOutput,
+  changesScript,
+  type FileStat,
+  type Frame,
+  folderPath,
+  frame,
+  inspectablePath,
+  listOutput,
+  listScript,
+  readOutput,
+  readScript,
+  statOutput,
+  statScript,
+} from "./files.ts";
 import { checkBranch, type Identity, type Repository, type RoomBase } from "./repository.ts";
 import type { Vm } from "./vm.ts";
 
 const IDLE = 5 * 60_000;
-/** A room's work is reported once its tools have been quiet this long. */
-const QUIET = 1500;
 
 /** `promise`, or a rejection on `signal`'s abort; the promise's own result or error is still handled. */
 function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -36,20 +46,25 @@ function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> 
   });
 }
 
-/** What the overview shows of a room's sandbox: its VM, and its work as last reported. */
-export type SandboxState = { sandbox: "running" | "idle" | "none"; diff?: Diff };
+/** What the overview shows of a room's sandbox: its VM. */
+export type SandboxState = { sandbox: "running" | "idle" | "none" };
+
+/** The room's stored lifecycle state and whether its latest close is still underway. */
+export type RoomState = { state: "open" | "closed" | "expired"; closing: boolean };
 
 /**
- * A clone and a VM for each room. A room's VM starts when its tools first need it and stops after five idle minutes.
- * Its clone stays until the room's sandbox is removed.
+ * A clone and a VM for each room. A room's VM starts when its tools first need it or when its files or changes are
+ * inspected, and stops after five idle minutes. Its clone stays until the room's sandbox is removed.
  */
 export class Sandboxes {
   private readonly connections = new Map<number, ReturnType<typeof connectExecution>>();
   private readonly idle = new Map<number, Timer>();
   /** Rooms whose VM runs. */
   private readonly up = new Set<number>();
-  private readonly reporting = new Map<number, Timer>();
-  private readonly observations = new Map<number, Observation>();
+  /** Changes whenever a room's VM is stopped or removed, so an overlapping inspection can't revive it. */
+  private readonly generations = new Map<number, number>();
+  /** Rooms whose sandbox was removed; never recreated. */
+  private readonly removed = new Set<number>();
   private readonly listeners = new Set<() => void>();
   private busy: (room: number) => Promise<boolean> = async () => false;
 
@@ -66,6 +81,11 @@ export class Sandboxes {
     readonly author: Identity,
     /** Reads the room's pinned base, null only for rooms made before bases were recorded. */
     private readonly roomBase: (room: number) => Promise<RoomBase | null>,
+    /** Reads the room's lifecycle, so inspection never recreates an expired sandbox or undoes a close. */
+    private readonly roomState: (room: number) => Promise<RoomState> = async () => ({
+      state: "open",
+      closing: false,
+    }),
   ) {}
 
   /** The room's execution environment: starts its VM, and clones the repository into it the first time. */
@@ -78,6 +98,7 @@ export class Sandboxes {
    * the VM work itself finishes, and the next call joins it.
    */
   async start(room: number, signal?: AbortSignal): Promise<ExecutionEnv> {
+    if (this.removed.has(room)) throw new Error(`Room #${room} is over: its sandbox was removed.`);
     let connection = this.connections.get(room);
     if (!connection) {
       connection = this.connect(room);
@@ -86,7 +107,6 @@ export class Sandboxes {
     }
     this.restartIdle(room);
     const { env } = await untilAborted(connection, signal);
-    if (this.up.has(room)) this.scheduleReport(room);
     return env;
   }
 
@@ -98,63 +118,57 @@ export class Sandboxes {
   /** What the overview shows of the room's sandbox. Never starts its VM. */
   state(room: number): SandboxState {
     const sandbox = this.up.has(room) ? "running" : existsSync(join(this.clone(room), ".git")) ? "idle" : "none";
-    const diff = this.observations.get(room)?.diff;
-    return { sandbox, ...(diff && { diff }) };
+    return { sandbox };
   }
 
-  /** Calls `listener` whenever a sandbox's state or reported work changes; returns how to stop. */
+  /** Calls `listener` whenever a sandbox's VM state changes; returns how to stop. */
   onChange(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
 
-  /** A folder or file of the room's clone as its VM last reported it, then after each report. Never starts its VM. */
-  files(room: number, path: string, signal: AbortSignal): AsyncGenerator<SandboxPath> {
-    return this.follow(signal, async () => {
-      if (this.state(room).sandbox === "none") return { kind: "missing", reason: `#${room} has no sandbox.` };
-      const observed = await this.observed(room);
-      if (!observed) return { kind: "missing", reason: "Its files show once its VM runs." };
-      return readPath(this.clone(room), observed.files, path);
+  /** A folder or file of the room's clone, read directly in its VM. Starts the VM if idle. */
+  async files(room: number, path: string, signal?: AbortSignal): Promise<SandboxPath> {
+    if (!inspectablePath(path)) return { kind: "missing", reason: `No file or folder "${path}" in this sandbox.` };
+    return this.inspect(room, signal, async () => {
+      const output = frame();
+      const listed = listOutput(await this.run(room, listScript(path, output), signal), output);
+      if (path && listed.includes(path)) return this.readFile(room, path, signal);
+      if (path && !listed.length) return { kind: "missing", reason: `No file or folder "${path}" in this sandbox.` };
+      const direct = listed.filter((file) => {
+        const rest = path ? file.slice(path.length + 1) : file;
+        return rest && !rest.includes("/");
+      });
+      const stats = direct.length ? await this.stats(room, direct, signal) : new Map<string, FileStat>();
+      return folderPath(listed, path, stats);
     });
   }
 
-  /** One file's changes in the room's work, as `git diff` shows them, with its text, then after each report. */
-  changes(room: number, path: string, signal: AbortSignal): AsyncGenerator<FileDiff> {
-    return this.follow(signal, async () => {
-      const observed = await this.observed(room);
-      if (!observed) return { patch: "" };
-      const file = await readPath(this.clone(room), observed.files, path);
-      const text = file.kind === "file" ? file.text : undefined;
-      return {
-        patch: Object.hasOwn(observed.patches, path) ? (observed.patches[path] ?? "") : "",
-        ...(text !== undefined && { text }),
-      };
+  /**
+   * The room's work now against its pinned base, read directly in its VM, and one changed file's patch and text when
+   * `path` is given. Includes committed and fresh uncommitted work and new files. Starts the VM if idle.
+   */
+  async changes(room: number, path?: string, signal?: AbortSignal): Promise<Changes> {
+    return this.inspect(room, signal, async () => {
+      const base = (await Bun.file(this.base(room)).text()).trim();
+      if (!base) throw new Error(`Room #${room}'s sandbox has no pinned base.`);
+      const output = frame();
+      const { diff, patch } = changesOutput(
+        await this.run(room, changesScript(base, path ?? "", output), signal),
+        output,
+      );
+      if (path === undefined || !diff.files.some((file) => file.path === path)) return { base, diff };
+      const read = await this.readFile(room, path, signal);
+      const text = read.kind === "file" ? read.text : undefined;
+      return { base, diff, file: { patch, ...(text !== undefined && { text }) } };
     });
   }
 
-  /** The last report against the room's base, or one file's patch. Never starts the VM. */
-  async diff(room: number, path?: string) {
-    const observed = await this.observed(room);
-    if (!observed) return { kind: "no-report" as const };
-    if (path !== undefined) {
-      if (!observed.diff.files.some((file) => file.path === path)) return { kind: "missing" as const };
-      const patch = Object.hasOwn(observed.patches, path) ? observed.patches[path] : undefined;
-      // Older reports may have lost the final patch's trailing bytes to VM output trimming.
-      if (!patch?.endsWith("\n")) return { kind: "unavailable" as const };
-      return { kind: "patch" as const, patch };
-    }
-    const base = (await Bun.file(this.base(room)).text()).trim();
-    return { kind: "summary" as const, base, at: observed.at, diff: observed.diff };
-  }
-
-  /** Stops the room's VM. Its clone stays, and the next tool call starts the VM again. */
+  /** Stops the room's VM. Its clone stays, and the next tool call or inspection starts the VM again. */
   async stop(room: number): Promise<void> {
+    this.generations.set(room, (this.generations.get(room) ?? 0) + 1);
     clearTimeout(this.idle.get(room));
     this.idle.delete(room);
-    clearTimeout(this.reporting.get(room));
-    this.reporting.delete(room);
-    // Its last report is what the room shows while the VM is stopped.
-    if (this.up.has(room)) await this.report(room);
     const connection = this.connections.get(room);
     this.connections.delete(room);
     await (await connection?.catch(() => undefined))?.close();
@@ -169,9 +183,7 @@ export class Sandboxes {
     await this.env(room);
     return this.viaBundle(room, async (bundle) => {
       await this.repository.bundle(bundle, branch);
-      const merged = await mergeBundle(this.vm, this.name(room), bundle, branch);
-      await this.report(room);
-      return merged;
+      return mergeBundle(this.vm, this.name(room), bundle, branch);
     });
   }
 
@@ -188,12 +200,11 @@ export class Sandboxes {
 
   /** Deletes the room's VM and clone. */
   async remove(room: number): Promise<void> {
+    this.removed.add(room);
     await this.stop(room);
     await this.vm.remove(this.name(room));
     await rm(this.clone(room), { recursive: true, force: true });
     await rm(this.base(room), { force: true });
-    await rm(this.reportFile(room), { force: true });
-    this.observations.delete(room);
     this.changed();
   }
 
@@ -239,55 +250,54 @@ export class Sandboxes {
     return connection;
   }
 
-  /** Has the room's VM report its work, and keeps the report beside the clone, where the VM can't write. */
-  private async report(room: number): Promise<void> {
-    const base = await Bun.file(this.base(room))
-      .text()
-      .catch(() => "");
-    if (!this.up.has(room) || !base) return;
+  /** Runs a read in the room's VM, guarding closed, expired and overlapping lifecycle changes. */
+  private async inspect<T>(room: number, signal: AbortSignal | undefined, read: () => Promise<T>): Promise<T> {
+    if (this.removed.has(room)) throw new Error(`Room #${room} is over: its sandbox was removed.`);
+    const before = await this.roomState(room);
+    if (before.state === "expired") throw new Error(`Room #${room} is over: its sandbox was removed.`);
+    if (before.state === "closed" && before.closing) throw new Error(`Room #${room} is closing.`);
+    if (before.state === "closed" && this.state(room).sandbox === "none") throw new Error(`#${room} has no sandbox.`);
+    const generation = this.generations.get(room) ?? 0;
+    await this.start(room, signal);
+    const verify = async () => {
+      if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new Error("Aborted.");
+      const after = await this.roomState(room);
+      const stopped = (this.generations.get(room) ?? 0) !== generation || this.removed.has(room);
+      const expired = after.state === "expired" || this.removed.has(room);
+      const closed = before.state === "open" && after.state === "closed";
+      const closing = after.state === "closed" && after.closing;
+      if (!stopped && !expired && !closed && !closing) return;
+      if (closed || (expired && !this.removed.has(room))) await this.stop(room).catch(() => {});
+      if (expired) throw new Error(`Room #${room} is over: its sandbox was removed.`);
+      if (closed) throw new Error(`Room #${room} closed.`);
+      if (closing) throw new Error(`Room #${room} is closing.`);
+      throw new Error(`Room #${room}'s sandbox stopped.`);
+    };
+    await verify();
     try {
-      const separator = `@@board-${randomUUID()}@@`;
-      const observed = observation(
-        await this.vm.run(this.name(room), observeScript(base.trim(), separator)),
-        separator,
-      );
-      await Bun.write(this.reportFile(room), JSON.stringify(observed));
-      this.observations.set(room, observed);
-      this.changed();
+      const value = await read();
+      await verify();
+      return value;
     } catch (error) {
-      console.error(`#${room}'s sandbox report: ${error instanceof Error ? error.message : error}`);
+      await verify();
+      throw error;
     }
   }
 
-  private scheduleReport(room: number): void {
-    clearTimeout(this.reporting.get(room));
-    if (!this.up.has(room)) return;
-    this.reporting.set(
-      room,
-      setTimeout(() => void this.report(room), QUIET),
-    );
+  private async run(room: number, script: string, signal?: AbortSignal): Promise<string> {
+    return untilAborted(this.vm.run(this.name(room), script), signal);
   }
 
-  /** What the room's VM last reported, by this process or one before it. */
-  private async observed(room: number): Promise<Observation | undefined> {
-    const known = this.observations.get(room);
-    if (known) return known;
-    const file = Bun.file(this.reportFile(room));
-    if (!(await file.exists())) return undefined;
-    const kept: Observation = await file.json();
-    this.observations.set(room, kept);
-    return kept;
+  private async readFile(room: number, path: string, signal?: AbortSignal): Promise<SandboxPath> {
+    if (!inspectablePath(path)) return { kind: "missing", reason: `${path} isn't in this sandbox now.` };
+    const output = frame();
+    const result = await this.run(room, readScript(path, output), signal);
+    return readOutput(result, output, path);
   }
 
-  /** `read()` now, then after each change, each different value once. */
-  private async *follow<T>(signal: AbortSignal, read: () => Promise<T>): AsyncGenerator<T> {
-    let last: string | undefined;
-    for await (const value of observe([(changed) => this.onChange(changed)], read, signal)) {
-      const json = JSON.stringify(value);
-      if (json === last) continue;
-      last = json;
-      yield value;
-    }
+  private async stats(room: number, paths: string[], signal?: AbortSignal): Promise<Map<string, FileStat>> {
+    const output: Frame = frame();
+    return statOutput(await this.run(room, statScript(paths, output), signal), output);
   }
 
   private changed(): void {
@@ -328,7 +338,6 @@ export class Sandboxes {
     return join(this.directory, `room-${room}`);
   }
 
-  /** The commit the room started from, and the VM's last report: beside the clone, out of the VM's reach. */
+  /** The commit the room started from: beside the clone, out of the VM's reach. */
   private base = (room: number) => join(this.directory, `room-${room}.base`);
-  private reportFile = (room: number) => join(this.directory, `room-${room}.json`);
 }

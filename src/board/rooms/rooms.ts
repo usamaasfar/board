@@ -415,10 +415,18 @@ export function createRooms(
       return { conversationId: worker.conversationId, worker: worker.id };
     },
 
-    /** The room's last reported changes, without starting its VM. */
-    async diff(id: number, path?: string) {
+    /** The room's stored state, and whether its latest close is still underway. */
+    async state(id: number): Promise<{ state: Room["state"]; closing: boolean }> {
+      const room = await find(id);
+      if (room.closing === undefined) return { state: room.state, closing: false };
+      const status = (await harness.getTask(room.closing, context))?.state.status;
+      return { state: room.state, closing: status !== undefined && status !== "completing" && status !== "terminal" };
+    },
+
+    /** The room's changes now from its VM, or one file's patch; starts its VM if idle. */
+    async diff(id: number, path?: string, signal?: AbortSignal) {
       await find(id);
-      return jobs.sandboxes.diff(id, path);
+      return jobs.sandboxes.changes(id, path, signal);
     },
 
     /** Merges a repository branch into the room's sandbox. The manager is told how it went. */

@@ -16,7 +16,8 @@ export function changeDetail(
   room: RoomView,
   change: FileChange,
   value: FileDiff | undefined,
-  unavailable: boolean,
+  error: string | undefined,
+  starting: boolean,
   scroll: Scroll,
   focused: boolean,
   full: boolean,
@@ -31,8 +32,8 @@ export function changeDetail(
       "",
     ],
     body: (w) => {
-      if (unavailable) return [theme.dim("Not available. Press ← and open it again.")];
-      if (!value) return [theme.dim("Loading…")];
+      if (error) return [theme.dim(error)];
+      if (!value) return [theme.dim(starting ? "Starting sandbox…" : "Loading…")];
       if (!value.patch.includes("\n@@")) return [theme.dim(value.patch.trim() ? "A binary file." : "No changes.")];
       return diffLines(value, full, w);
     },

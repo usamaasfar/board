@@ -149,10 +149,7 @@ export class Overview {
     const workingSince = workingNow ? this.workingSince.get(room.id) : undefined;
     const costs = sessions.map((session) => session.cost);
     const physical = this.sandboxes.state(room.id);
-    const sandbox = {
-      sandbox: sandboxStatus(room, physical.sandbox),
-      ...(physical.diff && { diff: physical.diff }),
-    };
+    const sandbox = sandboxStatus(room, physical.sandbox);
     const closed = room.state !== "open";
     return {
       id: room.id,
@@ -163,10 +160,8 @@ export class Overview {
       working: workingNow,
       ...(workingSince !== undefined && { workingSince }),
       branch: this.sandboxes.branch(room.id),
-      ...sandbox,
-      ...(room.closedAt !== undefined &&
-        closed &&
-        sandbox.sandbox !== "none" && { removeAt: room.closedAt + EXPIRES_AFTER }),
+      sandbox,
+      ...(room.closedAt !== undefined && closed && sandbox !== "none" && { removeAt: room.closedAt + EXPIRES_AFTER }),
       operations,
       sessions,
       tokens: sessions.reduce((total, session) => total + session.tokens, 0),
