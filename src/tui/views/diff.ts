@@ -8,6 +8,16 @@ import { theme } from "../theme.ts";
 /** A line of a diff, with its numbers in the old and new file, or a stretch of unchanged lines left out. */
 type Row = { old?: number; new?: number; sign: " " | "+" | "-"; text: string } | { skipped: number };
 
+/** What the selected changed file's diff pane shows: a fresh or revalidating patch, an error or a placeholder. */
+export type ChangeDetailState = {
+  file?: FileDiff;
+  error?: string;
+  starting: boolean;
+  /** The old same-path patch text is still shown while a fresh revision is being read. */
+  updating?: boolean;
+  placeholder?: string;
+};
+
 /**
  * A changed file's diff, like a pull request's: old and new line numbers, then each line. Unchanged stretches between
  * the changes fold to `⋯ 84 unchanged lines`, or, `full`, show from the file's text.
@@ -15,9 +25,7 @@ type Row = { old?: number; new?: number; sign: " " | "+" | "-"; text: string } |
 export function changeDetail(
   room: RoomView,
   change: FileChange,
-  value: FileDiff | undefined,
-  error: string | undefined,
-  starting: boolean,
+  state: ChangeDetailState,
   scroll: Scroll,
   focused: boolean,
   full: boolean,
@@ -32,12 +40,22 @@ export function changeDetail(
       "",
     ],
     body: (w) => {
-      if (error) return wrapTextWithAnsi(theme.dim(error), Math.max(1, w));
-      if (!value) return [theme.dim(starting ? "Starting sandbox…" : "Loading…")];
-      if (!value.patch.includes("\n@@")) return [theme.dim(value.patch.trim() ? "A binary file." : "No changes.")];
-      return diffLines(value, full, w);
+      if (state.error) return wrapTextOnWidth(state.error, w);
+      if (!state.file) {
+        const text = state.placeholder ?? (state.starting ? "Starting sandbox…" : "Loading…");
+        if (state.updating) return [theme.dim("Updating…"), ...wrapTextOnWidth(text, w)];
+        return wrapTextOnWidth(text, w);
+      }
+      const lines = state.file.patch.includes("\n@@")
+        ? diffLines(state.file, full, w)
+        : [theme.dim(state.file.patch.trim() ? "A binary file." : "No changes.")];
+      return state.updating ? [theme.dim("Updating…"), ...lines] : lines;
     },
   }));
+}
+
+function wrapTextOnWidth(text: string, width: number): string[] {
+  return wrapTextWithAnsi(theme.dim(text), Math.max(1, width));
 }
 
 /** `+17 −4`: a changed file's lines added and removed. */
