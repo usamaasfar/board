@@ -1,12 +1,20 @@
-import type { Context } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import {
   ExecutionError,
   err,
+  type FileChange,
   type Result,
   type ShellExecOptions,
   type ShellExecResult,
+  type WatchTarget,
 } from "@earendil-works/pi-durable/env";
-import { Connection, packagedDaemon, RemoteExecutionEnv } from "@earendil-works/pi-env";
+import {
+  Connection,
+  packagedDaemon,
+  RemoteExecutionEnv,
+  RemoteWatcher,
+  type RemoteWatchOptions,
+} from "@earendil-works/pi-env";
 import type { Vm } from "./vm.ts";
 
 const DAEMON = "/usr/local/bin/pi-env";
@@ -46,5 +54,14 @@ export async function connectExecution(vm: Vm, name: string) {
   return {
     env: new SandboxExecutionEnv({ connection, id: `board:${name}`, cwd: "/work" }),
     close: () => connection.close(),
+    /** Watches targets inside the VM over the same pi-env connection; stopping cancels the guest watcher. */
+    watch: async (
+      targets: readonly WatchTarget[],
+      onChange: (change: FileChange) => void,
+      options?: RemoteWatchOptions,
+    ) => {
+      const watcher = await RemoteWatcher.open(connection, targets, onChange, options);
+      return { mode: watcher.mode, stop: () => watcher.stop(BACKGROUND_CONTEXT) };
+    },
   };
 }
