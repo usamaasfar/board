@@ -1,43 +1,73 @@
 import { boardPaths, urlOf } from "../config/paths.ts";
 import type { BoardView } from "../shared/overview.ts";
 import type { PageContent } from "../shared/pages.ts";
-import type { Changes, FileDiff, SandboxPath } from "../shared/sandbox.ts";
+import type { ChangesState, FileChange, FileDiff, FilePatch, SandboxPath } from "../shared/sandbox.ts";
 import type { Transcript } from "../shared/transcript.ts";
 
 /** The Board the TUI follows: its name and port. */
 export type Board = { name: string; port: number };
 
 /**
- * What the detail column follows: a room's manager or session, a page, a folder or file in a room's sandbox, or its
- * changes. Its fields are the detail stream's query.
+ * What the main detail column follows: a room's manager or session, a page, or a folder/file in a room's sandbox. Its
+ * fields are the detail stream's query. Changes and patches have their own room-scoped streams.
  */
 export type Detail =
   | { kind: "conversation"; room: number; session: "manager" | number }
   | { kind: "page"; path: string }
-  | { kind: "files" | "patch"; room: number; path: string }
-  | { kind: "changes"; room: number; path?: string };
+  | { kind: "files"; room: number; path: string };
 
 /** A followed detail: its latest value, whether it is waiting, and its stream. */
 export interface Followed {
   detail: Detail;
-  value?: Transcript | PageContent | SandboxPath | FileDiff | Changes;
+  value?: Transcript | PageContent | SandboxPath;
   loading: boolean;
   unavailable?: boolean;
   error?: string;
   stop: AbortController;
 }
 
-/** Sandbox reads are one fresh value; conversations and pages keep streaming. */
-const isSnapshot = (detail: Detail): boolean =>
-  detail.kind === "files" || detail.kind === "patch" || detail.kind === "changes";
+/** The selected room's live changes state: its latest snapshot, errors and whether a one-shot stream ended. */
+export interface FollowedChanges {
+  room: number;
+  value?: ChangesState;
+  loading: boolean;
+  error?: string;
+  /** True once the stream ended normally (a closed room's one fresh snapshot). */
+  ended: boolean;
+  /** Bumped on every visible change so the app can handle each response once. */
+  seq: number;
+  stop: AbortController;
+}
+
+/** The selected changed file's patch request and latest okay outcome for that same path. */
+export interface FollowedPatch {
+  room: number;
+  path: string;
+  /** The live revision this request was issued for, as bookkeeping only. */
+  revision: string;
+  value?: { change: FileChange; file: FileDiff; revision: string };
+  loading: boolean;
+  /** The server answered `stale` for this request. */
+  stale: boolean;
+  error?: string;
+  seq: number;
+  stop: AbortController;
+}
+
+/** Files are one fresh value; conversations and pages keep streaming. */
+const isSnapshot = (detail: Detail): boolean => detail.kind === "files";
 
 /**
- * The TUI's two private streams: the overview, followed again whenever the Board goes away (as on `board restart`),
- * and the one detail the selection shows, released as soon as the selection moves on.
+ * The TUI's private streams: the overview, the selected main detail, and the selected room's live changes and current
+ * file patch. The room-scoped streams follow the explicitly selected room, not the view, so switching between its
+ * conversation, Files and Changes keeps them alive; switching rooms, disconnecting and closing abort them.
  */
 export class Connection {
   disconnected = false;
   private followed: Followed | undefined;
+  private changesState: FollowedChanges | undefined;
+  private patchState: FollowedPatch | undefined;
+  private forceStop: AbortController | undefined;
   private readonly closed = new AbortController();
 
   constructor(
@@ -62,6 +92,7 @@ export class Connection {
         this.disconnected = true;
         // The selection is followed again once the Board is back.
         this.select(undefined);
+        this.stopScoped();
         this.events.changed();
       }
       await Bun.sleep(1000);
@@ -71,6 +102,7 @@ export class Connection {
   close(): void {
     this.closed.abort();
     this.select(undefined);
+    this.stopScoped();
   }
 
   /** Follows `detail`, and stops following the one before; nothing when it's already followed. */
@@ -99,6 +131,188 @@ export class Connection {
   /** The detail being followed now. */
   current(): Followed | undefined {
     return this.followed;
+  }
+
+  /**
+   * Follows the selected room's live changes stream for an open room, or one fresh snapshot for a closed room. Same
+   * room is a no-op; `undefined` aborts and drops the stream and its value.
+   */
+  changes(room: number | undefined): void {
+    if (room === undefined) {
+      if (!this.changesState) return;
+      this.changesState.stop.abort();
+      this.changesState = undefined;
+      return;
+    }
+    if (this.changesState?.room === room) return;
+    this.changesState?.stop.abort();
+    const state: FollowedChanges = {
+      room,
+      loading: true,
+      ended: false,
+      seq: 0,
+      stop: new AbortController(),
+    };
+    this.changesState = state;
+    void this.followChangesStream(state);
+  }
+
+  changesFollow(): FollowedChanges | undefined {
+    return this.changesState;
+  }
+
+  /**
+   * Forces a fresh changes snapshot without dropping an active live watcher: a short-lived second `kind=changes`
+   * subscription asks the shared room hub for a fresh recompute and ends after its first value. A closed one-shot
+   * stream is restarted instead, keeping its value visible while the fresh snapshot loads.
+   */
+  refreshChanges(): void {
+    const current = this.changesState;
+    if (!current) return;
+    if (!current.ended && !current.error) {
+      this.forceFresh(current.room);
+      return;
+    }
+    const previous = current.value;
+    current.stop.abort();
+    const next: FollowedChanges = {
+      room: current.room,
+      ...(previous !== undefined && { value: previous }),
+      loading: true,
+      ended: false,
+      seq: 0,
+      stop: new AbortController(),
+    };
+    this.changesState = next;
+    void this.followChangesStream(next);
+  }
+
+  /**
+   * Follows the selected changed file's patch request. Same room, path and revision is a no-op; a new path clears the
+   * previous patch, while a new revision of the same path keeps its last text for the caller to mark non-current.
+   */
+  patch(room: number | undefined, path: string | undefined, revision = ""): void {
+    if (room === undefined || path === undefined) {
+      if (!this.patchState) return;
+      this.patchState.stop.abort();
+      this.patchState = undefined;
+      return;
+    }
+    const current = this.patchState;
+    if (current && current.room === room && current.path === path && current.revision === revision) return;
+    const samePath = current && current.room === room && current.path === path;
+    const keep = samePath ? current.value : undefined;
+    current?.stop.abort();
+    const state: FollowedPatch = {
+      room,
+      path,
+      revision,
+      ...(keep !== undefined && { value: keep }),
+      loading: true,
+      stale: false,
+      seq: 0,
+      stop: new AbortController(),
+    };
+    this.patchState = state;
+    void this.followPatchStream(state);
+  }
+
+  patchFollow(): FollowedPatch | undefined {
+    return this.patchState;
+  }
+
+  private stopScoped(): void {
+    this.forceStop?.abort();
+    this.forceStop = undefined;
+    this.changes(undefined);
+    this.patch(undefined, undefined, "");
+  }
+
+  /** One bootleg subscription whose first fresh value forces the shared hub to broadcast a new revision. */
+  private forceFresh(room: number): void {
+    this.forceStop?.abort();
+    const stop = new AbortController();
+    this.forceStop = stop;
+    const query = new URLSearchParams({ kind: "changes", room: String(room) });
+    void (async () => {
+      try {
+        for await (const _ of follow<ChangesState>(this.target, `/board/detail?${query}`, stop.signal)) {
+          stop.abort();
+          break;
+        }
+      } catch {
+        // The main live stream reports any shared observation failure.
+      } finally {
+        if (this.forceStop === stop) this.forceStop = undefined;
+      }
+    })();
+  }
+
+  private async followChangesStream(state: FollowedChanges): Promise<void> {
+    const query = new URLSearchParams({ kind: "changes", room: String(state.room) });
+    const fresh = () => !state.stop.signal.aborted && this.changesState === state;
+    try {
+      for await (const value of follow<ChangesState>(this.target, `/board/detail?${query}`, state.stop.signal)) {
+        if (!fresh()) return;
+        state.value = value;
+        state.loading = false;
+        state.error = undefined;
+        state.seq++;
+        this.events.changed();
+      }
+      if (!fresh()) return;
+      state.loading = false;
+      state.ended = true;
+      if (state.value === undefined) state.error = "The Board returned no value.";
+      state.seq++;
+      this.events.changed();
+    } catch (error) {
+      if (!fresh()) return;
+      state.loading = false;
+      state.ended = true;
+      state.error = error instanceof Error ? error.message : String(error);
+      state.seq++;
+      this.events.changed();
+    }
+  }
+
+  private async followPatchStream(state: FollowedPatch): Promise<void> {
+    const query = new URLSearchParams({ kind: "patch", room: String(state.room), path: state.path });
+    if (state.revision) query.set("revision", state.revision);
+    const fresh = () => !state.stop.signal.aborted && this.patchState === state;
+    let received = false;
+    try {
+      for await (const outcome of follow<FilePatch>(this.target, `/board/detail?${query}`, state.stop.signal)) {
+        if (!fresh()) return;
+        received = true;
+        if (outcome.status === "ok") {
+          state.value = { change: outcome.change, file: outcome.file, revision: outcome.revision };
+          state.stale = false;
+          state.error = undefined;
+        } else if (outcome.status === "stale") {
+          state.stale = true;
+          state.error = undefined;
+        } else {
+          state.error = "The Board returned an unexpected patch.";
+        }
+        state.loading = false;
+        state.seq++;
+        this.events.changed();
+      }
+      if (!fresh()) return;
+      if (!received) {
+        state.loading = false;
+        if (state.value === undefined && !state.stale && !state.error) state.error = "The Board returned no value.";
+        state.seq++;
+        this.events.changed();
+      }
+    } catch (error) {
+      if (!fresh()) return;
+      state.loading = false;
+      state.error = error instanceof Error ? error.message : String(error);
+      state.seq++;
+      this.events.changed();
+    }
   }
 
   private async follow(followed: Followed): Promise<void> {

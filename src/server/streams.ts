@@ -37,9 +37,10 @@ export function ndjson(watch: (signal: AbortSignal) => AsyncGenerator<unknown>):
 }
 
 /**
- * What the terminal follows besides the overview, one at a time: a manager's or worker's conversation, a page's
- * current text, or one fresh direct read of a room's files, changes or one file's patch. Conversations and pages keep
- * streaming; a sandbox read sends one value and ends.
+ * What the terminal follows besides the overview: a manager's or worker's conversation, a page's current text, one
+ * fresh direct read of a room's files, or a room's live changes and lazy single-file patches. Conversations, pages and
+ * an open room's changes stream keep streaming; files, a closed room's one fresh changes snapshot and a patch send one
+ * value and end. A stale patch is a value, not an error.
  */
 export async function* detail(board: Board, params: URLSearchParams, signal: AbortSignal): AsyncGenerator<unknown> {
   const kind = params.get("kind");
@@ -58,13 +59,11 @@ export async function* detail(board: Board, params: URLSearchParams, signal: Abo
       yield await board.sandboxes.files(room, path, signal);
       return;
     case "changes":
-      yield await board.sandboxes.changes(room, params.has("path") ? path : undefined, signal);
+      yield* board.sandboxes.watchChanges(room, signal);
       return;
-    case "patch": {
-      const changes = await board.sandboxes.changes(room, path, signal);
-      yield changes.file ?? { patch: "" };
+    case "patch":
+      yield await board.sandboxes.readFilePatch(room, path, signal);
       return;
-    }
   }
   throw new Error(`No detail "${kind}".`);
 }

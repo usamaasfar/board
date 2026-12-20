@@ -186,6 +186,34 @@ export function changesOutput(output: string, frame: Frame): { diff: Diff; patch
   return { diff: diffFrom(numstat, status), patch };
 }
 
+/** One changed file's own stat entry and patch against `base`, without scanning the rest of the room's work. */
+export const patchScript = (base: string, path: string, output: Frame): string => `set -e
+cd /work
+set -- ${quote(base)} ${quote(path)} ${quote(output.begin)} ${quote(output.separator)} ${quote(output.end)}
+index=$(mktemp)
+trap 'rm -f "$index"' EXIT
+cp .git/index "$index" 2>/dev/null || true
+export GIT_INDEX_FILE="$index"
+git add --all --intent-to-add
+printf '%s' "$3"
+git --literal-pathspecs diff --no-renames --no-ext-diff --no-color --submodule=short -z --numstat "$1" -- "$2"
+printf '%s' "$4"
+git --literal-pathspecs diff --no-renames --no-ext-diff --no-color --submodule=short -z --name-status "$1" -- "$2"
+printf '%s' "$4"
+git --literal-pathspecs -c core.quotePath=false diff --no-renames --no-ext-diff --no-color --submodule=short "$1" -- "$2"
+printf '%s' "$5"`;
+
+/** One file's stat entry and patch, or undefined when it has no single changed-file entry in this read. */
+export type PatchReading = { change: FileChange; patch: string };
+
+export function patchOutput(output: string, frame: Frame, path: string): PatchReading | undefined {
+  const { diff, patch } = changesOutput(output, frame);
+  if (diff.files.length !== 1) return undefined;
+  const change = diff.files[0];
+  if (change?.path !== path) return undefined;
+  return { change, patch };
+}
+
 /** A diff from `--numstat -z` (added, removed and path, tab-separated; `-` for binary) and `--name-status -z`. */
 function diffFrom(numstat: string, status: string): Diff {
   const statuses = new Map<string, string>();

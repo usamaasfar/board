@@ -1,13 +1,13 @@
-import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { RoomView } from "../../shared/overview.ts";
-import type { Diff, FileEntry, SandboxPath } from "../../shared/sandbox.ts";
+import type { ChangesSummary, Diff, FileEntry, SandboxPath } from "../../shared/sandbox.ts";
 import { type Column, detailColumn, type Scroll } from "../frame.ts";
 import type { ListViewport } from "../list-viewport.ts";
 import { invert } from "../style.ts";
 import { spread, until } from "../text.ts";
 import { theme } from "../theme.ts";
 import { listColumn } from "./list.ts";
-import { diffSummary } from "./rooms.ts";
+import { diffCounts, diffSummary } from "./rooms.ts";
 
 /** A sandbox's dot: green while its VM runs, gray otherwise. */
 const dot = (room: RoomView) => (room.sandbox === "running" ? theme.green("●") : theme.dim("●"));
@@ -41,6 +41,7 @@ const STATUS_COLORS: Record<string, (text: string) => string> = { A: theme.green
  */
 export function changesList(
   diff: Diff | undefined,
+  summary: ChangesSummary | undefined,
   selected: number,
   focused: boolean,
   placeholder = "No changes",
@@ -50,12 +51,16 @@ export function changesList(
     selected,
     focused,
     (width: number) => wrapTextWithAnsi(theme.dim(placeholder), Math.max(1, width - 2)).map((line) => `  ${line}`),
-    ({ status, path }, width) => {
-      const fits = width - 3;
-      const shown = path.length <= fits ? path : `…${path.slice(path.length - fits + 1)}`;
-      return `${(STATUS_COLORS[status] ?? theme.muted)(status.padEnd(2))} ${theme.text(shown)}`;
+    ({ status, path, added, removed }, width) => {
+      const counts = diffCounts({ added, removed });
+      const room = Math.max(0, width - visibleWidth(counts) - 2);
+      const prefix = ` ${(STATUS_COLORS[status] ?? theme.muted)(status.padEnd(2))} `;
+      const fits = Math.max(0, room - visibleWidth(prefix));
+      const shown =
+        visibleWidth(path) <= fits ? path : fits <= 0 ? "" : `…${path.slice(Math.max(0, path.length - (fits - 1)))}`;
+      return spread(`${prefix}${theme.text(shown)}`, counts, width);
     },
-    { head: (width) => spread(theme.muted("Changes"), diff ? diffSummary(diff) : "", width) },
+    { head: (width) => spread(theme.muted("Changes"), summary ? diffSummary(summary) : "", width) },
   );
 }
 

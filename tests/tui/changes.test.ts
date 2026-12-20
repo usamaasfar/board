@@ -2,7 +2,7 @@ import { describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import type { TUI } from "@earendil-works/pi-tui";
 import * as pathsModule from "../../src/config/paths.ts";
 import type { BoardView, RoomView } from "../../src/shared/overview.ts";
-import type { Changes, FileChange, FileDiff } from "../../src/shared/sandbox.ts";
+import type { ChangesState, Diff, FileChange, FileDiff } from "../../src/shared/sandbox.ts";
 import { App } from "../../src/tui/app.ts";
 
 const WAIT_MS = 5000;
@@ -12,6 +12,7 @@ const TOKEN_PATH = "/virtual/board/token";
 type PendingRequest = {
   readonly path: string;
   readonly params: URLSearchParams;
+  readonly aborted: boolean;
   /** Adds one NDJSON value without closing the stream. */
   write(value: unknown): void;
   /** Sends one snapshot value and closes the stream. */
@@ -47,6 +48,21 @@ const board = (rooms: RoomView[]): BoardView => ({
 const filePatch = (path: string, before: string, after: string): FileDiff => ({
   patch: `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-${before}\n+${after}`,
   text: `${after}\n`,
+});
+
+const aChanged: FileChange = { path: "src/tui/app.ts", status: "M", added: 8, removed: 2 };
+const bChanged: FileChange = { path: "src/tui/views/rooms.ts", status: "M", added: 4, removed: 1 };
+const twoFiles: Diff = { files: [aChanged, bChanged], added: 12, removed: 3 };
+const oneFile: Diff = { files: [aChanged], added: 8, removed: 2 };
+
+const state = (revision: string, diff: Diff = twoFiles): ChangesState => ({ revision, base: "abc123", diff });
+
+const okPatch = (change: FileChange, before: string, after: string, revision = "r1") => ({
+  status: "ok" as const,
+  path: change.path,
+  change,
+  file: filePatch(change.path, before, after),
+  revision,
 });
 
 function createFixture() {
@@ -89,6 +105,7 @@ function createFixture() {
 
     let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
     let closed = false;
+    let aborted = false;
     const finish = () => {
       if (closed) return;
       closed = true;
@@ -106,10 +123,21 @@ function createFixture() {
       start(sink) {
         controller = sink;
         if (signal.aborted) finish();
-        else signal.addEventListener("abort", finish, { once: true });
-        requests.push({
+        else
+          signal.addEventListener(
+            "abort",
+            () => {
+              aborted = true;
+              finish();
+            },
+            { once: true },
+          );
+        const request: PendingRequest = {
           path: url.pathname,
           params: url.searchParams,
+          get aborted() {
+            return aborted;
+          },
           write,
           respond(value) {
             write(value);
@@ -119,7 +147,8 @@ function createFixture() {
             write({ error: message });
             finish();
           },
-        });
+        };
+        requests.push(request);
         for (const wake of [...requestWaiters]) wake();
       },
       cancel() {
@@ -130,7 +159,7 @@ function createFixture() {
   }) as typeof fetch);
 
   const tui = {
-    terminal: { rows: 30, columns: 120 },
+    terminal: { rows: 30, columns: 160 },
     requestRender() {
       for (const wake of [...renderWaiters]) wake();
     },
@@ -138,7 +167,7 @@ function createFixture() {
   const app = new App(tui, { name: "tui-test", port: 43210 }, () => {});
   app.start();
 
-  const screen = () => Bun.stripANSI(app.render(120).join("\n"));
+  const screen = () => Bun.stripANSI(app.render(160).join("\n"));
   const describeRequests = () =>
     requests.map((request) => `${request.path}?${request.params.toString()}`).join(", ") || "none";
 
@@ -190,21 +219,36 @@ function createFixture() {
     });
   }
 
+  async function until(check: () => boolean, description: string): Promise<void> {
+    const deadline = Date.now() + WAIT_MS;
+    for (;;) {
+      if (check()) return;
+      if (Date.now() > deadline) throw new Error(`Timed out waiting for ${description}.\n${screen()}`);
+      await Bun.sleep(10);
+    }
+  }
+
   async function overview(value: BoardView): Promise<PendingRequest> {
     const stream = await take((request) => request.path === "/board/overview", "overview stream");
     stream.write(value);
     return stream;
   }
 
+  const changeRequests = () =>
+    requests.filter((request) => request.path === "/board/detail" && request.params.get("kind") === "changes");
+  const patchRequests = () =>
+    requests.filter((request) => request.path === "/board/detail" && request.params.get("kind") === "patch");
   return {
     app,
     screen,
     take,
     waitForScreen,
+    until,
     overview,
+    changeRequests,
+    patchRequests,
+    requests,
     tokenReads: () => tokenReads,
-    changeRequests: () =>
-      requests.filter((request) => request.path === "/board/detail" && request.params.get("kind") === "changes"),
     async [Symbol.asyncDispose]() {
       app.stop();
       fetchSpy.mockRestore();
@@ -218,109 +262,416 @@ type Fixture = ReturnType<typeof createFixture>;
 
 const isChanges = (request: PendingRequest) =>
   request.path === "/board/detail" && request.params.get("kind") === "changes";
+const isPatch = (request: PendingRequest) => request.path === "/board/detail" && request.params.get("kind") === "patch";
 
-const aChanged: FileChange = { path: "a.txt", status: "M", added: 1, removed: 1 };
-const bChanged: FileChange = { path: "b.txt", status: "M", added: 1, removed: 1 };
+/** Selects the sole room in Rooms, enters its conversation and opens its live changes stream. */
+async function openConversation(fixture: Fixture) {
+  const overview = await fixture.overview(board([room()]));
+  await fixture.waitForScreen("room listed in Rooms", (text) => text.includes("#1 Review changes"));
+  fixture.app.handleInput("l");
+  const changes = await fixture.take(isChanges, "initial live changes stream");
+  return { overview, changes };
+}
 
-/** Selects the sole room, presses `d`, and answers its summary and first file patch reads. */
+/** Selects the sole room and opens its Changes view directly. */
 async function openChanges(fixture: Fixture) {
   const overview = await fixture.overview(board([room()]));
-  await fixture.waitForScreen("room selected in Rooms", (text) => text.includes("#1 Review changes"));
-
+  await fixture.waitForScreen("room listed in Rooms", (text) => text.includes("#1 Review changes"));
   fixture.app.handleInput("d");
-  const summaryRequest = await fixture.take(
-    (request) => isChanges(request) && !request.params.has("path"),
-    "initial changes summary read",
-  );
-  const summary: Changes = { base: "abc123", diff: { files: [aChanged, bChanged], added: 2, removed: 2 } };
-  summaryRequest.respond(summary);
-
-  const patchRequest = await fixture.take(
-    (request) => isChanges(request) && request.params.get("path") === "a.txt",
-    "first file patch read",
-  );
-  patchRequest.respond({ ...summary, file: filePatch("a.txt", "old a", "new a") });
-  await fixture.waitForScreen(
-    "changes view with the selected file patch",
-    (text) => text.includes("a.txt") && text.includes("b.txt") && text.includes("new a"),
-  );
-  return overview;
+  const changes = await fixture.take(isChanges, "changes stream");
+  return { overview, changes };
 }
 
 describe("terminal changes view", () => {
-  setDefaultTimeout(15_000);
+  setDefaultTimeout(20_000);
 
-  test("one refresh is bounded and a failed read isn't presented as No changes", async () => {
-    // Arrange: open a room's changes and settle on the first file's patch.
+  test("the room header shows fresh counts, singular grammar, empty and retained failures", async () => {
     await using fixture = createFixture();
-    await openChanges(fixture);
+    const { changes } = await openConversation(fixture);
 
-    // Act: refresh while the selected path still exists; one fresh read carries both summary and patch.
-    let mark = fixture.changeRequests().length;
-    fixture.app.handleInput("\x12");
-    expect(fixture.screen()).toContain("Loading…");
-    const refreshed = await fixture.take(
-      (request) => isChanges(request) && request.params.get("path") === "a.txt",
-      "refresh with the current selected file",
-    );
-    expect(fixture.changeRequests().length).toBe(mark + 1);
-    refreshed.respond({
-      base: "abc123",
-      diff: { files: [aChanged, bChanged], added: 2, removed: 2 },
-      file: filePatch("a.txt", "old a", "fresh a"),
-    });
-    await fixture.waitForScreen("fresh patch after refresh", (text) => text.includes("fresh a"));
-    expect(fixture.changeRequests().length).toBe(mark + 1);
+    // First visit before a snapshot: just Sandbox, never a fake zero or no changes.
+    expect(fixture.screen()).toContain("● Sandbox");
+    expect(fixture.screen()).not.toContain("● Sandbox ·");
+    expect(fixture.screen()).not.toContain("no changes");
 
-    // Act: refresh after the selected file disappears from the summary. It follows one replacement path,
-    // then stops rather than chaining reads.
-    mark = fixture.changeRequests().length;
-    fixture.app.handleInput("\x12");
-    const stale = await fixture.take(
-      (request) => isChanges(request) && request.params.get("path") === "a.txt",
-      "refresh with a vanished selected file",
-    );
-    expect(fixture.changeRequests().length).toBe(mark + 1);
-    const bOnly: Changes = { base: "abc123", diff: { files: [bChanged], added: 1, removed: 1 } };
-    stale.respond(bOnly);
+    // Fresh snapshot: exact preview line in the conversation header.
+    changes.write(state("r1", twoFiles));
+    await fixture.waitForScreen("fresh two-file count", (text) => text.includes("● Sandbox · +12 −3 · 2 files"));
+    expect(fixture.screen()).not.toContain("last checked");
 
-    const followed = await fixture.take(
-      (request) => isChanges(request) && request.params.get("path") === "b.txt",
-      "one follow-up patch read for the new selection",
-    );
-    expect(fixture.changeRequests().length).toBe(mark + 2);
-    followed.respond({ ...bOnly, file: filePatch("b.txt", "old b", "fresh b") });
-    await fixture.waitForScreen(
-      "new selected file and patch",
-      (text) => text.includes("b.txt") && text.includes("fresh b") && !text.includes("a.txt"),
-    );
-    expect(fixture.changeRequests().length).toBe(mark + 2);
+    // Singular grammar and a successfully empty diff.
+    changes.write(state("r2", oneFile));
+    await fixture.waitForScreen("one-file count", (text) => text.includes("● Sandbox · +8 −2 · 1 file"));
+    changes.write(state("r3", { files: [], added: 0, removed: 0 }));
+    await fixture.waitForScreen("empty diff", (text) => text.includes("● Sandbox · no changes"));
 
-    // Act: the next refresh fails. The error replaces the view, without claiming there are no changes.
-    mark = fixture.changeRequests().length;
-    fixture.app.handleInput("\x12");
-    const failed = await fixture.take(
-      (request) => isChanges(request) && request.params.get("path") === "b.txt",
-      "failing refresh read",
-    );
-    expect(fixture.changeRequests().length).toBe(mark + 1);
-    const error = "sandbox read failed: the VM is unavailable";
-    failed.fail(error);
-
-    // Assert: the failure is visible, old changed files are gone, and no extra read is started.
-    await fixture.waitForScreen("read failure shown", (text) => text.includes(error));
-    expect(fixture.screen()).not.toContain("No changes");
-    expect(fixture.screen()).not.toContain("b.txt");
-    expect(fixture.changeRequests().length).toBe(mark + 1);
+    // A later failure keeps the last successful count exactly as it was rendered.
+    changes.write(state("r4", twoFiles));
+    await fixture.waitForScreen("count before failure", (text) => text.includes("● Sandbox · +12 −3 · 2 files"));
+    changes.fail("watcher failed: too many directories");
+    await fixture.until(() => changes.aborted === false, "changes stream to fail and close");
+    await Bun.sleep(20);
+    expect(fixture.screen()).toContain("● Sandbox · +12 −3 · 2 files");
+    expect(fixture.screen()).not.toContain("last checked");
+    expect(fixture.screen()).not.toContain("no changes");
+    expect(fixture.screen()).not.toContain("+0");
   });
 
-  test("an expired selection clears and subsequent refresh doesn't inspect it", async () => {
-    // Arrange: a room's changes are open and its changes stream has settled.
+  test("a failure before any snapshot leaves just Sandbox, never no changes", async () => {
     await using fixture = createFixture();
-    const overview = await openChanges(fixture);
+    const { changes } = await openConversation(fixture);
+    changes.fail("sandbox read failed: VM unavailable");
+    await Bun.sleep(20);
+    expect(fixture.screen()).toContain("● Sandbox");
+    expect(fixture.screen()).not.toContain("● Sandbox ·");
+    expect(fixture.screen()).not.toContain("no changes");
+    expect(fixture.screen()).not.toContain("+0");
+  });
+
+  test("returning shows the cached count immediately, rendered exactly like a fresh one", async () => {
+    await using fixture = createFixture();
+    await fixture.overview(board([room({ id: 1, title: "First" }), room({ id: 2, title: "Second" })]));
+    await fixture.waitForScreen("both rooms listed", (text) => text.includes("#1 First") && text.includes("#2 Second"));
+    // Rooms list is newest first: #2 then #1. Select and explicitly open #1.
+    fixture.app.handleInput("j");
+    fixture.app.handleInput("l");
+    const first = await fixture.take(
+      (request) => isChanges(request) && request.params.get("room") === "1",
+      "room 1 changes stream",
+    );
+    first.write(state("r1", twoFiles));
+    await fixture.waitForScreen("room 1 count", (text) => text.includes("● Sandbox · +12 −3 · 2 files"));
+
+    // Switch rooms with r: old stream aborts, new room starts with only Sandbox (no old count).
+    fixture.app.handleInput("r");
+    const second = await fixture.take(
+      (request) => isChanges(request) && request.params.get("room") === "2",
+      "room 2 changes stream",
+    );
+    await fixture.until(() => first.aborted, "room 1 changes stream abort");
+    expect(fixture.screen()).toContain("● Sandbox");
+    expect(fixture.screen()).not.toContain("+12 −3 · 2 files");
+    expect(second.aborted).toBe(false);
+
+    // Return to room 1: its cached count is immediate and identical to a fresh rendering.
+    fixture.app.handleInput("r");
+    const returned = await fixture.take(
+      (request) => isChanges(request) && request.params.get("room") === "1" && request !== first,
+      "room 1 fresh changes stream",
+    );
+    await fixture.until(() => second.aborted, "room 2 changes stream abort");
+    expect(fixture.screen()).toContain("● Sandbox · +12 −3 · 2 files");
+    expect(fixture.screen()).not.toContain("last checked");
+    expect(fixture.screen()).not.toContain("checking");
+    returned.write(state("r2", oneFile));
+    await fixture.waitForScreen("fresh replacement count", (text) => text.includes("● Sandbox · +8 −2 · 1 file"));
+    expect(fixture.screen()).not.toContain("+12 −3 · 2 files");
+  });
+
+  test("toggling conversation, Files and Changes keeps one changes subscription", async () => {
+    await using fixture = createFixture();
+    const { changes } = await openConversation(fixture);
+    changes.write(state("r1", twoFiles));
+    await fixture.waitForScreen("header count", (text) => text.includes("● Sandbox · +12 −3 · 2 files"));
+    const mark = fixture.changeRequests().length;
+    expect(mark).toBe(1);
+
+    // Conversation -> Changes uses the same live state, no new changes request or abort.
+    fixture.app.handleInput("d");
+    const firstPatch = await fixture.take(isPatch, "first file patch");
+    expect(fixture.changeRequests().length).toBe(1);
+    expect(changes.aborted).toBe(false);
+    expect(fixture.screen()).toContain("src/tui/app.ts");
+    expect(fixture.screen()).toContain("+12 −3 · 2 files");
+    firstPatch.respond(okPatch(aChanged, "before a", "FRESH_A", "r1"));
+    await fixture.waitForScreen("first patch", (text) => text.includes("FRESH_A"));
+
+    // Changes -> Files -> Changes reuses the same changes stream.
+    fixture.app.handleInput("d");
+    expect(fixture.screen()).toContain("sandbox");
+    expect(fixture.changeRequests().length).toBe(1);
+    expect(changes.aborted).toBe(false);
+    fixture.app.handleInput("d");
+    expect(fixture.changeRequests().length).toBe(1);
+    expect(changes.aborted).toBe(false);
+    expect(fixture.screen()).toContain("src/tui/app.ts");
+
+    // Files -> conversation (s closes the sandbox) keeps observing the same explicit room.
+    fixture.app.handleInput("s");
+    expect(fixture.changeRequests().length).toBe(1);
+    expect(changes.aborted).toBe(false);
+    expect(fixture.screen()).toContain("● Sandbox · +12 −3 · 2 files");
+  });
+
+  test("sidebar highlighting alone does not start observation, while a jump does", async () => {
+    await using fixture = createFixture();
+    await fixture.overview(board([room()]));
+    await fixture.waitForScreen("room listed", (text) => text.includes("#1 Review changes"));
+    // Move focus to the sidebar and highlight the open room section.
+    fixture.app.handleInput("\x1b[Z");
+    fixture.app.handleInput("j");
+    await Bun.sleep(30);
+    expect(fixture.changeRequests()).toHaveLength(0);
+    expect(fixture.screen()).toContain("Review changes");
+
+    // `/` jump to room 1 is an explicit open and starts observing it.
+    fixture.app.handleInput("/");
+    fixture.app.handleInput("1");
+    fixture.app.handleInput("\r");
+    const stream = await fixture.take(isChanges, "jump-opened room changes stream");
+    expect(stream.params.get("room")).toBe("1");
+    expect(stream.aborted).toBe(false);
+  });
+
+  test("selecting another changed file reads only its patch and never flashes the list", async () => {
+    await using fixture = createFixture();
+    const { changes } = await openChanges(fixture);
+    changes.write(state("r1", twoFiles));
+    const firstPatch = await fixture.take(isPatch, "first file patch");
+    expect(firstPatch.params.get("path")).toBe("src/tui/app.ts");
+    firstPatch.respond(okPatch(aChanged, "before a", "PATCH_A_OLD", "r1"));
+    await fixture.waitForScreen("first patch shown", (text) => text.includes("PATCH_A_OLD"));
+    expect(fixture.screen()).toContain("src/tui/app.ts");
+    expect(fixture.screen()).toContain("src/tui/views/rooms.ts");
+    // Preview layout: selected marker and status spacing, right-aligned per-file counts.
+    expect(fixture.screen()).toMatch(/› {2}M {2}src\/tui\/app\.ts\s+\+8 −2/);
+    expect(fixture.screen()).toMatch(/ {3}M {2}src\/tui\/views\/rooms\.ts\s+\+4 −1/);
+    const summary = fixture.changeRequests().length;
+
+    // Move to the second changed file: only a lazy patch read, list/count stay on screen.
+    fixture.app.handleInput("j");
+    const secondPatch = await fixture.take(
+      (request) => isPatch(request) && request.params.get("path") === "src/tui/views/rooms.ts",
+      "second file patch",
+    );
+    expect(fixture.changeRequests().length).toBe(summary);
+    expect(changes.aborted).toBe(false);
+    expect(fixture.screen()).toContain("src/tui/app.ts");
+    expect(fixture.screen()).toContain("src/tui/views/rooms.ts");
+    expect(fixture.screen()).toContain("+12 −3 · 2 files");
+    expect(fixture.screen()).not.toContain("PATCH_A_OLD");
+    expect(fixture.screen()).not.toContain("No changes");
+    secondPatch.respond(okPatch(bChanged, "before b", "PATCH_B_NEW", "r1"));
+    await fixture.waitForScreen("second patch shown", (text) => text.includes("PATCH_B_NEW"));
+    expect(fixture.screen()).toContain("src/tui/app.ts");
+    expect(fixture.screen()).toContain("+12 −3 · 2 files");
+    expect(fixture.changeRequests().length).toBe(summary);
+  });
+
+  test("watcher revisions update list, header and selected patch; same counts still re-request it", async () => {
+    await using fixture = createFixture();
+    const { changes } = await openConversation(fixture);
+    changes.write(state("r1", twoFiles));
+    await fixture.waitForScreen("initial header", (text) => text.includes("● Sandbox · +12 −3 · 2 files"));
+    fixture.app.handleInput("d");
+    const patch1 = await fixture.take(isPatch, "initial selected patch");
+    patch1.respond(okPatch(aChanged, "before a", "A_V1", "r1"));
+    await fixture.waitForScreen("initial patch", (text) => text.includes("A_V1"));
+
+    // Unrelated-file churn: total changes, selected entry does not; old text stays with Updating until fresh.
+    const bBigger: FileChange = { path: "src/tui/views/rooms.ts", status: "M", added: 5, removed: 2 };
+    const churn: Diff = { files: [aChanged, bBigger], added: 13, removed: 4 };
+    changes.write(state("r2", churn));
+    const patch2 = await fixture.take(
+      (request) => isPatch(request) && request.params.get("revision") === "r2",
+      "selected patch for revision r2",
+    );
+    expect(fixture.screen()).toContain("+13 −4 · 2 files");
+    expect(fixture.screen()).toContain("A_V1");
+    expect(fixture.screen()).toContain("Updating…");
+    expect(fixture.screen()).not.toContain("No changes");
+    patch2.respond(okPatch(aChanged, "before a", "A_V2", "r2"));
+    await fixture.waitForScreen(
+      "churn patch refreshed",
+      (text) => text.includes("A_V2") && !text.includes("Updating…"),
+    );
+
+    // Same file counts, new revision: still re-requests the selected patch.
+    changes.write(state("r3", churn));
+    const patch3 = await fixture.take(
+      (request) => isPatch(request) && request.params.get("revision") === "r3",
+      "selected patch for same-count revision r3",
+    );
+    expect(fixture.screen()).toContain("Updating…");
+    patch3.respond(okPatch(aChanged, "before a", "A_V3", "r3"));
+    await fixture.waitForScreen("same-count patch refreshed", (text) => text.includes("A_V3"));
+
+    // Selected path disappears: selection follows the new list and loads its patch only.
+    changes.write(state("r4", oneFile));
+    const patch4 = await fixture.take(
+      (request) => isPatch(request) && request.params.get("path") === "src/tui/app.ts" && request !== patch3,
+      "replacement selection patch",
+    );
+    expect(fixture.screen()).not.toContain("src/tui/views/rooms.ts");
+    expect(fixture.screen()).toContain("+8 −2 · 1 file");
+    patch4.respond(okPatch(aChanged, "before a", "A_V4", "r4"));
+    await fixture.waitForScreen("replacement patch", (text) => text.includes("A_V4"));
+
+    // Back to the conversation, the header shows the latest shared count.
+    fixture.app.handleInput("s");
+    expect(fixture.screen()).toContain("● Sandbox · +8 −2 · 1 file");
+  });
+
+  test("mismatched and stale patch outcomes are never shown as current and do not stick", async () => {
+    await using fixture = createFixture();
+    const { changes } = await openChanges(fixture);
+    changes.write(state("r1", twoFiles));
+    const first = await fixture.take(isPatch, "first selected patch");
+    const staleChange: FileChange = { ...aChanged, added: 999 };
+    first.respond(okPatch(staleChange, "before a", "WRONG_REVISION_TEXT", "r1"));
+    await fixture.waitForScreen("mismatched patch discarded", (text) => !text.includes("WRONG_REVISION_TEXT"));
+    expect(fixture.screen()).toContain("src/tui/app.ts");
+    expect(fixture.screen()).not.toContain("No changes");
+    expect(fixture.screen()).not.toContain("sandbox read failed");
+
+    // A new revision re-requests the patch and accepts the matching entry.
+    changes.write(state("r2", twoFiles));
+    const second = await fixture.take(
+      (request) => isPatch(request) && request.params.get("revision") === "r2",
+      "r2 patch request",
+    );
+    second.respond({ status: "stale" });
+    await Bun.sleep(20);
+    expect(fixture.screen()).not.toContain("WRONG_REVISION_TEXT");
+    expect(fixture.screen()).not.toContain("No changes");
+    expect(fixture.screen()).not.toContain("failed");
+    changes.write(state("r3", twoFiles));
+    const third = await fixture.take(
+      (request) => isPatch(request) && request.params.get("revision") === "r3",
+      "r3 patch request",
+    );
+    third.respond(okPatch(aChanged, "before a", "GOOD_R3", "r3"));
+    await fixture.waitForScreen("matching patch shown", (text) => text.includes("GOOD_R3"));
+    expect(fixture.screen()).not.toContain("WRONG_REVISION_TEXT");
+  });
+
+  test("stream and patch failures keep the list/count and never claim No changes", async () => {
+    await using fixture = createFixture();
+    const { changes } = await openChanges(fixture);
+    changes.write(state("r1", twoFiles));
+    const patch = await fixture.take(isPatch, "selected patch");
+    patch.respond(okPatch(aChanged, "before a", "PATCH_OK", "r1"));
+    await fixture.waitForScreen("patch visible", (text) => text.includes("PATCH_OK"));
+
+    // Patch failure is shown only in the patch pane; list and counts remain.
+    fixture.app.handleInput("j");
+    const patchB = await fixture.take(
+      (request) => isPatch(request) && request.params.get("path") === "src/tui/views/rooms.ts",
+      "second file patch",
+    );
+    patchB.fail("patch read failed: VM unavailable");
+    await fixture.waitForScreen("patch failure", (text) => text.includes("patch read failed: VM unavailable"));
+    expect(fixture.screen()).toContain("src/tui/app.ts");
+    expect(fixture.screen()).toContain("src/tui/views/rooms.ts");
+    expect(fixture.screen()).toContain("+12 −3 · 2 files");
+    expect(fixture.screen()).not.toContain("No changes");
+
+    // Later changes-stream failure keeps the last list and count visible.
+    changes.fail("watcher failed");
+    await Bun.sleep(20);
+    expect(fixture.screen()).toContain("src/tui/app.ts");
+    expect(fixture.screen()).toContain("src/tui/views/rooms.ts");
+    expect(fixture.screen()).toContain("+12 −3 · 2 files");
+    expect(fixture.screen()).not.toContain("No changes");
+    expect(fixture.screen()).not.toContain("last checked");
+  });
+
+  test("Ctrl+R forces one fresh snapshot without dropping the live changes watcher", async () => {
+    await using fixture = createFixture();
+    const { changes } = await openChanges(fixture);
+    changes.write(state("r1", twoFiles));
+    const patch = await fixture.take(isPatch, "selected patch");
+    patch.respond(okPatch(aChanged, "before a", "BEFORE_REFRESH", "r1"));
+    await fixture.waitForScreen("patch", (text) => text.includes("BEFORE_REFRESH"));
+    expect(fixture.changeRequests().length).toBe(1);
+
+    fixture.app.handleInput("\x12");
+    const forced = await fixture.take(
+      (request) => isChanges(request) && request !== changes,
+      "short-lived force-fresh changes subscription",
+    );
+    expect(fixture.changeRequests().length).toBe(2);
+    expect(changes.aborted).toBe(false);
+    // Cached list/count stays visible while the fresh revision is computed.
+    expect(fixture.screen()).toContain("src/tui/app.ts");
+    expect(fixture.screen()).toContain("+12 −3 · 2 files");
+    expect(fixture.screen()).not.toContain("No changes");
+
+    const refreshed = state("r2", oneFile);
+    forced.write(refreshed);
+    changes.write(refreshed);
+    await fixture.until(() => forced.aborted, "short-lived force subscription to abort");
+    const patch2 = await fixture.take(
+      (request) => isPatch(request) && request.params.get("revision") === "r2",
+      "patch re-request after forced revision",
+    );
+    expect(changes.aborted).toBe(false);
+    expect(fixture.changeRequests().length).toBe(2);
+    patch2.respond(okPatch(aChanged, "before a", "AFTER_REFRESH", "r2"));
+    await fixture.waitForScreen("refreshed view", (text) => text.includes("AFTER_REFRESH"));
+    expect(fixture.screen()).toContain("+8 −2 · 1 file");
+    expect(fixture.screen()).toContain("src/tui/app.ts");
+  });
+
+  test("a closed retained room has no conversation watcher; explicit Changes is one fresh snapshot", async () => {
+    await using fixture = createFixture();
+    await fixture.overview(
+      board([
+        room({
+          closedAt: Date.parse("2026-01-02T00:00:00Z"),
+          sandbox: "idle",
+        }),
+      ]),
+    );
+    await fixture.waitForScreen("closed room listed", (text) => text.includes("#1 Review changes"));
+    fixture.app.handleInput("l");
+    await Bun.sleep(30);
+    // Closed conversation never opens a changes stream (no watcher); header stays just Sandbox.
+    expect(fixture.changeRequests()).toHaveLength(0);
+    expect(fixture.screen()).toContain("● Sandbox");
+    expect(fixture.screen()).not.toContain("● Sandbox ·");
+
+    fixture.app.handleInput("d");
+    const oneShot = await fixture.take(isChanges, "closed room one-shot changes snapshot");
+    oneShot.respond(state("closed-1", twoFiles));
+    const patch = await fixture.take(isPatch, "closed room lazy patch");
+    expect(patch.params.get("path")).toBe("src/tui/app.ts");
+    patch.respond(okPatch(aChanged, "before a", "CLOSED_PATCH", "closed-1"));
+    await fixture.waitForScreen(
+      "closed changes shown",
+      (text) => text.includes("CLOSED_PATCH") && text.includes("+12 −3 · 2 files"),
+    );
+    expect(fixture.changeRequests()).toHaveLength(1);
+
+    // Ctrl+R in a closed Changes view restarts the one-shot snapshot; no live watcher is added.
+    fixture.app.handleInput("\x12");
+    const refreshed = await fixture.take(
+      (request) => isChanges(request) && request !== oneShot,
+      "fresh closed one-shot snapshot",
+    );
+    expect(fixture.changeRequests()).toHaveLength(2);
+    refreshed.respond(state("closed-2", oneFile));
+    const patch2 = await fixture.take(
+      (request) => isPatch(request) && request.params.get("revision") === "closed-2",
+      "closed patch for refreshed snapshot",
+    );
+    patch2.respond(okPatch(aChanged, "before a", "CLOSED_PATCH_2", "closed-2"));
+    await fixture.waitForScreen(
+      "refreshed closed changes",
+      (text) => text.includes("CLOSED_PATCH_2") && text.includes("+8 −2 · 1 file"),
+    );
+    expect(fixture.changeRequests()).toHaveLength(2);
+  });
+
+  test("an expired selection clears its cache and subsequent refresh doesn't inspect it", async () => {
+    await using fixture = createFixture();
+    const { overview, changes } = await openChanges(fixture);
+    changes.write(state("r1", twoFiles));
+    const patch = await fixture.take(isPatch, "selected patch");
+    patch.respond(okPatch(aChanged, "before a", "PATCH", "r1"));
+    await fixture.waitForScreen("changes shown", (text) => text.includes("src/tui/app.ts"));
     const beforeExpiry = fixture.changeRequests().length;
 
-    // Act: the overview reports the room expired and its sandbox gone.
     overview.write(
       board([
         room({
@@ -330,23 +681,87 @@ describe("terminal changes view", () => {
         }),
       ]),
     );
-
-    // Assert: the stale changes selection clears to the room list, without another changes read.
     await fixture.waitForScreen(
       "expired room selection cleared",
-      (text) => text.includes("closed") && !text.includes("a.txt") && !text.includes("Changes"),
+      (text) => text.includes("closed") && !text.includes("src/tui/app.ts") && !text.includes("Changes"),
     );
     expect(fixture.changeRequests().length).toBe(beforeExpiry);
+    expect(changes.aborted).toBe(true);
 
-    // Act: Ctrl+R while the expired room is no longer the selection.
     const readsBeforeRefresh = fixture.tokenReads();
     fixture.app.handleInput("\x12");
-
-    // Assert: no inspection starts and the cleared view stays cleared.
     expect(fixture.tokenReads()).toBe(readsBeforeRefresh);
     expect(fixture.changeRequests().length).toBe(beforeExpiry);
-    expect(fixture.screen()).not.toContain("a.txt");
+    expect(fixture.screen()).not.toContain("src/tui/app.ts");
     expect(fixture.screen()).not.toContain("Changes");
     expect(fixture.screen()).toContain("closed");
+  });
+
+  test("switching rooms aborts pending changes and patch streams and retains no old list", async () => {
+    await using fixture = createFixture();
+    await fixture.overview(board([room({ id: 1, title: "First" }), room({ id: 2, title: "Second" })]));
+    await fixture.waitForScreen("both rooms", (text) => text.includes("#1 First") && text.includes("#2 Second"));
+    fixture.app.handleInput("j");
+    fixture.app.handleInput("d");
+    const oldChanges = await fixture.take(
+      (request) => isChanges(request) && request.params.get("room") === "1",
+      "room 1 changes stream",
+    );
+    oldChanges.write(state("r1", twoFiles));
+    const oldPatch = await fixture.take(isPatch, "room 1 pending patch");
+    expect(fixture.screen()).toContain("src/tui/app.ts");
+    expect(fixture.screen()).toContain("+12 −3 · 2 files");
+
+    // Explicit r cycles to room 2; old live stream and pending patch abort, old list/patch disappear.
+    fixture.app.handleInput("r");
+    await fixture.until(() => oldChanges.aborted && oldPatch.aborted, "room 1 streams to abort");
+    const newChanges = await fixture.take(
+      (request) => isChanges(request) && request.params.get("room") === "2",
+      "room 2 changes stream",
+    );
+    expect(newChanges.aborted).toBe(false);
+    expect(fixture.screen()).not.toContain("src/tui/app.ts");
+    expect(fixture.screen()).not.toContain("src/tui/views/rooms.ts");
+    expect(fixture.screen()).not.toContain("+12 −3 · 2 files");
+  });
+
+  test("a watcherless closed patch mismatch refreshes once, then shows Patch is stale", async () => {
+    await using fixture = createFixture();
+    await fixture.overview(
+      board([
+        room({
+          closedAt: Date.parse("2026-01-02T00:00:00Z"),
+          sandbox: "idle",
+        }),
+      ]),
+    );
+    await fixture.waitForScreen("closed room listed", (text) => text.includes("#1 Review changes"));
+    fixture.app.handleInput("d");
+    const snapshot = await fixture.take(isChanges, "closed room changes snapshot");
+    snapshot.respond(state("closed-1", twoFiles));
+    const firstPatch = await fixture.take(isPatch, "first closed patch");
+    const staleChange: FileChange = { ...aChanged, added: 999 };
+    firstPatch.respond(okPatch(staleChange, "before a", "WRONG_1", "closed-1"));
+
+    // Watcherless mismatch triggers exactly one fresh one-shot snapshot.
+    const refreshed = await fixture.take(
+      (request) => isChanges(request) && request !== snapshot,
+      "watcherless mismatch retry snapshot",
+    );
+    expect(fixture.changeRequests()).toHaveLength(2);
+    expect(fixture.screen()).not.toContain("WRONG_1");
+    refreshed.respond(state("closed-2", twoFiles));
+    const secondPatch = await fixture.take(
+      (request) => isPatch(request) && request.params.get("revision") === "closed-2",
+      "closed patch after retry snapshot",
+    );
+    secondPatch.respond(okPatch(staleChange, "before a", "WRONG_2", "closed-2"));
+
+    await fixture.waitForScreen("stale patch placeholder", (text) => text.includes("Patch is stale."));
+    expect(fixture.screen()).not.toContain("WRONG_2");
+    expect(fixture.screen()).toContain("src/tui/app.ts");
+    expect(fixture.screen()).toContain("+12 −3 · 2 files");
+    await Bun.sleep(20);
+    expect(fixture.changeRequests()).toHaveLength(2);
   });
 });

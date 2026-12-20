@@ -1,9 +1,16 @@
 import { existsSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import type { ExecutionEnv, FileChange as WatchChange, WatchTarget } from "@earendil-works/pi-durable/env";
 import type { Template } from "../../config/schema.ts";
-import type { Changes, SandboxPath } from "../../shared/sandbox.ts";
+import {
+  type Changes,
+  type ChangesState,
+  type FileDiff,
+  type FilePatch,
+  type SandboxPath,
+  sameFileChange,
+} from "../../shared/sandbox.ts";
 import { exportBranch, mergeBundle, seedClone, setAuthor } from "./clones.ts";
 import { connectExecution } from "./execution.ts";
 import {
@@ -16,6 +23,8 @@ import {
   inspectablePath,
   listOutput,
   listScript,
+  patchOutput,
+  patchScript,
   readOutput,
   readScript,
   statOutput,
@@ -25,6 +34,226 @@ import { checkBranch, type Identity, type Repository, type RoomBase } from "./re
 import type { Vm } from "./vm.ts";
 
 const IDLE = 5 * 60_000;
+/** Watcher bursts quiet for this long recompute once, up to a one-second cap from the first event. */
+const WATCH_QUIET_MS = 200;
+const WATCH_MAX_DELAY_MS = 1000;
+
+/** What the in-VM watcher covers: tracked/untracked work, plus only the Git metadata that can change a diff. */
+const WATCH_TARGETS: readonly WatchTarget[] = [
+  { path: "/work", recursive: true, exclude: { hidden: false, names: [".git", "node_modules"] } },
+  { path: "/work/.git", recursive: false },
+  { path: "/work/.git/refs", recursive: true },
+];
+
+type WatchHandle = { stop: () => Promise<void> };
+type WatchOutcome = { kind: "state"; state: ChangesState } | { kind: "error"; error: Error } | { kind: "done" };
+
+const asError = (error: unknown): Error => (error instanceof Error ? error : new Error(String(error)));
+
+/** One subscriber's queue of live changes states, errors and end. */
+class WatchSubscription {
+  readonly events: WatchOutcome[] = [];
+  waitingForFresh = true;
+  closed = false;
+  private wake?: () => void;
+
+  push(event: WatchOutcome): void {
+    if (this.closed) return;
+    this.events.push(event);
+    const wake = this.wake;
+    this.wake = undefined;
+    wake?.();
+  }
+
+  async next(signal?: AbortSignal): Promise<WatchOutcome> {
+    for (;;) {
+      const event = this.events.shift();
+      if (event) return event;
+      if (this.closed || signal?.aborted) return { kind: "done" };
+      await new Promise<void>((resolve) => {
+        let settled = false;
+        const settle = () => {
+          if (settled) return;
+          settled = true;
+          this.wake = undefined;
+          signal?.removeEventListener("abort", settle);
+          resolve();
+        };
+        this.wake = settle;
+        signal?.addEventListener("abort", settle, { once: true });
+      });
+    }
+  }
+
+  close(): void {
+    this.closed = true;
+    this.events.length = 0;
+    const wake = this.wake;
+    this.wake = undefined;
+    wake?.();
+  }
+}
+
+type ObservationHost = {
+  /** Reads one fresh summary through the existing room changes path. */
+  read(signal: AbortSignal): Promise<Changes>;
+  /** Starts/reuses the VM and opens the watcher before the first summary read. */
+  watch(onChange: (change: WatchChange) => void, signal: AbortSignal): Promise<WatchHandle>;
+  dispose(): void;
+};
+
+/**
+ * One room's shared live changes observation: a single in-VM watcher, serialized summary recomputes and every subscriber's
+ * own fresh initial revision. It runs while at least one subscriber holds the room; no state outlives the last one.
+ */
+class RoomObservation {
+  readonly subscribers = new Set<WatchSubscription>();
+  private readonly controller = new AbortController();
+  private watcher?: WatchHandle;
+  private state?: ChangesState;
+  private sequence = 0;
+  private closed = false;
+  private ready = false;
+  private dirty = false;
+  private fresh = false;
+  private immediate = false;
+  private batchStart?: number;
+  private timer?: ReturnType<typeof setTimeout>;
+  private running?: Promise<void>;
+  private shutdownPromise?: Promise<void>;
+
+  constructor(
+    private readonly id: string,
+    private readonly host: ObservationHost,
+  ) {}
+
+  get current(): ChangesState | undefined {
+    return this.state;
+  }
+
+  async start(): Promise<void> {
+    try {
+      const watcher = await this.host.watch((change) => this.onChange(change), this.controller.signal);
+      if (this.closed) {
+        await watcher.stop().catch(() => {});
+        return;
+      }
+      this.watcher = watcher;
+      this.ready = true;
+      if (this.dirty || this.fresh || this.immediate) this.schedule(this.fresh || this.immediate);
+    } catch (error) {
+      if (this.closed) return;
+      void this.shutdown(asError(error));
+    }
+  }
+
+  addSubscriber(): WatchSubscription {
+    const subscriber = new WatchSubscription();
+    this.subscribers.add(subscriber);
+    this.fresh = true;
+    this.dirty = true;
+    if (this.ready) this.schedule(true);
+    return subscriber;
+  }
+
+  removeSubscriber(subscriber: WatchSubscription): void {
+    this.subscribers.delete(subscriber);
+  }
+
+  /** Forces a recompute, used when a lazy patch read sees a summary entry that no longer matches. */
+  invalidate(immediate = false): void {
+    if (this.closed) return;
+    this.dirty = true;
+    if (immediate) this.immediate = true;
+    if (this.ready) this.schedule(immediate || this.immediate);
+  }
+
+  private onChange(change: WatchChange): void {
+    if (this.closed) return;
+    if (change.kind === "failed") {
+      void this.shutdown(new Error(`Change watcher failed: ${change.error.message}`));
+      return;
+    }
+    this.dirty = true;
+    if (change.kind === "overflow") this.immediate = true;
+    if (!this.ready) return;
+    this.batchStart ??= Date.now();
+    this.schedule(this.immediate);
+  }
+
+  private schedule(immediate = false): void {
+    if (this.closed || !this.ready || this.running) return;
+    if (immediate || this.immediate || this.fresh) {
+      this.startRun();
+      return;
+    }
+    if (!this.dirty) return;
+    const now = Date.now();
+    this.batchStart ??= now;
+    const due = Math.min(now + WATCH_QUIET_MS, this.batchStart + WATCH_MAX_DELAY_MS);
+    clearTimeout(this.timer);
+    this.timer = setTimeout(
+      () => {
+        this.timer = undefined;
+        if (!this.running) this.startRun();
+      },
+      Math.max(0, due - now),
+    );
+  }
+
+  private startRun(): void {
+    if (this.closed || this.running) return;
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.dirty = false;
+    this.fresh = false;
+    this.immediate = false;
+    this.batchStart = undefined;
+    // Subscribers present when this recompute starts receive it; anyone joining during it waits for the next one.
+    for (const subscriber of this.subscribers) subscriber.waitingForFresh = false;
+    const run = this.compute();
+    this.running = run;
+    void run.finally(() => {
+      if (this.running === run) this.running = undefined;
+      if (this.closed) return;
+      if (this.dirty || this.fresh || this.immediate) this.schedule(this.fresh || this.immediate);
+    });
+  }
+
+  private async compute(): Promise<void> {
+    try {
+      const read = await this.host.read(this.controller.signal);
+      if (this.closed) return;
+      this.sequence++;
+      const state: ChangesState = { revision: `${this.id}:${this.sequence}`, base: read.base, diff: read.diff };
+      this.state = state;
+      for (const subscriber of this.subscribers) {
+        if (!subscriber.waitingForFresh) subscriber.push({ kind: "state", state });
+      }
+    } catch (error) {
+      if (this.closed) return;
+      void this.shutdown(asError(error));
+    }
+  }
+
+  /** Stops watching and fails (or ends) subscribers; safe while the initial read is still in flight. */
+  shutdown(error?: Error): Promise<void> {
+    if (this.shutdownPromise) return this.shutdownPromise;
+    this.closed = true;
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.controller.abort();
+    this.host.dispose();
+    const watcher = this.watcher;
+    this.watcher = undefined;
+    this.shutdownPromise = (async () => {
+      if (watcher) await watcher.stop().catch(() => {});
+    })();
+    const outcome: WatchOutcome = error ? { kind: "error", error } : { kind: "done" };
+    for (const subscriber of this.subscribers) subscriber.push(outcome);
+    return this.shutdownPromise;
+  }
+}
 
 /** `promise`, or a rejection on `signal`'s abort; the promise's own result or error is still handled. */
 function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -58,6 +287,12 @@ export type RoomState = { state: "open" | "closed" | "expired"; closing: boolean
  */
 export class Sandboxes {
   private readonly connections = new Map<number, ReturnType<typeof connectExecution>>();
+  /** Scoped holds that keep an observed room's VM up past the idle timer until they are released. */
+  private readonly holds = new Map<number, number>();
+  /** One live changes hub per observed room, while at least one subscriber watches it. */
+  private readonly watches = new Map<number, RoomObservation>();
+  private observationCounter = 0;
+  private readRevisionCounter = 0;
   private readonly idle = new Map<number, Timer>();
   /** Stops under way, so a new start waits for them instead of racing the VM's stop. */
   private readonly stopping = new Map<number, Promise<void>>();
@@ -124,6 +359,27 @@ export class Sandboxes {
     this.busy = busy;
   }
 
+  /**
+   * Keeps the room's VM up while the returned release has not been called. Scoped to one observer; releasing the last
+   * hold restores normal idle policy from that moment. Explicit stop/close/remove still win.
+   */
+  hold(room: number): () => void {
+    this.holds.set(room, (this.holds.get(room) ?? 0) + 1);
+    clearTimeout(this.idle.get(room));
+    this.idle.delete(room);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const count = this.holds.get(room) ?? 0;
+      if (count <= 1) this.holds.delete(room);
+      else this.holds.set(room, count - 1);
+      if (count <= 1 && !this.removed.has(room) && !this.stopping.has(room) && this.up.has(room)) {
+        this.restartIdle(room);
+      }
+    };
+  }
+
   /** What the overview shows of the room's sandbox. Never starts its VM. */
   state(room: number): SandboxState {
     const running = this.up.has(room) && !this.stopping.has(room);
@@ -160,22 +416,99 @@ export class Sandboxes {
    */
   async changes(room: number, path?: string, signal?: AbortSignal): Promise<Changes> {
     return this.inspect(room, signal, async () => {
-      const recorded = (
-        await Bun.file(this.base(room))
-          .text()
-          .catch(() => "")
-      ).trim();
-      const base = recorded || ((await this.roomBase(room))?.commit.trim() ?? "");
-      if (!base) throw new Error(`Room #${room}'s sandbox has no pinned base.`);
+      const base = await this.pinnedBase(room);
       const output = frame();
       const { diff, patch } = changesOutput(
         await this.run(room, changesScript(base, path ?? "", output), signal),
         output,
       );
       if (path === undefined || !diff.files.some((file) => file.path === path)) return { base, diff };
-      const read = await this.readFile(room, path, signal);
-      const text = read.kind === "file" ? read.text : undefined;
-      return { base, diff, file: { patch, ...(text !== undefined && { text }) } };
+      return { base, diff, file: await this.fileDiff(room, path, patch, signal) };
+    });
+  }
+
+  /**
+   * Live changes for an explicit room view. An open room shares one in-VM watcher with other viewers and yields a fresh
+   * initial revision, then revisions after coalesced invalidations; a closed retained room yields one fresh snapshot
+   * and ends without a watcher. The generator stops watching and releases its VM hold when aborted or ended.
+   */
+  async *watchChanges(room: number, signal?: AbortSignal): AsyncGenerator<ChangesState> {
+    signal?.throwIfAborted();
+    if (this.removed.has(room)) throw new Error(`Room #${room} is over: its sandbox was removed.`);
+    const before = await untilAborted(this.roomState(room), signal);
+    signal?.throwIfAborted();
+    if (before.state === "expired" || this.removed.has(room))
+      throw new Error(`Room #${room} is over: its sandbox was removed.`);
+    if (before.closing) throw new Error(`Room #${room} is closing.`);
+    if (before.state === "closed") {
+      if (this.state(room).sandbox === "none") throw new Error(`#${room} has no sandbox.`);
+      const read = await this.changes(room, undefined, signal);
+      yield { revision: this.readRevision(), base: read.base, diff: read.diff };
+      return;
+    }
+    const releaseHold = this.hold(room);
+    const observation = this.observe(room);
+    const subscriber = observation.addSubscriber();
+    try {
+      for (;;) {
+        const outcome = await subscriber.next(signal);
+        if (outcome.kind === "error") throw outcome.error;
+        if (outcome.kind === "done") return;
+        yield outcome.state;
+      }
+    } finally {
+      subscriber.close();
+      observation.removeSubscriber(subscriber);
+      if (observation.subscribers.size === 0) {
+        if (this.watches.get(room) === observation) this.watches.delete(room);
+        await observation.shutdown();
+      }
+      releaseHold();
+    }
+  }
+
+  /**
+   * One changed file's patch read lazily from its VM, validated against the active observation's summary entry when
+   * there is one. Does not run the room-wide diff or update any cache; returns `stale` when the entry no longer matches
+   * (forcing the observation dirty so a fresh revision follows).
+   */
+  async readFilePatch(room: number, path: string, signal?: AbortSignal): Promise<FilePatch> {
+    if (!path || !inspectablePath(path)) return { status: "stale" };
+    return this.inspect(room, signal, async () => {
+      const observation = this.watches.get(room);
+      if (observation) {
+        const live = observation.current;
+        if (!live?.diff.files.some((file) => file.path === path)) return { status: "stale" };
+      }
+      const base = await this.pinnedBase(room);
+      const output = frame();
+      const reading = patchOutput(await this.run(room, patchScript(base, path, output), signal), output, path);
+      if (!reading) {
+        if (this.watches.get(room)?.current?.diff.files.some((file) => file.path === path))
+          this.watches.get(room)?.invalidate(true);
+        return { status: "stale" };
+      }
+      const watched = this.watches.get(room);
+      if (watched) {
+        const live = watched.current;
+        const entry = live?.diff.files.find((file) => file.path === path);
+        if (!live || !entry || !sameFileChange(entry, reading.change)) {
+          watched.invalidate(true);
+          return { status: "stale" };
+        }
+      }
+      const file = await this.fileDiff(room, path, reading.patch, signal);
+      const after = this.watches.get(room);
+      if (after) {
+        const live = after.current;
+        const entry = live?.diff.files.find((file) => file.path === path);
+        if (!live || !entry || !sameFileChange(entry, reading.change)) {
+          after.invalidate(true);
+          return { status: "stale" };
+        }
+        return { status: "ok", path, change: reading.change, file, revision: live.revision };
+      }
+      return { status: "ok", path, change: reading.change, file, revision: this.readRevision() };
     });
   }
 
@@ -195,6 +528,11 @@ export class Sandboxes {
   }
 
   private async stopRoom(room: number): Promise<void> {
+    const observation = this.watches.get(room);
+    if (observation) {
+      this.watches.delete(room);
+      await observation.shutdown(new Error(`Room #${room}'s sandbox stopped.`));
+    }
     const connection = this.connections.get(room);
     this.connections.delete(room);
     await (await connection?.catch(() => undefined))?.close();
@@ -277,6 +615,7 @@ export class Sandboxes {
     const connection = await connectExecution(this.vm, name);
     this.up.add(room);
     this.changed();
+    this.ensureIdle(room);
     return connection;
   }
 
@@ -346,8 +685,75 @@ export class Sandboxes {
     }
   }
 
+  private async pinnedBase(room: number): Promise<string> {
+    const recorded = (
+      await Bun.file(this.base(room))
+        .text()
+        .catch(() => "")
+    ).trim();
+    const base = recorded || ((await this.roomBase(room))?.commit.trim() ?? "");
+    if (!base) throw new Error(`Room #${room}'s sandbox has no pinned base.`);
+    return base;
+  }
+
+  private async fileDiff(room: number, path: string, patch: string, signal?: AbortSignal): Promise<FileDiff> {
+    const read = await this.readFile(room, path, signal);
+    const text = read.kind === "file" ? read.text : undefined;
+    return { patch, ...(text !== undefined && { text }) };
+  }
+
+  /** A fresh opaque token for a one-shot or watcherless observation; patch validation never treats it as a tally. */
+  private readRevision(): string {
+    return `read-${++this.readRevisionCounter}`;
+  }
+
+  private observe(room: number): RoomObservation {
+    const existing = this.watches.get(room);
+    if (existing) return existing;
+    let observation: RoomObservation;
+    observation = new RoomObservation(`watch-${++this.observationCounter}`, {
+      read: (signal) => this.changes(room, undefined, signal),
+      watch: (onChange, signal) => this.openRoomWatch(room, onChange, signal),
+      dispose: () => {
+        if (this.watches.get(room) === observation) this.watches.delete(room);
+      },
+    });
+    this.watches.set(room, observation);
+    void observation.start();
+    return observation;
+  }
+
+  private async openRoomWatch(
+    room: number,
+    onChange: (change: WatchChange) => void,
+    signal: AbortSignal,
+  ): Promise<WatchHandle> {
+    await this.start(room, signal);
+    signal.throwIfAborted();
+    const pending = this.connections.get(room);
+    if (!pending || !this.up.has(room)) throw new Error(`Room #${room}'s sandbox stopped.`);
+    const connection = await pending;
+    signal.throwIfAborted();
+    if (this.connections.get(room) !== pending || !this.up.has(room))
+      throw new Error(`Room #${room}'s sandbox stopped.`);
+    const watcher = await connection.watch(WATCH_TARGETS, onChange);
+    if (signal.aborted) {
+      await watcher.stop().catch(() => {});
+      signal.throwIfAborted();
+    }
+    return watcher;
+  }
+
+  private ensureIdle(room: number): void {
+    if (this.idle.has(room) || (this.holds.get(room) ?? 0) > 0 || this.removed.has(room) || this.stopping.has(room))
+      return;
+    this.restartIdle(room);
+  }
+
   private restartIdle(room: number): void {
     clearTimeout(this.idle.get(room));
+    this.idle.delete(room);
+    if ((this.holds.get(room) ?? 0) > 0 || this.removed.has(room) || this.stopping.has(room)) return;
     this.idle.set(
       room,
       setTimeout(async () => {

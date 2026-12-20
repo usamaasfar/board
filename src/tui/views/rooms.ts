@@ -7,7 +7,7 @@ import {
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
 import type { RoomView, SessionView } from "../../shared/overview.ts";
-import type { Diff } from "../../shared/sandbox.ts";
+import type { ChangesSummary } from "../../shared/sandbox.ts";
 import type { Message, QueuedInput, Transcript } from "../../shared/transcript.ts";
 import { type Column, detailColumn, type Scroll } from "../frame.ts";
 import type { ListViewport } from "../list-viewport.ts";
@@ -168,6 +168,8 @@ export interface RoomDetail {
   expanded: boolean;
   /** Whether the queue shows every queued message in full (`e`). */
   queueExpanded: boolean;
+  /** The room's last known change summary, shared with its Changes view. */
+  changes?: ChangesSummary;
 }
 
 /**
@@ -184,6 +186,7 @@ export function roomDetail({
   focused,
   expanded,
   queueExpanded,
+  changes,
 }: RoomDetail): Column {
   const working = room.sessions[0]?.working;
   return detailColumn(scroll, focused, (width) => {
@@ -195,7 +198,7 @@ export function roomDetail({
         transcriptHeader(
           theme.strong(`#${room.id} ${room.title}`),
           room.sessions[0],
-          roomStatus(room, room.sessions[0]),
+          roomStatus(room, room.sessions[0], changes),
           width,
         ),
         "",
@@ -312,24 +315,30 @@ export function sessionDetail(
 }
 
 /**
- * The room's sandbox, Git work under way, how full its manager's context is, and what the room has cost.
+ * The room's sandbox and last known change count, Git work under way, how full its manager's context is, and what the
+ * room has cost.
  */
-function roomStatus(room: RoomView, manager: SessionView | undefined): string[] {
+function roomStatus(room: RoomView, manager: SessionView | undefined, changes?: ChangesSummary): string[] {
   // Design: the sandbox is a dot in the room header: blinking amber starting, red failed, green running, gray idle; its
-  // state needs no word.
+  // state needs no word. Its live change count sits beside it and is silently replaced when a fresh snapshot arrives.
+  const count = changes ? ` ${theme.dim("·")} ${diffSummary(changes)}` : "";
   return [
-    `${sandboxDot(room.sandbox)} ${theme.muted("Sandbox")}`,
+    `${sandboxDot(room.sandbox)} ${theme.muted("Sandbox")}${count}`,
     ...room.operations.map((operation) => `${spinner()} ${theme.muted(operation)}`),
     ...(manager && !room.closedAt ? [theme.muted(contextUse(manager))] : []),
     theme.muted(dollars(room.cost)),
   ];
 }
 
-/** `+12 −3 · 4 files`, or `no changes`. */
-export function diffSummary({ files, added, removed }: Diff): string {
-  if (!files.length) return theme.dim("no changes");
-  const count = `${files.length} ${files.length === 1 ? "file" : "files"}`;
-  return `${theme.green(`+${added}`)} ${theme.red(`−${removed}`)} ${theme.dim(`· ${count}`)}`;
+/** `+12 −3`: a file's or room's added and removed line counts. */
+export const diffCounts = ({ added, removed }: Pick<ChangesSummary, "added" | "removed">): string =>
+  `${theme.green(`+${added}`)} ${theme.red(`−${removed}`)}`;
+
+/** `+12 −3 · 4 files` (`1 file` when singular), or `no changes`. */
+export function diffSummary({ files, added, removed }: ChangesSummary): string {
+  if (!files) return theme.dim("no changes");
+  const count = `${files} ${files === 1 ? "file" : "files"}`;
+  return `${diffCounts({ added, removed })} ${theme.dim(`· ${count}`)}`;
 }
 
 const managerWorking = () => `${spinner()} ${theme.text("manager")} ${theme.dim("is working")}`;
