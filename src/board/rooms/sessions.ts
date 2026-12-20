@@ -11,12 +11,13 @@ import {
 import type { Worker } from "../../config/schema.ts";
 import { splitModel } from "../../integrations/models.ts";
 import { toolCalls } from "../../shared/transcript.ts";
-import { mcpExtensionName } from "../extensions/mcp.ts";
+import {
+  defaultExtensionSelection,
+  reconcileExtensionSelection,
+  roleExtensionSelection,
+} from "../extensions/selection.ts";
 import { shareSandbox } from "../sandbox/env.ts";
 import { Anchor, Reporter, type WorkerRef } from "./reporter.ts";
-
-/** The extension holding a worker role's prompt: a worker gets this and no manager tools. */
-export const roleExtensionName = (role: Worker) => `board-worker:${role.name}`;
 
 /** The first line of the manager's latest message to a worker, and when it was sent. */
 type Brief = { text: string; at: number };
@@ -35,12 +36,14 @@ const Workers = defineDoc<{ workers: (WorkerRef & { call: TaskId; brief?: Brief 
 });
 
 /**
- * Creates a worker and sends it `brief`, in one commit. Its answer comes to the calling manager as input.
+ * Creates a worker and sends it `brief`, in one commit. Its answer comes to the calling manager as input. Its role is
+ * resolved from `roles` inside the commit, so a worker started across a reload gets the role's current config.
  * Returns its id, numbered within the room: `1-tester`, `2-coder`.
  */
 export async function createWorker(
   api: ToolExecutionApi,
-  role: Worker,
+  roleName: string,
+  roles: () => readonly Worker[],
   brief: string,
   context: Context,
 ): Promise<string> {
@@ -48,6 +51,9 @@ export async function createWorker(
     const { workers } = await tx.doc(Workers, api.conversationId);
     const existing = workers.find(({ call }) => call === api.taskId);
     if (existing) return existing.id;
+
+    const role = roles().find(({ name }) => name === roleName);
+    if (!role) throw new Error(`No worker role "${roleName}".`);
 
     const id = `${workers.length + 1}-${role.name}`;
     const anchor = await tx.createTask(Anchor, null, background(api.conversationId));
@@ -57,7 +63,7 @@ export async function createWorker(
       model: { provider, modelId },
       thinkingLevel: role.thinking,
       // Replaces the selection copied from the manager, so a worker has no manager tools.
-      extensions: { add: [roleExtensionName(role), ...role.mcp.map(mcpExtensionName)].map((name) => ({ name })) },
+      extensions: roleExtensionSelection(role),
     });
     const worker = { id, conversationId: conversation.id };
     await shareSandbox(tx, api.conversationId, conversation.id);
@@ -94,6 +100,30 @@ export async function activity(
   };
   const doing = items.flatMap(toolCalls).find((call) => call.id === running.callId)?.line ?? running.name;
   return { doing, ...(since !== undefined && { since }) };
+}
+
+/**
+ * Updates each worker conversation the manager recorded to the extension selection its role has now: one commit
+ * where it differs. A worker whose role is gone keeps running with the host default selection.
+ */
+export async function reconcileWorkers(
+  harness: Harness,
+  manager: ConversationId,
+  roles: readonly Worker[],
+  context: Context,
+): Promise<void> {
+  const doc = await harness.snapshot(Workers, manager, context);
+  for (const worker of doc?.workers ?? []) {
+    // Worker ids are `${number}-${role.name}`.
+    const name = worker.id.slice(worker.id.indexOf("-") + 1);
+    const role = roles.find((candidate) => candidate.name === name);
+    await reconcileExtensionSelection(
+      harness,
+      worker.conversationId,
+      role ? roleExtensionSelection(role) : defaultExtensionSelection(),
+      context,
+    );
+  }
 }
 
 /** A manager's workers, in the order it created them. */
