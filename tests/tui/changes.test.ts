@@ -724,4 +724,44 @@ describe("terminal changes view", () => {
     expect(fixture.screen()).not.toContain("src/tui/views/rooms.ts");
     expect(fixture.screen()).not.toContain("+12 −3 · 2 files");
   });
+
+  test("a watcherless closed patch mismatch refreshes once, then shows Patch is stale", async () => {
+    await using fixture = createFixture();
+    await fixture.overview(
+      board([
+        room({
+          closedAt: Date.parse("2026-01-02T00:00:00Z"),
+          sandbox: "idle",
+        }),
+      ]),
+    );
+    await fixture.waitForScreen("closed room listed", (text) => text.includes("#1 Review changes"));
+    fixture.app.handleInput("d");
+    const snapshot = await fixture.take(isChanges, "closed room changes snapshot");
+    snapshot.respond(state("closed-1", twoFiles));
+    const firstPatch = await fixture.take(isPatch, "first closed patch");
+    const staleChange: FileChange = { ...aChanged, added: 999 };
+    firstPatch.respond(okPatch(staleChange, "before a", "WRONG_1", "closed-1"));
+
+    // Watcherless mismatch triggers exactly one fresh one-shot snapshot.
+    const refreshed = await fixture.take(
+      (request) => isChanges(request) && request !== snapshot,
+      "watcherless mismatch retry snapshot",
+    );
+    expect(fixture.changeRequests()).toHaveLength(2);
+    expect(fixture.screen()).not.toContain("WRONG_1");
+    refreshed.respond(state("closed-2", twoFiles));
+    const secondPatch = await fixture.take(
+      (request) => isPatch(request) && request.params.get("revision") === "closed-2",
+      "closed patch after retry snapshot",
+    );
+    secondPatch.respond(okPatch(staleChange, "before a", "WRONG_2", "closed-2"));
+
+    await fixture.waitForScreen("stale patch placeholder", (text) => text.includes("Patch is stale."));
+    expect(fixture.screen()).not.toContain("WRONG_2");
+    expect(fixture.screen()).toContain("src/tui/app.ts");
+    expect(fixture.screen()).toContain("+12 −3 · 2 files");
+    await Bun.sleep(20);
+    expect(fixture.changeRequests()).toHaveLength(2);
+  });
 });

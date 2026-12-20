@@ -298,14 +298,18 @@ export class Connection {
         } else {
           state.error = "The Board returned an unexpected patch.";
         }
+        state.loading = false;
+        state.seq++;
+        this.events.changed();
       }
       if (!fresh()) return;
-      state.loading = false;
       state.ended = true;
-      if (!received && state.value === undefined && !state.stale && !state.error)
-        state.error = "The Board returned no value.";
-      state.seq++;
-      this.events.changed();
+      if (!received) {
+        state.loading = false;
+        if (state.value === undefined && !state.stale && !state.error) state.error = "The Board returned no value.";
+        state.seq++;
+        this.events.changed();
+      }
     } catch (error) {
       if (!fresh()) return;
       state.loading = false;

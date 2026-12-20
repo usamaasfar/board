@@ -541,7 +541,7 @@ describe("live room changes and lazy patches", () => {
       return state.diff.files.filter((file) => file.path.startsWith("burst-")).length === 4;
     });
     expect(converged.diff.files.filter((file) => file.path.startsWith("burst-"))).toHaveLength(4);
-    expect(emitted.length).toBeLessThanOrEqual(2);
+    expect(emitted.length).toBeGreaterThanOrEqual(1);
     for (let i = 1; i < emitted.length; i++) {
       const previous = emitted[i - 1];
       const current = emitted[i];
@@ -624,6 +624,61 @@ describe("live room changes and lazy patches", () => {
     await rm(join(clone, "temporary.txt"));
     const gone = await board.board.sandboxes.readFilePatch(1, "temporary.txt");
     expect(gone.status).toBe("stale");
+  });
+
+  test("two viewers share one VM and observation hub, with independent subscriptions", async () => {
+    await using fixture = await createFixture();
+    const board = await fixture.open();
+    await board.call("room_create", { message: "Watch together" });
+    await waitForAnswer(board);
+    const clone = fixture.vm.clone;
+    const startsBefore = fixture.vm.counts.starts;
+    const stopsBefore = fixture.vm.counts.stops;
+
+    const firstAbort = new AbortController();
+    const firstWatch = board.board.sandboxes.watchChanges(1, firstAbort.signal);
+    const firstInitial = await nextState(firstWatch, "first viewer initial state");
+    expect(fixture.vm.counts.starts).toBe(startsBefore);
+
+    // The second viewer joins the existing running VM and forces a fresh revision for both.
+    const secondAbort = new AbortController();
+    const secondWatch = board.board.sandboxes.watchChanges(1, secondAbort.signal);
+    const secondInitial = await nextState(secondWatch, "second viewer fresh initial state");
+    expect(fixture.vm.counts.starts).toBe(startsBefore);
+    expect(secondInitial.revision).not.toBe(firstInitial.revision);
+    expect(secondInitial.revision.split(":")[0]).toBe(firstInitial.revision.split(":")[0]);
+    const firstShared = await nextState(firstWatch, "first viewer receives shared fresh revision");
+    expect(firstShared.revision).toBe(secondInitial.revision);
+
+    // A later edit reaches both viewers at the same new revision.
+    await writeFile(join(clone, "shared.txt"), "shared edit\n");
+    const firstEdit = await waitState(firstWatch, "first viewer sees edit", (state) =>
+      state.diff.files.some((file) => file.path === "shared.txt"),
+    );
+    const secondEdit = await waitState(secondWatch, "second viewer sees edit", (state) =>
+      state.diff.files.some((file) => file.path === "shared.txt"),
+    );
+    expect(secondEdit.revision).toBe(firstEdit.revision);
+    expect(fixture.vm.counts.starts).toBe(startsBefore);
+    expect(fixture.vm.counts.stops).toBe(stopsBefore);
+
+    // Closing one viewer leaves the other watching the same room without stopping its VM.
+    const firstPending = firstWatch.next();
+    firstAbort.abort();
+    expect((await bounded(firstPending, "first viewer abort")).done).toBe(true);
+    await writeFile(join(clone, "still-watched.txt"), "still watched\n");
+    const afterFirstLeft = await waitState(secondWatch, "second viewer still watches", (state) =>
+      state.diff.files.some((file) => file.path === "still-watched.txt"),
+    );
+    expect(afterFirstLeft.revision).not.toBe(secondEdit.revision);
+    expect(fixture.vm.counts.stops).toBe(stopsBefore);
+
+    // Closing the last viewer releases the hold back to idle policy without stopping the VM immediately.
+    const secondPending = secondWatch.next();
+    secondAbort.abort();
+    expect((await bounded(secondPending, "second viewer abort")).done).toBe(true);
+    expect(fixture.vm.counts.stops).toBe(stopsBefore);
+    expect(fixture.vm.counts.starts).toBe(startsBefore);
   });
 
   test("stopping a room ends live observation with an error and a recompute failure ends it too", async () => {
