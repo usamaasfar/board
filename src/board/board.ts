@@ -182,7 +182,7 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
     /** A manager's or worker's conversation as the terminal follows it. */
     async transcript(room: number, session: "manager" | number, signal: AbortSignal) {
       const { conversationId, worker } = await rooms.conversation(room, session);
-      return watchTranscript(harness, conversationId, worker, signal);
+      return watchTranscript(harness, conversationId, worker, signal, { pending: session === "manager" });
     },
     /** What is on the Board now, for coding agents. */
     overview: async () => ({
