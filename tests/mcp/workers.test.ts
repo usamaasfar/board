@@ -204,4 +204,110 @@ describe("workers over MCP", () => {
     expect(workerHistory.text).toContain(`manager: ${WORKER_ANSWER}`);
     expect((await second.call("view")).text).toContain("1-engineer  idle");
   });
+
+  test("a worker follow-up queues on the worker alone while its first reply is held", async () => {
+    // Arrange
+    const BRIEF = "Initial worker brief.";
+    const FOLLOW_UP = "Worker follow-up";
+    const FIRST_ANSWER = "Worker first answer.";
+    const FOLLOW_UP_ANSWER = "Worker follow-up answer.";
+    const MANAGER_ANSWER = "Manager saw the worker.";
+    const workerEntered = Promise.withResolvers<void>();
+    const workerRelease = Promise.withResolvers<void>();
+    let workerCalls = 0;
+    let createdWorker = false;
+    let sentFollowUp = false;
+    await using fixture = await createFixture({
+      config: workerConfig,
+      reply: async (context, options) => {
+        if (isWorker(context)) {
+          workerCalls++;
+          if (workerCalls === 1) {
+            workerEntered.resolve();
+            await new Promise<void>((resolve, reject) => {
+              const signal = options?.signal;
+              const abort = () => reject(new Error("aborted"));
+              if (signal?.aborted) return abort();
+              signal?.addEventListener("abort", abort, { once: true });
+              workerRelease.promise.then(() => {
+                signal?.removeEventListener("abort", abort);
+                resolve();
+              }, reject);
+            });
+            return fauxAssistantMessage(FIRST_ANSWER);
+          }
+          return fauxAssistantMessage(FOLLOW_UP_ANSWER);
+        }
+        if (!createdWorker) {
+          createdWorker = true;
+          return fauxAssistantMessage([fauxToolCall("worker_create", { worker: "engineer", brief: BRIEF })], {
+            stopReason: "toolUse",
+          });
+        }
+        if (!sentFollowUp) {
+          sentFollowUp = true;
+          return fauxAssistantMessage([fauxToolCall("worker_send", { id: "1-engineer", message: FOLLOW_UP })], {
+            stopReason: "toolUse",
+          });
+        }
+        const users = context.messages.flatMap((message) =>
+          message.role === "user" && typeof message.content === "string" ? [message.content] : [],
+        );
+        if (users.some((text) => text.includes("[#1 engineer]"))) return fauxAssistantMessage(MANAGER_ANSWER);
+        return fauxAssistantMessage("Manager waiting for the worker.");
+      },
+    });
+    const board = await fixture.open();
+
+    // Act: create the worker and hold its first model request, then have the manager send a follow-up.
+    await board.call("room_create", { message: "Delegate and follow up" });
+    await fixture.wait(workerEntered.promise, "the worker's first model request");
+    await untilMcp(board.board, "worker follow-up queued in the worker's room_read", async () => {
+      const workerRead = await board.call("room_read", { room: 1, worker: "1-engineer", limit: 20 });
+      return (
+        workerRead.text.includes(`Queue:\n  [steer] manager: ${FOLLOW_UP}`) &&
+        workerRead.text.includes(`input: ${BRIEF}`)
+      );
+    });
+
+    // Assert: only the worker's current read shows its queue; the manager's default read does not.
+    const queuedWorker = (await board.call("room_read", { room: 1, worker: "1-engineer", limit: 20 })).text;
+    expect(queuedWorker).toContain(`Queue:\n  [steer] manager: ${FOLLOW_UP}`);
+    expect(queuedWorker).toContain(`input: ${BRIEF}`);
+    expect(queuedWorker).not.toContain("Note:");
+    const managerDefault = (await board.call("room_read", { room: 1 })).text;
+    expect(managerDefault).not.toContain("Queue:");
+    expect(managerDefault).not.toContain(FOLLOW_UP);
+
+    // Act: release the worker and let both worker runs and the manager's reports settle.
+    workerRelease.resolve();
+    await untilMcp(board.board, "worker follow-up answered and reported once, room idle", async () => {
+      const room = await board.call("room_read", { room: 1 });
+      const workerRead = await board.call("room_read", { room: 1, worker: "1-engineer", limit: 50 });
+      const managerHistory = await board.call("room_read", { room: 1, limit: 50 });
+      return (
+        room.text.includes("(open, idle)") &&
+        workerRead.text.includes(`manager: ${FOLLOW_UP_ANSWER}`) &&
+        workerRead.text.includes(`input: ${FOLLOW_UP}`) &&
+        managerHistory.text.includes(`input: ${FOLLOW_UP_ANSWER}`)
+      );
+    });
+
+    // Assert: the follow-up was delivered once, nothing remains queued, and no message duplicated.
+    const workerHistory = (await board.call("room_read", { room: 1, worker: "1-engineer", limit: 50 })).text;
+    expect(workerHistory).toBe(
+      [`manager: ${FOLLOW_UP_ANSWER}`, `input: ${FOLLOW_UP}`, `manager: ${FIRST_ANSWER}`, `input: ${BRIEF}`].join(
+        "\n\n",
+      ),
+    );
+    expect(workerHistory).not.toContain("Queue:");
+    expect(workerHistory).not.toContain("Note:");
+    expect(workerHistory.split(`input: ${FOLLOW_UP}`)).toHaveLength(2);
+    expect(workerCalls).toBe(2);
+    const settledRoom = (await board.call("room_read", { room: 1 })).text;
+    expect(settledRoom).not.toContain("Queue:");
+    expect(settledRoom).not.toContain(FOLLOW_UP);
+    const managerHistory = (await board.call("room_read", { room: 1, limit: 50 })).text;
+    expect(managerHistory.split(`input: ${FOLLOW_UP_ANSWER}`)).toHaveLength(2);
+  });
 });
