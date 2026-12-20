@@ -96,16 +96,16 @@ function elapsed(ms: number): string {
 
 export function createManagerExtension(
   manager: Worker,
-  roles: readonly Worker[],
+  roles: () => readonly Worker[],
   pages: Pages,
   harness: () => Harness,
 ) {
   return defineExtension({
     name: managerExtensionName,
     sections: [
-      // Built on every request, so a page's latest text applies.
+      // Built on every request, so a page's latest text and roles apply.
       section("manager", () =>
-        [BOARD_MANAGER_INSTRUCTION, availableWorkers(roles), manager.role, ...briefing(manager, pages)]
+        [BOARD_MANAGER_INSTRUCTION, availableWorkers(roles()), manager.role, ...briefing(manager, pages)]
           .filter(Boolean)
           .join("\n\n"),
       ),
@@ -117,9 +117,7 @@ export function createManagerExtension(
         parameters: obj({ worker: str(), brief: str() }),
         replay: "safe",
         async execute({ worker, brief }, api, context) {
-          const role = roles.find(({ name }) => name === worker);
-          if (!role) throw new Error(`No worker role "${worker}".`);
-          const id = await createWorker(api, role, brief, context);
+          const id = await createWorker(api, worker, roles, brief, context);
           return { output: [{ type: "text", text: `Started worker ${id}. Its answer will come to you.` }] };
         },
       }),

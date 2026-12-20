@@ -57,7 +57,16 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
     );
   for (const warning of warnings()) console.warn(warning);
   let harness: Harness;
-  let extensions = createExtensions(config.manager, config.workers, tasks, pages, () => harness);
+  const makeExtensions = (manager: Worker, roles: readonly Worker[]) =>
+    createExtensions(
+      manager,
+      roles,
+      () => config.workers,
+      tasks,
+      pages,
+      () => harness,
+    );
+  let extensions = makeExtensions(config.manager, config.workers);
 
   const repository = new Repository(config.cwd);
   const identity = await repository.identity();
@@ -123,12 +132,12 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
   const view = new Overview(harness, models, rooms, sandboxes, tasks, pages, () => config);
   stack.defer(await view.start());
 
-  /** Existing managers and workers follow the extension grants of `settings`, one commit where changed. */
-  async function reconcileExtensions(settings: Config = config): Promise<void> {
-    const manager = managerExtensionSelection(settings.manager);
+  /** Existing managers and workers follow the extension grants of `config`, one commit where changed. */
+  async function reconcileExtensions(): Promise<void> {
+    const manager = managerExtensionSelection(config.manager);
     for (const room of await rooms.all()) {
       await reconcileExtensionSelection(harness, room.conversationId, manager, BACKGROUND_CONTEXT);
-      await reconcileWorkers(harness, room.conversationId, settings.workers, BACKGROUND_CONTEXT);
+      await reconcileWorkers(harness, room.conversationId, config.workers, BACKGROUND_CONTEXT);
     }
   }
 
@@ -163,15 +172,16 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
     const problems = await checkModels(loadModels(auth, catalogs), workers);
     if (problems.length) throw new Error(problems.join("\n"));
 
-    const replaced = createExtensions(next.manager, next.workers, tasks, pages, () => harness);
-    await mcp.update(next.mcp);
+    const replaced = makeExtensions(next.manager, next.workers);
     await refreshModels(models, workers);
+    await mcp.update(next.mcp);
     const removed = extensions.roles.filter(({ name }) => !replaced.roles.some((role) => role.name === name));
     for (const extension of [replaced.workspace, replaced.manager, ...replaced.roles]) registry.install(extension);
     for (const extension of removed) registry.uninstall(extension);
     extensions = replaced;
-    await reconcileExtensions(next);
+    // Conversations created from here read the new config; existing ones are reconciled against it next.
     config = next;
+    await reconcileExtensions();
     view.reconfigured();
     for (const warning of warnings()) console.warn(warning);
   }

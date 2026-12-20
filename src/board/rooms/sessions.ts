@@ -36,12 +36,14 @@ const Workers = defineDoc<{ workers: (WorkerRef & { call: TaskId; brief?: Brief 
 });
 
 /**
- * Creates a worker and sends it `brief`, in one commit. Its answer comes to the calling manager as input.
+ * Creates a worker and sends it `brief`, in one commit. Its answer comes to the calling manager as input. Its role is
+ * resolved from `roles` inside the commit, so a worker started across a reload gets the role's current config.
  * Returns its id, numbered within the room: `1-tester`, `2-coder`.
  */
 export async function createWorker(
   api: ToolExecutionApi,
-  role: Worker,
+  roleName: string,
+  roles: () => readonly Worker[],
   brief: string,
   context: Context,
 ): Promise<string> {
@@ -49,6 +51,9 @@ export async function createWorker(
     const { workers } = await tx.doc(Workers, api.conversationId);
     const existing = workers.find(({ call }) => call === api.taskId);
     if (existing) return existing.id;
+
+    const role = roles().find(({ name }) => name === roleName);
+    if (!role) throw new Error(`No worker role "${roleName}".`);
 
     const id = `${workers.length + 1}-${role.name}`;
     const anchor = await tx.createTask(Anchor, null, background(api.conversationId));
