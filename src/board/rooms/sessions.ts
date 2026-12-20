@@ -11,12 +11,13 @@ import {
 import type { Worker } from "../../config/schema.ts";
 import { splitModel } from "../../integrations/models.ts";
 import { toolCalls } from "../../shared/transcript.ts";
-import { mcpExtensionName } from "../extensions/mcp.ts";
+import {
+  defaultExtensionSelection,
+  reconcileExtensionSelection,
+  roleExtensionSelection,
+} from "../extensions/selection.ts";
 import { shareSandbox } from "../sandbox/env.ts";
 import { Anchor, Reporter, type WorkerRef } from "./reporter.ts";
-
-/** The extension holding a worker role's prompt: a worker gets this and no manager tools. */
-export const roleExtensionName = (role: Worker) => `board-worker:${role.name}`;
 
 /** The first line of the manager's latest message to a worker, and when it was sent. */
 type Brief = { text: string; at: number };
@@ -57,7 +58,7 @@ export async function createWorker(
       model: { provider, modelId },
       thinkingLevel: role.thinking,
       // Replaces the selection copied from the manager, so a worker has no manager tools.
-      extensions: { add: [roleExtensionName(role), ...role.mcp.map(mcpExtensionName)].map((name) => ({ name })) },
+      extensions: roleExtensionSelection(role),
     });
     const worker = { id, conversationId: conversation.id };
     await shareSandbox(tx, api.conversationId, conversation.id);
@@ -94,6 +95,30 @@ export async function activity(
   };
   const doing = items.flatMap(toolCalls).find((call) => call.id === running.callId)?.line ?? running.name;
   return { doing, ...(since !== undefined && { since }) };
+}
+
+/**
+ * Updates each worker conversation the manager recorded to the extension selection its role has now: one commit
+ * where it differs. A worker whose role is gone keeps running with the host default selection.
+ */
+export async function reconcileWorkers(
+  harness: Harness,
+  manager: ConversationId,
+  roles: readonly Worker[],
+  context: Context,
+): Promise<void> {
+  const doc = await harness.snapshot(Workers, manager, context);
+  for (const worker of doc?.workers ?? []) {
+    // Worker ids are `${number}-${role.name}`.
+    const name = worker.id.slice(worker.id.indexOf("-") + 1);
+    const role = roles.find((candidate) => candidate.name === name);
+    await reconcileExtensionSelection(
+      harness,
+      worker.conversationId,
+      role ? roleExtensionSelection(role) : defaultExtensionSelection(),
+      context,
+    );
+  }
 }
 
 /** A manager's workers, in the order it created them. */

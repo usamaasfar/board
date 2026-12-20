@@ -10,8 +10,9 @@ import type { Author } from "../shared/author.ts";
 import { invalidSkill, skillPath } from "../shared/pages.ts";
 import { openDatabase } from "./database.ts";
 import { createExtensions } from "./extensions/index.ts";
-import { McpServers, mcpExtensionName } from "./extensions/mcp.ts";
+import { McpServers } from "./extensions/mcp.ts";
 import { missingPageWarnings } from "./extensions/roles.ts";
+import { managerExtensionSelection, reconcileExtensionSelection } from "./extensions/selection.ts";
 import { openHarness } from "./harness.ts";
 import { Overview } from "./overview.ts";
 import { Pages } from "./pages.ts";
@@ -19,6 +20,7 @@ import { createCloseTask } from "./rooms/close.ts";
 import { watchTranscript } from "./rooms/history.ts";
 import { reporterTasks } from "./rooms/reporter.ts";
 import { createRooms, createStartTask } from "./rooms/rooms.ts";
+import { reconcileWorkers } from "./rooms/sessions.ts";
 import { sandboxEnv } from "./sandbox/env.ts";
 import { createMicrosandbox } from "./sandbox/microsandbox.ts";
 import { BOARD_IDENTITY, Repository, type RoomBase } from "./sandbox/repository.ts";
@@ -107,12 +109,11 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
     () => {
       const { model, thinking } = config.manager;
       const [provider, modelId] = splitModel(model);
-      const { manager } = config;
       return {
         model: { provider, modelId },
         thinkingLevel: thinking,
         // The manager's own MCP servers come with it, as a worker's come with its role.
-        extensions: { add: [extensions.manager, ...manager.mcp.map((name) => ({ name: mcpExtensionName(name) }))] },
+        extensions: managerExtensionSelection(config.manager),
       };
     },
     { sandboxes, transfer, close, start },
@@ -122,6 +123,16 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
   const view = new Overview(harness, models, rooms, sandboxes, tasks, pages, () => config);
   stack.defer(await view.start());
 
+  /** Existing managers and workers follow the extension grants of `settings`, one commit where changed. */
+  async function reconcileExtensions(settings: Config = config): Promise<void> {
+    const manager = managerExtensionSelection(settings.manager);
+    for (const room of await rooms.all()) {
+      await reconcileExtensionSelection(harness, room.conversationId, manager, BACKGROUND_CONTEXT);
+      await reconcileWorkers(harness, room.conversationId, settings.workers, BACKGROUND_CONTEXT);
+    }
+  }
+
+  await reconcileExtensions();
   harness.resume();
   await rooms.expire();
   const expiry = setInterval(() => void rooms.expire().catch(() => {}), HOUR);
@@ -159,6 +170,7 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
     for (const extension of [replaced.workspace, replaced.manager, ...replaced.roles]) registry.install(extension);
     for (const extension of removed) registry.uninstall(extension);
     extensions = replaced;
+    await reconcileExtensions(next);
     config = next;
     view.reconfigured();
     for (const warning of warnings()) console.warn(warning);

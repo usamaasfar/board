@@ -4,6 +4,7 @@ import type { Worker } from "../../config/schema.ts";
 import type { Pages } from "../pages.ts";
 import { activity, createWorker, listWorkers, sendWorker, stopWorker } from "../rooms/sessions.ts";
 import { briefing } from "./roles.ts";
+import { managerExtensionName } from "./selection.ts";
 
 const BOARD_MANAGER_INSTRUCTION = `You manage this room for the coding agent, who works with the developer.
 You own the outcome it asked for, from its brief to a result it can
@@ -100,7 +101,7 @@ export function createManagerExtension(
   harness: () => Harness,
 ) {
   return defineExtension({
-    name: "board-manager",
+    name: managerExtensionName,
     sections: [
       // Built on every request, so a page's latest text applies.
       section("manager", () =>
