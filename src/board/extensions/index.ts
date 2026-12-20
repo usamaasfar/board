@@ -6,10 +6,14 @@ import { createManagerExtension } from "./manager.ts";
 import { createRoleExtensions } from "./roles.ts";
 import { createWorkspaceExtension } from "./workspace.ts";
 
-/** Everything managers and workers get from the Board, built from the worker roles in `board.yaml`. */
+/**
+ * Everything managers and workers get from the Board, built from `roles` in `board.yaml`. `currentRoles` is read when a
+ * manager renders its prompt or creates a worker, so those follow a reload.
+ */
 export function createExtensions(
   manager: Worker,
   roles: readonly Worker[],
+  currentRoles: () => readonly Worker[],
   tasks: Tasks,
   pages: Pages,
   harness: () => Harness,
@@ -18,7 +22,7 @@ export function createExtensions(
     /** Read-only tasks and pages: every conversation has these. */
     workspace: createWorkspaceExtension(tasks, pages),
     /** The manager's prompt and its worker tools. */
-    manager: createManagerExtension(manager, roles, pages, harness),
+    manager: createManagerExtension(manager, currentRoles, pages, harness),
     /** One per role: what its workers run with. */
     roles: createRoleExtensions(roles, pages),
   };

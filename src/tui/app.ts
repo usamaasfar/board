@@ -158,7 +158,7 @@ const HELP_GROUPS: { heading: string; rows: [key: string, action: string][] }[] 
       ["[ / ]", "Previous or next sibling detail"],
       ["-", "Toggle the previous place"],
       ["a", "Show or hide conversation activity"],
-      ["e", "Expand or collapse changes"],
+      ["e", "Expand or collapse changes or queued messages"],
       ["Ctrl+R", "Refresh the open sandbox files or changes"],
     ],
   },
@@ -257,6 +257,8 @@ export class App implements Component {
   private cyclingTasks = false;
   /** Whether finished runs show their activity in full (`a`), in every conversation. */
   private expanded = false;
+  /** Whether a conversation's queued inputs show in full (`e`). */
+  private queueExpanded = false;
   /** The detail's scrolling part. */
   private scroll: Scroll = scrollEnd();
   private readonly sidebarViewport = new ListViewport();
@@ -407,7 +409,7 @@ export class App implements Component {
     else if (is("s")) this.shortcutSandbox();
     else if (is("d")) this.shortcutChanges();
     else if (is("a") && this.showsConversation()) this.expanded = !this.expanded;
-    else if (is("e")) this.toggleFullDiff();
+    else if (is("e")) this.toggleExpand();
     else if (is("ctrl+r")) this.refreshInspection();
     else if (is("tab")) this.cycleFocus(1);
     else if (is("shift+tab")) this.cycleFocus(-1);
@@ -465,6 +467,7 @@ export class App implements Component {
               this.scroll,
               focused,
               this.expanded,
+              this.queueExpanded,
             ),
           ];
         return [sessionList(workerSessions(board, section.name), this.item, listFocused)];
@@ -528,7 +531,10 @@ export class App implements Component {
     }
     const transcript = followed?.value as Transcript | undefined;
     const opened = this.people(room).find((session) => session.key === this.opened);
-    if (opened) return [sessionDetail(room, opened, transcript, unavailable, this.scroll, focused, this.expanded)];
+    if (opened)
+      return [
+        sessionDetail(room, opened, transcript, unavailable, this.scroll, focused, this.expanded, this.queueExpanded),
+      ];
     return [
       roomDetail({
         room,
@@ -539,6 +545,7 @@ export class App implements Component {
         scroll: this.scroll,
         focused,
         expanded: this.expanded,
+        queueExpanded: this.queueExpanded,
       }),
     ];
   }
@@ -585,6 +592,8 @@ export class App implements Component {
       if (this.currentRoom() && !this.files) add("s", "Sandbox");
       if (this.currentRoom() && !this.files) add("d", "Changes");
       if (this.showsConversation()) add("a", "Activity", 60);
+      if (this.showsConversation() && this.queuedCount() > 0)
+        add("e", this.queueExpanded ? "Collapse queue" : "Expand queue", 55);
       const change = this.selectedChange();
       if (change) add("e", this.files?.full ? "Collapse" : "Expand", 55);
       if (this.files?.changes !== undefined) add("d", "Files");
@@ -1413,11 +1422,23 @@ export class App implements Component {
     files.changePath = count ? diff?.files[files.changes]?.path : undefined;
   }
 
-  /** `e`: show or hide unchanged lines in the selected diff. */
-  private toggleFullDiff(): void {
+  /** `e`: show or hide unchanged lines in the selected diff, or expand or collapse a conversation's queue. */
+  private toggleExpand(): void {
+    if (this.toggleFullDiff()) return;
+    if (this.showsConversation() && this.queuedCount() > 0) this.queueExpanded = !this.queueExpanded;
+  }
+
+  /** `e` on a selected changed file: show or hide unchanged lines in its diff. */
+  private toggleFullDiff(): boolean {
     const files = this.files;
-    if (!files || !this.selectedChange()) return;
+    if (!files || !this.selectedChange()) return false;
     files.full = !files.full;
+    return true;
+  }
+
+  /** How many inputs the followed conversation has queued now. */
+  private queuedCount(): number {
+    return (this.live()?.value as Transcript | undefined)?.queued?.length ?? 0;
   }
 
   /** The entries of the open sandbox folder. */
@@ -1498,6 +1519,7 @@ export class App implements Component {
    */
   private resetDetail(): void {
     this.pageJump = undefined;
+    this.queueExpanded = false;
     this.workersViewport.follow();
     const kind = this.current()?.kind;
     this.scroll = !this.files && (kind === "room" || kind === "rooms" || kind === "worker") ? scrollEnd() : scrollTop();
@@ -1660,6 +1682,8 @@ export class App implements Component {
   /** A followed detail produced a value or error: keep the sandbox selection in step and redraw. */
   private detailChanged(): void {
     const followed = this.connection.current();
+    if (followed?.detail.kind === "conversation" && (followed.value as Transcript | undefined)?.queued?.length === 0)
+      this.queueExpanded = false;
     if (
       followed?.error &&
       followed.detail.kind === "changes" &&

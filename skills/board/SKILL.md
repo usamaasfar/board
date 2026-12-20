@@ -48,14 +48,16 @@ Use the least detail that answers your question. These examples assume room 3; u
 | What came before that?                               | `room_read({ room: 3, limit: 6, page: "<cursor>" })`  |
 | What did a worker conclude?                          | `room_read({ room: 3, worker: "1-coder", limit: 6 })` |
 
-A default read shows the room's starting commit, its activity, its sandbox state and the manager's latest final answer. A room is working while its manager or any of its workers is; a room whose sandbox is starting or failed is not working yet. If the sandbox failed, report the error and what needs fixing. An earlier answer may predate the latest request. Check the room's activity and whether the answer asks for a decision before calling work complete.
+A default read shows the room's starting commit, its activity, its sandbox state, the manager's current queue, and its latest final answer. A room is working while its manager or any of its workers is; a room whose sandbox is starting or failed is not working yet. If the sandbox failed, report the error and what needs fixing. An earlier answer may predate the latest request. Check the room's activity and whether the answer asks for a decision before calling work complete.
 
-Passing `worker`, `page` or `limit` switches to history, newest first. Even `limit: 1` can return your own message instead of the manager's answer. When there's more, the read ends with `Earlier: page <cursor>`; pass that cursor as `page` to go further back.
+Current reads (`page` absent) can include a separate `Queue:` block for the selected manager or worker, showing each queued message's text, sender, and `[steer]` or `[followUp]` mode. A newest-exchange read with `worker` shows that worker's queue before its exchange; otherwise the manager's queue. Pending items still waiting for the sandbox say what they wait for: `waiting for sandbox startup`, `sandbox running; waiting to be delivered`, or `waiting for sandbox retry`. Queue entries are listed in stored order, not guaranteed delivery order: with steer and follow-up mixed, a later steer can be delivered before an earlier follow-up, which stays listed as queued until it actually runs, so don't infer delivery order from the mixed queue's order. Queued items on an idle or closed/reopened room are not in-flight work: kept items such as worker answers or transfer notices wait for the next message (or reopen plus a message).
+
+Passing `worker`, `page` or `limit` switches to history, newest first. Even `limit: 1` can return your own message instead of the manager's answer. When there's more, the read ends with `Earlier: page <cursor>`; pass that cursor as `page` to go further back. Paged history (`page` supplied) has no current queue. `room_read` never starts a VM.
 
 ## Give direction without taking over
 
 - **Change course now:** `room_send({ room: 3, message: "Measure a cold start with an empty cache too." })` steers a busy manager or starts an idle one.
-- **Wait for the current answer first:** add `followUp: true` to the send. The follow-up queues; your tool call doesn't wait for the answer.
+- **Wait for the current answer first:** add `followUp: true` to the send. The follow-up stays in the room's current queue until delivered; your tool call doesn't wait for the answer.
 - **Stop the work:** `room_stop` cancels the manager and its background work without closing the room. If it says stopping, check that it settled before starting fresh work.
 - **Resume after a stop or interruption:** `room_send` the manager to carry on. Stopped workers stay idle until the manager messages them again.
 

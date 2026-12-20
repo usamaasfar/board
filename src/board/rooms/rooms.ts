@@ -7,6 +7,7 @@ import {
   defineDoc,
   defineTask,
   type Harness,
+  InboxDoc,
   LiveDoc,
   ROOT_CONVERSATION_ID,
   type TaskId,
@@ -14,6 +15,7 @@ import {
   type Tx,
 } from "@earendil-works/pi-durable";
 import type { SandboxStatus } from "../../shared/overview.ts";
+import { queuedInputs } from "../../shared/transcript.ts";
 import { ABORTED, COMPLETED } from "../outcomes.ts";
 import { assignSandbox } from "../sandbox/env.ts";
 import type { Repository, RoomBase } from "../sandbox/repository.ts";
@@ -361,6 +363,30 @@ export function createRooms(
       const conversation = await harness.conversation(conversationId, context);
       if (!conversation) throw new Error(`${worker} has no conversation.`);
       return readExchange(conversation, options, context);
+    },
+
+    /**
+     * The inputs queued now for the room's manager, or for one of its workers, and what pending manager inputs wait
+     * for. Only snapshots: no document is created and no VM starts.
+     */
+    async queue(id: number, { worker }: { worker?: string } = {}) {
+      const room = await find(id);
+      const conversationId =
+        worker === undefined
+          ? room.conversationId
+          : (await findWorker(harness, room.conversationId, worker, context)).conversationId;
+      const inbox = await harness.snapshot(InboxDoc, conversationId, context);
+      const pending = worker === undefined ? await harness.snapshot(PendingInputs, conversationId, context) : undefined;
+      const sandbox = sandboxStatus(room, jobs.sandboxes.state(id).sandbox);
+      const wait: "startup" | "delivery" | "retry" | "sandbox" =
+        room.startup !== undefined
+          ? sandbox === "running"
+            ? "delivery"
+            : "startup"
+          : room.sandboxError
+            ? "retry"
+            : "sandbox";
+      return { queued: queuedInputs(inbox, pending?.items), wait };
     },
 
     async rename(id: number, title: string): Promise<void> {

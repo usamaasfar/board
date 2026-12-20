@@ -1,7 +1,21 @@
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
-import type { Conversation, ConversationId, Cursor, EntryId, EntryRecord, Harness } from "@earendil-works/pi-durable";
-import { messageOf, type Transcript, type Message as TranscriptMessage } from "../../shared/transcript.ts";
+import type {
+  Conversation,
+  ConversationId,
+  Cursor,
+  EntryId,
+  EntryRecord,
+  Harness,
+  InboxState,
+} from "@earendil-works/pi-durable";
+import {
+  messageOf,
+  queuedInputs,
+  type Transcript,
+  type Message as TranscriptMessage,
+} from "../../shared/transcript.ts";
 import { observe } from "../observation.ts";
+import { PendingInputs } from "./inputs.ts";
 
 type Part = { type: string; text?: string };
 type Message = { role: string; content: string | readonly Part[] };
@@ -79,22 +93,28 @@ async function* entriesTo(conversation: Conversation, last: EntryId, context: Co
 }
 
 /**
- * A manager's or worker's conversation now, then after every change: Pi Durable's own live window, and the messages
- * before it, read again only when the window moves on. `answerer` names who its answers are from.
+ * A manager's or worker's conversation now, then after every change: Pi Durable's own live window, the messages
+ * before it, read again only when the window moves on, and its inputs queued now. `answerer` names who its answers are
+ * from. `pending` watches Board's pending inputs for a manager; workers only have their own inbox. A legacy room with
+ * no pending-inputs document is read by snapshot, so its live pending updates can be missed; the document is not
+ * created here.
  */
 export async function* watchTranscript(
   harness: Harness,
   id: ConversationId,
   answerer: string,
   signal: AbortSignal,
+  { pending }: { pending: boolean },
 ): AsyncGenerator<Transcript> {
   const conversation = await harness.conversation(id, BACKGROUND_CONTEXT);
   if (!conversation) throw new Error(`Conversation ${id} doesn't exist.`);
   const watch = await conversation.watch(BACKGROUND_CONTEXT);
+  const pendingWatch = pending ? await harness.watchDoc(PendingInputs, id, BACKGROUND_CONTEXT) : undefined;
   let before: EntryId | undefined;
   let earlier: TranscriptMessage[] = [];
   const read = async (): Promise<Transcript> => {
     const view = watch.value;
+    const pendingItems = pendingWatch?.value.items;
     if (view.before !== before) {
       before = view.before;
       earlier = [];
@@ -104,7 +124,14 @@ export async function* watchTranscript(
           if (message) earlier.unshift(message);
         }
     }
-    return { view, earlier };
+    const inbox = view.docs["pi.inbox"] as InboxState | undefined;
+    const queued = pending
+      ? queuedInputs(
+          inbox,
+          pendingWatch ? pendingItems : (await harness.snapshot(PendingInputs, id, BACKGROUND_CONTEXT))?.items,
+        )
+      : queuedInputs(inbox);
+    return { view, earlier, queued };
   };
-  yield* observe([watch], read, signal);
+  yield* observe(pendingWatch ? [watch, pendingWatch] : [watch], read, signal);
 }

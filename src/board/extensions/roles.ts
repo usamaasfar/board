@@ -2,7 +2,7 @@ import { defineExtension, section } from "@earendil-works/pi-durable";
 import type { Worker } from "../../config/schema.ts";
 import { skillPath } from "../../shared/pages.ts";
 import type { Pages } from "../pages.ts";
-import { roleExtensionName } from "../rooms/sessions.ts";
+import { roleExtensionName } from "./selection.ts";
 
 /** Configured page paths a participant names: instructions in order, then skills, without duplicates. */
 function configuredPages(participant: Worker): string[] {

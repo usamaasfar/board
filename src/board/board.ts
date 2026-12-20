@@ -10,8 +10,9 @@ import type { Author } from "../shared/author.ts";
 import { invalidSkill, skillPath } from "../shared/pages.ts";
 import { openDatabase } from "./database.ts";
 import { createExtensions } from "./extensions/index.ts";
-import { McpServers, mcpExtensionName } from "./extensions/mcp.ts";
+import { McpServers } from "./extensions/mcp.ts";
 import { missingPageWarnings } from "./extensions/roles.ts";
+import { managerExtensionSelection, reconcileExtensionSelection } from "./extensions/selection.ts";
 import { openHarness } from "./harness.ts";
 import { Overview } from "./overview.ts";
 import { Pages } from "./pages.ts";
@@ -19,6 +20,7 @@ import { createCloseTask } from "./rooms/close.ts";
 import { watchTranscript } from "./rooms/history.ts";
 import { reporterTasks } from "./rooms/reporter.ts";
 import { createRooms, createStartTask } from "./rooms/rooms.ts";
+import { reconcileWorkers } from "./rooms/sessions.ts";
 import { sandboxEnv } from "./sandbox/env.ts";
 import { createMicrosandbox } from "./sandbox/microsandbox.ts";
 import { BOARD_IDENTITY, Repository, type RoomBase } from "./sandbox/repository.ts";
@@ -55,7 +57,16 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
     );
   for (const warning of warnings()) console.warn(warning);
   let harness: Harness;
-  let extensions = createExtensions(config.manager, config.workers, tasks, pages, () => harness);
+  const makeExtensions = (manager: Worker, roles: readonly Worker[]) =>
+    createExtensions(
+      manager,
+      roles,
+      () => config.workers,
+      tasks,
+      pages,
+      () => harness,
+    );
+  let extensions = makeExtensions(config.manager, config.workers);
 
   const repository = new Repository(config.cwd);
   const identity = await repository.identity();
@@ -107,12 +118,11 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
     () => {
       const { model, thinking } = config.manager;
       const [provider, modelId] = splitModel(model);
-      const { manager } = config;
       return {
         model: { provider, modelId },
         thinkingLevel: thinking,
         // The manager's own MCP servers come with it, as a worker's come with its role.
-        extensions: { add: [extensions.manager, ...manager.mcp.map((name) => ({ name: mcpExtensionName(name) }))] },
+        extensions: managerExtensionSelection(config.manager),
       };
     },
     { sandboxes, transfer, close, start },
@@ -122,6 +132,16 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
   const view = new Overview(harness, models, rooms, sandboxes, tasks, pages, () => config);
   stack.defer(await view.start());
 
+  /** Existing managers and workers follow the extension grants of `config`, one commit where changed. */
+  async function reconcileExtensions(): Promise<void> {
+    const manager = managerExtensionSelection(config.manager);
+    for (const room of await rooms.all()) {
+      await reconcileExtensionSelection(harness, room.conversationId, manager, BACKGROUND_CONTEXT);
+      await reconcileWorkers(harness, room.conversationId, config.workers, BACKGROUND_CONTEXT);
+    }
+  }
+
+  await reconcileExtensions();
   harness.resume();
   await rooms.expire();
   const expiry = setInterval(() => void rooms.expire().catch(() => {}), HOUR);
@@ -152,14 +172,18 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
     const problems = await checkModels(loadModels(auth, catalogs), workers);
     if (problems.length) throw new Error(problems.join("\n"));
 
-    const replaced = createExtensions(next.manager, next.workers, tasks, pages, () => harness);
-    await mcp.update(next.mcp);
+    const replaced = makeExtensions(next.manager, next.workers);
     await refreshModels(models, workers);
+    await mcp.update(next.mcp);
     const removed = extensions.roles.filter(({ name }) => !replaced.roles.some((role) => role.name === name));
     for (const extension of [replaced.workspace, replaced.manager, ...replaced.roles]) registry.install(extension);
     for (const extension of removed) registry.uninstall(extension);
     extensions = replaced;
+    // Conversations created from here read the new config; existing ones are reconciled against it next.
     config = next;
+    // Commits admitted before the switch publish before reconciliation snapshots Rooms and Workers.
+    await harness.commit(() => {}, BACKGROUND_CONTEXT);
+    await reconcileExtensions();
     view.reconfigured();
     for (const warning of warnings()) console.warn(warning);
   }
@@ -182,7 +206,7 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
     /** A manager's or worker's conversation as the terminal follows it. */
     async transcript(room: number, session: "manager" | number, signal: AbortSignal) {
       const { conversationId, worker } = await rooms.conversation(room, session);
-      return watchTranscript(harness, conversationId, worker, signal);
+      return watchTranscript(harness, conversationId, worker, signal, { pending: session === "manager" });
     },
     /** What is on the Board now, for coding agents. */
     overview: async () => ({

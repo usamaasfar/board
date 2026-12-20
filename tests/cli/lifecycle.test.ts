@@ -3,11 +3,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-/*
- * Imports for the disabled MCP grant-revocation test below; uncomment them with that test.
- * import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
- * import * as z from "zod";
- */
+import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
+import * as z from "zod";
 
 const REPO_ROOT = resolve(import.meta.dir, "../..");
 const MAIN = join(REPO_ROOT, "src/main.ts");
@@ -203,8 +200,6 @@ async function mcpCall(url: string, name: string, args: Record<string, unknown> 
   };
 }
 
-/*
- * Helpers for the disabled MCP grant-revocation test below; uncomment them with that test.
 async function spawnServer(
   configPath: string,
   port: number,
@@ -269,7 +264,6 @@ function preloadFiles(caseDir: string) {
     fauxPath: join(REPO_ROOT, "node_modules/@earendil-works/pi-ai/dist/providers/faux.js"),
   };
 }
-*/
 
 describe("CLI lifecycle", () => {
   setDefaultTimeout(30_000);
@@ -456,11 +450,6 @@ workers:
     }
   });
 
-  /*
-   * Temporarily disabled: reload does not yet revoke an existing session's MCP grant.
-   * Re-enable "removing a participant's MCP grant stops offering its tools to an existing session on the next
-   * request" once reload revocation is fixed.
-   *
   test("removing a participant's MCP grant stops offering its tools to an existing session on the next request", async () => {
     const caseDir = await mkdtemp(join(tmpdir(), "board-lifecycle-permissions-"));
     const home = join(caseDir, "home");
@@ -471,6 +460,7 @@ workers:
     const workspace = join(boardHome, "workspaces", name);
     const { preload, modelLog, vmRoot, fakeProvider, fauxPath } = preloadFiles(caseDir);
     let docs: ReturnType<typeof Bun.serve> | undefined;
+    let search: ReturnType<typeof Bun.serve> | undefined;
     let child: ReturnType<typeof Bun.spawn> | undefined;
     let childOutput: (() => Promise<{ stdout: string; stderr: string }>) | undefined;
     let token = "";
@@ -479,15 +469,62 @@ workers:
       await writeFile(
         fakeProvider,
         `import { appendFileSync } from "node:fs";
-import { fauxAssistantMessage, fauxProvider } from ${JSON.stringify(fauxPath)};
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from ${JSON.stringify(fauxPath)};
 const log = process.env.BOARD_FAKE_MODEL_LOG;
 const fake = fauxProvider({ provider: "test-model", models: [{ id: "fake-1", reasoning: false }] });
-fake.setResponses(
-  Array.from({ length: 200 }, () => (context: { messages: unknown[] }, _options: unknown, state: { callCount: number }) => {
-    if (log) appendFileSync(log, JSON.stringify({ call: state.callCount, messages: context.messages }) + "\\n");
-    return fauxAssistantMessage("Answer " + state.callCount + ".");
-  }),
-);
+const text = (content) =>
+  typeof content === "string"
+    ? content
+    : content.map((part) => (part.type === "text" ? part.text : "")).join("");
+const reply = (context, _options, state) => {
+  const users = context.messages
+    .filter((message) => message.role === "user")
+    .map((message) => text(message.content));
+  const tools = context.messages
+    .filter((message) => message.role === "toolResult")
+    .map((message) => message.toolName);
+  const worker = context.messages.some(
+    (message) => message.role === "system" && message.sections != null && "worker" in message.sections,
+  );
+  if (log) {
+    appendFileSync(
+      log,
+      JSON.stringify({
+        call: state.callCount,
+        kind: worker ? "worker" : "manager",
+        users,
+        messages: context.messages,
+      }) + "\\n",
+    );
+  }
+  if (worker) {
+    if (users.some((value) => value.includes("Check the tools again."))) return fauxAssistantMessage("Worker answer 2.");
+    return fauxAssistantMessage("Worker answer 1.");
+  }
+  if (users.some((value) => value.includes("Check the added grant."))) return fauxAssistantMessage("Manager answer 3.");
+  if (users.some((value) => value.includes("Check again."))) {
+    if (!tools.includes("worker_send")) {
+      return fauxAssistantMessage(
+        [fauxToolCall("worker_send", { id: "1-analyst", message: "Check the tools again." })],
+        { stopReason: "toolUse" },
+      );
+    }
+    if (users.some((value) => value.includes("Worker answer 2."))) return fauxAssistantMessage("Manager answer 2.");
+    return fauxAssistantMessage("Waiting for the second analyst report.");
+  }
+  if (users.some((value) => value.includes("Check the docs grant."))) {
+    if (!tools.includes("worker_create")) {
+      return fauxAssistantMessage(
+        [fauxToolCall("worker_create", { worker: "analyst", brief: "Run the first check." })],
+        { stopReason: "toolUse" },
+      );
+    }
+    if (users.some((value) => value.includes("Worker answer 1."))) return fauxAssistantMessage("Manager answer 1.");
+    return fauxAssistantMessage("Waiting for the first analyst report.");
+  }
+  return fauxAssistantMessage("Unexpected conversation.");
+};
+fake.setResponses(Array.from({ length: 200 }, () => reply));
 export function addFakeProvider<T extends { setProvider(provider: unknown): T }>(models: T): T {
   models.setProvider(fake.provider);
   return models;
@@ -593,9 +630,20 @@ await mock.module(${JSON.stringify(join(REPO_ROOT, "src/board/sandbox/microsandb
       });
       docs = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => docsHandler.fetch(request) });
       const docsUrl = `http://127.0.0.1:${docs.port}/mcp`;
+      const searchHandler = createMcpHandler(() => {
+        const server = new McpServer({ name: "search", version: "1" });
+        server.registerTool(
+          "query",
+          { description: "Search for a term.", inputSchema: z.object({ query: z.string() }) },
+          async ({ query }) => ({ content: [{ type: "text", text: `search:${query}` }] }),
+        );
+        return server;
+      });
+      search = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => searchHandler.fetch(request) });
+      const searchUrl = `http://127.0.0.1:${search.port}/mcp`;
       const repo = await makeRepo(caseDir, env);
       const configPath = join(caseDir, "board.yaml");
-      const writeConfig = (mcpGrant: string) =>
+      const writeConfig = (managerMcp: string[], workerMcp: string[]) =>
         writeFile(
           configPath,
           `name: ${name}
@@ -603,18 +651,25 @@ cwd: ${JSON.stringify(repo)}
 manager:
   model: test-model/fake-1
   thinking: off
-  mcp: ${mcpGrant}
-workers: {}
+  mcp: ${JSON.stringify(managerMcp)}
+workers:
+  analyst:
+    model: test-model/fake-1
+    thinking: off
+    role: Check the configured tools.
+    mcp: ${JSON.stringify(workerMcp)}
 mcp:
   docs:
     url: ${JSON.stringify(docsUrl)}
+  search:
+    url: ${JSON.stringify(searchUrl)}
 sandbox:
   image: node:24
 `,
         );
-      await writeConfig("[docs]");
+      await writeConfig(["docs", "search"], ["docs", "search"]);
 
-      const port = await freePort();
+      const port = await reserveBoardPort(boardHome, name, configPath);
       base = `http://127.0.0.1:${port}`;
       const spawned = await spawnServer(
         configPath,
@@ -627,44 +682,88 @@ sandbox:
       const ready = await waitUntilReady(base, join(workspace, "token"), child, childOutput);
       token = ready.token;
       expect(ready.health.ready).toBe(true);
+      const pid = ready.health.pid;
 
       const created = await mcpCall(`${base}/mcp`, "room_create", { message: "Check the docs grant." });
       expect(created.isError).toBe(false);
       expect(created.text).toContain("Opened room #1.");
       const firstAnswer = await waitFor(async () => {
         const read = await mcpCall(`${base}/mcp`, "room_read", { room: 1 });
-        return read.text.includes("Answer 1.") && read.text.includes("(open, idle)") ? read : undefined;
+        return read.text.includes("Manager answer 1.") && read.text.includes("(open, idle)") ? read : undefined;
       }, "first manager answer");
-      expect(firstAnswer.text).toContain("Answer 1.");
+      expect(firstAnswer.text).toContain("Manager answer 1.");
 
-      const firstRequests = await readModelRequests(modelLog);
-      expect(firstRequests).toHaveLength(1);
-      const firstRequest = firstRequests[0];
-      if (!firstRequest) throw new Error("The first manager request wasn't recorded.");
-      expect(offeredTools(firstRequest)).toContain("mcp__docs__lookup");
+      const beforeRequests = await readModelRequests(modelLog);
+      const managerBefore = beforeRequests.find((request) => request.kind === "manager");
+      const workerBefore = beforeRequests.find((request) => request.kind === "worker");
+      if (!managerBefore || !workerBefore) throw new Error("The first manager and worker requests weren't recorded.");
+      expect(offeredTools(managerBefore)).toContain("mcp__docs__lookup");
+      expect(offeredTools(managerBefore)).toContain("mcp__search__query");
+      expect(offeredTools(workerBefore)).toContain("mcp__docs__lookup");
+      expect(offeredTools(workerBefore)).toContain("mcp__search__query");
 
-      await writeConfig("[]");
-      const reload = await fetch(`${base}/board/reload`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${token}` },
-        signal: AbortSignal.timeout(MCP_TIMEOUT),
-      });
-      expect(reload.status).toBe(200);
-      expect(((await reload.json()) as { ok: boolean }).ok).toBe(true);
+      await writeConfig(["search"], ["search"]);
+      const reload = await run([process.execPath, MAIN, "reload", name], { cwd: REPO_ROOT, env });
+      expect(reload.exitCode).toBe(0);
+      expect(reload.stdout).toContain(`${name} reloaded.`);
+      const afterReload = await health(base, token);
+      expect(afterReload.ready).toBe(true);
+      expect(afterReload.pid).toBe(pid);
 
       const sent = await mcpCall(`${base}/mcp`, "room_send", { room: 1, message: "Check again." });
       expect(sent.isError).toBe(false);
       const secondAnswer = await waitFor(async () => {
         const read = await mcpCall(`${base}/mcp`, "room_read", { room: 1 });
-        return read.text.includes("Answer 2.") && read.text.includes("(open, idle)") ? read : undefined;
+        return read.text.includes("Manager answer 2.") && read.text.includes("(open, idle)") ? read : undefined;
       }, "second manager answer");
-      expect(secondAnswer.text).toContain("Answer 2.");
+      expect(secondAnswer.text).toContain("Manager answer 2.");
 
-      const secondRequests = await readModelRequests(modelLog);
-      expect(secondRequests).toHaveLength(2);
-      const secondRequest = secondRequests[1];
-      if (!secondRequest) throw new Error("The second manager request wasn't recorded.");
-      expect(offeredTools(secondRequest)).not.toContain("mcp__docs__lookup");
+      const afterRequests = (await readModelRequests(modelLog)).slice(beforeRequests.length);
+      const managerAfter = afterRequests.find(
+        (request) => request.kind === "manager" && request.users.some((value) => value.includes("Check again.")),
+      );
+      const workerAfter = afterRequests.find(
+        (request) =>
+          request.kind === "worker" && request.users.some((value) => value.includes("Check the tools again.")),
+      );
+      if (!managerAfter || !workerAfter)
+        throw new Error("The manager's and worker's requests after reload weren't recorded.");
+      expect(offeredTools(managerAfter)).not.toContain("mcp__docs__lookup");
+      expect(offeredTools(managerAfter)).toContain("mcp__search__query");
+      expect(offeredTools(workerAfter)).not.toContain("mcp__docs__lookup");
+      expect(offeredTools(workerAfter)).toContain("mcp__search__query");
+
+      const afterChat = await health(base, token);
+      expect(afterChat.ready).toBe(true);
+      expect(afterChat.pid).toBe(pid);
+      const managerHistory = await mcpCall(`${base}/mcp`, "room_read", { room: 1, limit: 50 });
+      expect(managerHistory.text).toContain("Check the docs grant.");
+      expect(managerHistory.text).toContain("Manager answer 1.");
+      expect(managerHistory.text).toContain("Manager answer 2.");
+      const workerHistory = await mcpCall(`${base}/mcp`, "room_read", { room: 1, worker: "1-analyst", limit: 50 });
+      expect(workerHistory.text).toContain("Run the first check.");
+      expect(workerHistory.text).toContain("Worker answer 1.");
+      expect(workerHistory.text).toContain("Check the tools again.");
+      expect(workerHistory.text).toContain("Worker answer 2.");
+
+      await writeConfig(["docs", "search"], ["search"]);
+      const reAdded = await run([process.execPath, MAIN, "reload", name], { cwd: REPO_ROOT, env });
+      expect(reAdded.exitCode).toBe(0);
+      const sentAgain = await mcpCall(`${base}/mcp`, "room_send", { room: 1, message: "Check the added grant." });
+      expect(sentAgain.isError).toBe(false);
+      const thirdAnswer = await waitFor(async () => {
+        const read = await mcpCall(`${base}/mcp`, "room_read", { room: 1 });
+        return read.text.includes("Manager answer 3.") && read.text.includes("(open, idle)") ? read : undefined;
+      }, "third manager answer");
+      expect(thirdAnswer.text).toContain("Manager answer 3.");
+      const allRequests = await readModelRequests(modelLog);
+      const reAddedRequest = allRequests.find(
+        (request) =>
+          request.kind === "manager" && request.users.some((value) => value.includes("Check the added grant.")),
+      );
+      if (!reAddedRequest) throw new Error("The manager's request after re-adding the docs grant wasn't recorded.");
+      expect(offeredTools(reAddedRequest)).toContain("mcp__docs__lookup");
+      expect(offeredTools(reAddedRequest)).toContain("mcp__search__query");
     } finally {
       if (base && token) {
         await fetch(`${base}/board/stop`, {
@@ -685,6 +784,7 @@ sandbox:
       }
       if (childOutput) await childOutput().catch(() => {});
       await docs?.stop(true);
+      await search?.stop(true);
       const pidPath = join(workspace, "pid");
       const lastPid = Number(
         await readFile(pidPath, "utf8")
@@ -695,13 +795,12 @@ sandbox:
       await rm(caseDir, { recursive: true, force: true });
     }
   });
-  */
 });
 
-/*
- * Helpers for the disabled MCP grant-revocation test above; uncomment them with that test.
 type ModelRequest = {
   call: number;
+  kind: "manager" | "worker";
+  users: string[];
   messages: { role?: string; toolsAdded?: { name?: string }[]; toolsRemoved?: { name?: string }[] }[];
 };
 
@@ -724,5 +823,3 @@ function offeredTools(request: ModelRequest): string[] {
   }
   return [...tools];
 }
-
-*/
