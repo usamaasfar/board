@@ -97,7 +97,7 @@ export function activityLines(activity: Activity, width: number, expanded: boole
   const calls = steps.filter((step) => step.kind === "call").length;
   const thoughts = steps.filter((step) => step.kind === "thinking").length;
   // A run that only spoke along the way counts its steps.
-  const parts = [calls && plural(calls, "tool call"), thoughts && plural(thoughts, "thought")].filter(Boolean);
+  const parts = [calls && plural(calls, "command"), thoughts && plural(thoughts, "thought")].filter(Boolean);
   const count = [
     ...(parts.length ? parts : [plural(steps.length, "step")]),
     ...(end ? [duration(end - start)] : []),

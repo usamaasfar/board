@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
+import type { Board } from "../board/board.ts";
 import type { Said } from "../board/rooms/history.ts";
 import { roomLine } from "./format.ts";
 import type { Answer } from "./server.ts";
@@ -7,6 +8,30 @@ import type { Answer } from "./server.ts";
 const room = z.number().int().positive().describe("The room's number: 3 for #3.");
 
 const transcript = ({ from, text }: Said) => `${from === "manager" ? "manager" : "input"}: ${text}`;
+
+type RoomQueue = Awaited<ReturnType<Board["rooms"]["queue"]>>;
+
+const WAIT = {
+  startup: "waiting for sandbox startup",
+  delivery: "sandbox running; waiting to be delivered",
+  retry: "waiting for sandbox retry",
+  sandbox: "waiting for sandbox",
+} as const;
+
+/** A current `Queue:` block: entries in stored order with their mode, pending ones with what they wait for. */
+function queueBlock({ queued, wait }: RoomQueue): string {
+  if (!queued.length) return "";
+  const entries = queued.map((item) => {
+    const note = item.waiting ? ` (${WAIT[wait]})` : "";
+    return `  [${item.mode}] ${item.from}: ${item.text}${note}`;
+  });
+  const mixed = queued.some((item) => item.mode === "steer") && queued.some((item) => item.mode === "followUp");
+  return [
+    "Queue:",
+    ...entries,
+    ...(mixed ? ["Note: queued in listed order; mixed steer/follow-up delivery order can differ."] : []),
+  ].join("\n");
+}
 
 export function roomTools(server: McpServer, answer: Answer) {
   server.registerTool(
@@ -26,7 +51,7 @@ export function roomTools(server: McpServer, answer: Answer) {
     "room_read",
     {
       description:
-        "A room now, its sandbox, its starting commit, and its manager's latest final answer. A failed sandbox shows its error. With worker, page or limit, an exchange instead, newest first; each page names the next. worker reads one of its workers, like 2-coder.",
+        "A room now, its sandbox, its starting commit, its manager's latest final answer, and its current queue. A failed sandbox shows its error. With worker, page or limit, an exchange instead, newest first; each page names the next. worker reads one of its workers, like 2-coder. Current reads show queued messages and their steer or follow-up mode, for the manager or the named worker; paged history does not.",
       inputSchema: z.object({
         room,
         worker: z.string().optional(),
@@ -38,13 +63,19 @@ export function roomTools(server: McpServer, answer: Answer) {
       answer(async ({ rooms }) => {
         if (worker !== undefined || limit !== undefined || page !== undefined) {
           const { messages, next } = await rooms.history(id, { worker, limit, page });
-          return `${messages.map(transcript).join("\n\n") || "Nothing yet."}${next ? `\n\nEarlier: page ${next}` : ""}`;
+          const messagesText = messages.map(transcript).join("\n\n") || "Nothing yet.";
+          const exchange = `${messagesText}${next ? `\n\nEarlier: page ${next}` : ""}`;
+          if (page !== undefined) return exchange;
+          const queue = queueBlock(await rooms.queue(id, { worker }));
+          return queue ? `${queue}\n\n${exchange}` : exchange;
         }
         const { base, latestAnswer, ...room } = await rooms.read(id);
         const startingPoint = base
           ? `${base.commit.slice(0, 7)} (${base.branch})`
           : "unknown (created before bases were recorded)";
-        return `${roomLine(room)}\nbase ${startingPoint}\n\n${latestAnswer ?? "No answer yet."}`;
+        const queue = queueBlock(await rooms.queue(id));
+        const baseLine = `${roomLine(room)}\nbase ${startingPoint}`;
+        return `${baseLine}${queue ? `\n${queue}` : ""}\n\n${latestAnswer ?? "No answer yet."}`;
       }),
   );
   server.registerTool(

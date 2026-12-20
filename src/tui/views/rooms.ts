@@ -1,7 +1,14 @@
-import { Markdown, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import {
+  Markdown,
+  replaceControlCharacters,
+  stripTerminalSequences,
+  truncateToWidth,
+  visibleWidth,
+  wrapTextWithAnsi,
+} from "@earendil-works/pi-tui";
 import type { RoomView, SessionView } from "../../shared/overview.ts";
 import type { Diff } from "../../shared/sandbox.ts";
-import type { Message, Transcript } from "../../shared/transcript.ts";
+import type { Message, QueuedInput, Transcript } from "../../shared/transcript.ts";
 import { type Column, detailColumn, type Scroll } from "../frame.ts";
 import type { ListViewport } from "../list-viewport.ts";
 import { invert, MUTED_OPEN, messageTheme, spinner, textStyles } from "../style.ts";
@@ -34,6 +41,45 @@ function sandboxDot(sandbox: RoomView["sandbox"]): string {
 /** `#2 engineer`, or `manager`. */
 const sessionName = (session: SessionView) =>
   session.key === "manager" ? "manager" : `#${session.key} ${session.worker}`;
+
+/** Queued message text as one safe line: terminal sequences gone, control runs and whitespace collapsed. */
+function flattenQueued(text: string): string {
+  return replaceControlCharacters(stripTerminalSequences(text)).replace(/\s+/g, " ").trim();
+}
+
+/** Queued message text for expanded lines: terminal sequences and control runs gone, line breaks kept. */
+function queuedText(text: string): string {
+  return stripTerminalSequences(text).replace(/\r\n?/g, "\n").split("\n").map(replaceControlCharacters).join("\n");
+}
+
+/** The dim `↳` preview of a non-empty queue: first text flattened, cut to width, room kept for `+N more`. */
+function queuePreview(queued: QueuedInput[], width: number): string {
+  const marker = "↳ ";
+  const more = queued.length > 1 ? `  +${queued.length - 1} more` : "";
+  const text = flattenQueued(queued[0]?.text ?? "");
+  const room = width - visibleWidth(marker) - visibleWidth(more);
+  if (room > 0) return theme.dim(`${marker}${truncateToWidth(text, room, "…")}${more}`);
+  return theme.dim(truncateToWidth(`${marker}${text}${more}`, width, "…"));
+}
+
+/** Every queued text in full, in stored order, wrapped under a dim `↳` with a hanging indent. */
+function expandedQueueLines(queued: QueuedInput[], width: number): string[] {
+  const marker = "↳ ";
+  const prefix = width > visibleWidth(marker) ? marker : "";
+  const indent = " ".repeat(visibleWidth(prefix));
+  const textWidth = Math.max(1, width - visibleWidth(prefix));
+  return queued.flatMap((item) => {
+    const lines = wrapTextWithAnsi(queuedText(item.text), textWidth);
+    return lines.map((line, index) => (line === "" ? "" : theme.dim(`${index === 0 ? prefix : indent}${line}`)));
+  });
+}
+
+/** A conversation's lines with its queued inputs below them, separated by a blank line when both are present. */
+function withQueue(lines: string[], queued: QueuedInput[] | undefined, width: number, expanded: boolean): string[] {
+  if (!queued?.length) return lines;
+  const queue = expanded ? expandedQueueLines(queued, width) : [queuePreview(queued, width)];
+  return [...lines, ...(lines.length ? [""] : []), ...queue];
+}
 
 /** Keep the title identifiable and the session settings together as the header narrows. The cost is the last fact. */
 function transcriptHeader(title: string, session: SessionView | undefined, facts: string[], width: number): string {
@@ -120,6 +166,8 @@ export interface RoomDetail {
   focused: boolean;
   /** Whether finished runs show their activity in full (`a`). */
   expanded: boolean;
+  /** Whether the queue shows every queued message in full (`e`). */
+  queueExpanded: boolean;
 }
 
 /**
@@ -135,6 +183,7 @@ export function roomDetail({
   scroll,
   focused,
   expanded,
+  queueExpanded,
 }: RoomDetail): Column {
   const working = room.sessions[0]?.working;
   return detailColumn(scroll, focused, (width) => {
@@ -151,11 +200,16 @@ export function roomDetail({
         ),
         "",
       ],
-      body: (w) => [
-        ...(items ? conversation(items, w, "coding agent", expanded, managerWorking) : [theme.dim("Loading…")]),
-        ...(working && !liveActivity ? ["", managerWorking()] : []),
-        ...(unavailable ? ["", theme.dim("Room disconnected. Reselect it to retry.")] : []),
-      ],
+      body: (w) => {
+        const conversationLines = items
+          ? conversation(items, w, "coding agent", expanded, managerWorking)
+          : [theme.dim("Loading…")];
+        const lines = [...conversationLines, ...(working && !liveActivity ? ["", managerWorking()] : [])];
+        return [
+          ...withQueue(lines, transcript?.queued, w, queueExpanded),
+          ...(unavailable ? ["", theme.dim("Room disconnected. Reselect it to retry.")] : []),
+        ];
+      },
       foot: (rows) => ({
         lines: workerList(room.sessions.slice(1), selected, width, rows, workers),
         wheel: workers.wheel,
@@ -230,6 +284,7 @@ export function sessionDetail(
   scroll: Scroll,
   focused: boolean,
   expanded: boolean,
+  queueExpanded: boolean,
 ): Column {
   const name = sessionName(session);
   return detailColumn(scroll, focused, (width) => {
@@ -245,10 +300,13 @@ export function sessionDetail(
         ),
         "",
       ],
-      body: (w) => [
-        ...(items ? conversation(items, w, "manager", expanded) : [theme.dim("Loading…")]),
-        ...(unavailable ? ["", theme.dim("Session disconnected. Reselect it to retry.")] : []),
-      ],
+      body: (w) => {
+        const conversationLines = items ? conversation(items, w, "manager", expanded) : [theme.dim("Loading…")];
+        return [
+          ...withQueue(conversationLines, transcript?.queued, w, queueExpanded),
+          ...(unavailable ? ["", theme.dim("Session disconnected. Reselect it to retry.")] : []),
+        ];
+      },
     };
   });
 }

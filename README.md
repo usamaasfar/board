@@ -32,7 +32,7 @@ Add the printed URL to your coding agent as an HTTP MCP server, along with the [
 
 ## How you work with it
 
-- **Rooms** are where work happens. Ask your coding agent to hand something off; it opens a room, briefs the manager, and checks back later. Rooms run side by side.
+- **Rooms** are where work happens. Ask your coding agent to hand something off; it opens a room, briefs the manager, and checks back later. Rooms run side by side. Queued messages are visible in the terminal transcript, and a current `room_read` shows them with their steer or follow-up mode.
 - **Sandboxes** keep rooms apart. Each room works in its own clone, branch and microVM, brought up before its manager starts. Reviewing a room's files or changes asks its VM directly, starting it if idle; ordinary room reads never do. If startup fails, the room stays open and reports the error until a later message retries after the fix. Nothing reaches your repository until your coding agent reviews the work and exports it to a branch.
 - **Tasks** are your Board's own short list of what you've committed to. A room doesn't need a task, and a task doesn't need a room. Mention a task's id when you brief a room.
 - **Pages** are what your agents should know: decisions, how-tos, instructions. Everyone reads them; only your coding agent writes them.
