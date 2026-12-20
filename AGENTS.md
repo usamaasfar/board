@@ -205,9 +205,11 @@ startup.
 Coding tools run in the VM. Models, MCP, pages, and credentials
 stay in the server.
 
-The VM stops after five idle minutes, and when its room closes. A
-sandbox lasts as long as its room is open, and is removed thirty-two
-days after the room closes.
+The VM stops after five idle minutes, and when its room closes. An
+open room explicitly viewed in the terminal holds its VM while that
+room remains selected; leaving it releases the hold and normal idle
+policy resumes. A sandbox lasts as long as its room is open, and is
+removed thirty-two days after the room closes.
 
 Moving work between the repository and a sandbox is explicit, and
 nothing else writes to the repository:
@@ -222,22 +224,51 @@ changes a clone runs in its VM, and work moves between the clone
 and the repository as bundles. Host Git gets a minimal environment,
 never the Board's credentials.
 
-Reviewing a room's files or changes asks its VM directly, on demand,
-starting the VM first if it was idle. Nothing is cached, persisted
-or watched in the background. Changes are always worked out in the
-VM against the commit the room opened on, including committed and
-fresh uncommitted work. Ordinary room reads, transcripts and the
-overview never start a VM. Inspecting a closed room's retained
-sandbox may start its VM without reopening the room; it stops again
-after the idle timeout. An expired room's sandbox is never recreated.
+Reviewing a room's files or changes happens in its VM against the
+commit the room opened on, including committed and fresh uncommitted
+work. MCP `sandbox_diff` and explicit Files reads are fresh on-demand
+reads, starting the VM first if it was idle. There is no persistent
+or server-side diff cache. Ordinary room reads, transcripts, the
+overview, passive MCP reads and sidebar highlighting never start a VM
+or change Git state. Inspecting a closed room's retained sandbox may
+start its VM without reopening the room; it stops again after the
+idle timeout. An expired room's sandbox is never recreated.
+
+When the developer explicitly opens an open room in the terminal, the
+terminal starts or reuses that room's VM in the background and watches
+the working tree and Git metadata from inside the VM while the same
+room remains selected across its conversation, Files and Changes
+views, including sidebar focus on that room and worker-session detail.
+It attaches the watcher before the first diff and works out the live
+state through the same diff logic as on-demand reads. Coalesced edits
+recompute one summary at a time and publish one state and revision to
+both the room header and the Changes list. The header shows
+`● Sandbox · +12 −3 · 2 files` (or `· no changes` after a successful
+empty snapshot) once a count is known; a first visit before any
+successful snapshot shows just `● Sandbox`. A failure keeps the last
+successful count if there is one, rendered identically; otherwise it
+shows just `● Sandbox`, never a fake zero or `no changes`. Only the
+last summary count per room is kept in memory for the TUI session, not
+file lists or patches across room switches. Selecting a changed file
+reads only that file's patch and never re-runs the summary; a stale
+patch is never shown as current. Switching rooms, closing the room,
+disconnecting or quitting stops observation and releases any scoped VM
+hold back to normal idle policy, including a startup abandoned midway.
+A closed room's conversation never starts a live stream; a closed
+room's explicit Changes view takes one fresh snapshot and ends, without
+a watcher, and its retained sandbox's patches may still be read lazily.
 
 ### The terminal
 
-The TUI follows one Board over two private streams: an overview of
-rooms, sessions, tasks and pages, and the one thing selected (a
-transcript, a page, or files or changes in a sandbox). Sandbox reads
-run directly in the room's VM when opened or refreshed. Closing it
-stops only the observation.
+The TUI follows one Board over the private overview stream plus the
+selected detail and the selected room's scoped changes and patch
+streams. The overview streams rooms, sessions, tasks and pages; the
+detail shows a transcript, a page, or files in a sandbox; the room's
+changes stream is shared by its conversation header and Changes view.
+Sandbox reads and the in-VM change watcher run directly in the room's
+VM; `Ctrl+R` refreshes the open Files view or forces a fresh Changes
+snapshot without dropping the active watcher. Closing the terminal or
+leaving the room stops observation, not execution.
 
 ## Where things live
 
