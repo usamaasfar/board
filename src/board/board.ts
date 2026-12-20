@@ -181,6 +181,8 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
     extensions = replaced;
     // Conversations created from here read the new config; existing ones are reconciled against it next.
     config = next;
+    // Commits admitted before the switch publish before reconciliation snapshots Rooms and Workers.
+    await harness.commit(() => {}, BACKGROUND_CONTEXT);
     await reconcileExtensions();
     view.reconfigured();
     for (const warning of warnings()) console.warn(warning);
