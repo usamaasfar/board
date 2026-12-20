@@ -49,8 +49,6 @@ export interface FollowedPatch {
   loading: boolean;
   /** The server answered `stale` for this request. */
   stale: boolean;
-  /** True once the one-value patch stream ended, errored or was aborted. */
-  ended: boolean;
   error?: string;
   seq: number;
   stop: AbortController;
@@ -212,7 +210,6 @@ export class Connection {
       ...(keep !== undefined && { value: keep }),
       loading: true,
       stale: false,
-      ended: false,
       seq: 0,
       stop: new AbortController(),
     };
@@ -303,7 +300,6 @@ export class Connection {
         this.events.changed();
       }
       if (!fresh()) return;
-      state.ended = true;
       if (!received) {
         state.loading = false;
         if (state.value === undefined && !state.stale && !state.error) state.error = "The Board returned no value.";
@@ -313,7 +309,6 @@ export class Connection {
     } catch (error) {
       if (!fresh()) return;
       state.loading = false;
-      state.ended = true;
       state.error = error instanceof Error ? error.message : String(error);
       state.seq++;
       this.events.changed();

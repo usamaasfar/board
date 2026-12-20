@@ -45,7 +45,7 @@ const WATCH_TARGETS: readonly WatchTarget[] = [
   { path: "/work/.git/refs", recursive: true },
 ];
 
-type WatchHandle = { mode: "native" | "polling"; stop: () => Promise<void> };
+type WatchHandle = { stop: () => Promise<void> };
 type WatchOutcome = { kind: "state"; state: ChangesState } | { kind: "error"; error: Error } | { kind: "done" };
 
 const asError = (error: unknown): Error => (error instanceof Error ? error : new Error(String(error)));
@@ -123,7 +123,6 @@ class RoomObservation {
   private shutdownPromise?: Promise<void>;
 
   constructor(
-    readonly room: number,
     private readonly id: string,
     private readonly host: ObservationHost,
   ) {}
@@ -712,7 +711,7 @@ export class Sandboxes {
     const existing = this.watches.get(room);
     if (existing) return existing;
     let observation: RoomObservation;
-    observation = new RoomObservation(room, `watch-${++this.observationCounter}`, {
+    observation = new RoomObservation(`watch-${++this.observationCounter}`, {
       read: (signal) => this.changes(room, undefined, signal),
       watch: (onChange, signal) => this.openRoomWatch(room, onChange, signal),
       dispose: () => {

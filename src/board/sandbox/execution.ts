@@ -61,7 +61,7 @@ export async function connectExecution(vm: Vm, name: string) {
       options?: RemoteWatchOptions,
     ) => {
       const watcher = await RemoteWatcher.open(connection, targets, onChange, options);
-      return { mode: watcher.mode, stop: () => watcher.stop(BACKGROUND_CONTEXT) };
+      return { stop: () => watcher.stop(BACKGROUND_CONTEXT) };
     },
   };
 }
