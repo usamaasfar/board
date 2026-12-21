@@ -75,6 +75,75 @@ function queueBlock({ queued, wait }: RoomQueue): string {
   ].join("\n");
 }
 
+export async function roomCreate(
+  { rooms }: { rooms: Pick<Board["rooms"], "create"> },
+  { message, title }: { message: string; title?: string },
+) {
+  const named = title ?? (message.split("\n")[0] ?? message).slice(0, 80);
+  return `Opened room #${(await rooms.create({ title: named, brief: message })).id}.`;
+}
+
+export async function roomRead(
+  { rooms }: { rooms: Pick<Board["rooms"], "read" | "history" | "queue"> },
+  { room: id, worker, limit, page }: { room: number; worker?: string; limit?: number; page?: string },
+) {
+  if (worker !== undefined || limit !== undefined || page !== undefined) {
+    const { messages, next } = await rooms.history(id, { worker, limit, page });
+    const messagesText = messages.map(transcript).join("\n\n") || "Nothing yet.";
+    const exchange = `${messagesText}${next ? `\n\nEarlier: page ${next}` : ""}`;
+    if (page !== undefined) return exchange;
+    const queue = queueBlock(await rooms.queue(id, { worker }));
+    return queue ? `${queue}\n\n${exchange}` : exchange;
+  }
+  const { base, latestAnswer, ...room } = await rooms.read(id);
+  const startingPoint = base
+    ? `${base.commit.slice(0, 7)} (${base.branch})`
+    : "unknown (created before bases were recorded)";
+  const queue = queueBlock(await rooms.queue(id));
+  const baseLine = `${roomLine(room)}\nbase ${startingPoint}`;
+  return `${baseLine}${queue ? `\n${queue}` : ""}\n\n${latestAnswer ?? "No answer yet."}`;
+}
+
+export async function roomSend(
+  { rooms }: { rooms: Pick<Board["rooms"], "send"> },
+  {
+    room: id,
+    message,
+    followUp,
+    files,
+  }: { room: number; message: string; followUp?: boolean; files?: { filename: string; data: string }[] },
+) {
+  if (!files?.length) {
+    await rooms.send(id, message, { followUp });
+    return `Sent to #${id}.`;
+  }
+  const placed = await rooms.send(id, message, { followUp, files: decodeFiles(files) });
+  return `Sent to #${id}. Files: ${placed.join(", ")}`;
+}
+
+export async function roomRename(
+  { rooms }: { rooms: Pick<Board["rooms"], "rename"> },
+  { room: id, title }: { room: number; title: string },
+) {
+  await rooms.rename(id, title);
+  return `Renamed #${id}.`;
+}
+
+export async function roomStop({ rooms }: { rooms: Pick<Board["rooms"], "stop"> }, { room: id }: { room: number }) {
+  await rooms.stop(id);
+  return `Stopped #${id}.`;
+}
+
+export async function roomClose({ rooms }: { rooms: Pick<Board["rooms"], "close"> }, { room: id }: { room: number }) {
+  await rooms.close(id);
+  return `Closed #${id}.`;
+}
+
+export async function roomReopen({ rooms }: { rooms: Pick<Board["rooms"], "reopen"> }, { room: id }: { room: number }) {
+  await rooms.reopen(id);
+  return `Reopened #${id}.`;
+}
+
 export function roomTools(register: Register) {
   register(
     "room_create",
@@ -83,10 +152,7 @@ export function roomTools(register: Register) {
         "Open a room at the current commit of the local default branch and brief its manager. The room brings its sandbox up before its manager starts. Use sandbox_import to bring in another branch. The title defaults to the message's first line.",
       inputSchema: z.object({ message: z.string().min(1), title: z.string().min(1).max(80).optional() }),
     },
-    async ({ rooms }, { message, title }) => {
-      const named = title ?? (message.split("\n")[0] ?? message).slice(0, 80);
-      return `Opened room #${(await rooms.create({ title: named, brief: message })).id}.`;
-    },
+    roomCreate,
   );
   register(
     "room_read",
@@ -100,23 +166,7 @@ export function roomTools(register: Register) {
         page: z.string().optional().describe("The page a previous room_read named."),
       }),
     },
-    async ({ rooms }, { room: id, worker, limit, page }) => {
-      if (worker !== undefined || limit !== undefined || page !== undefined) {
-        const { messages, next } = await rooms.history(id, { worker, limit, page });
-        const messagesText = messages.map(transcript).join("\n\n") || "Nothing yet.";
-        const exchange = `${messagesText}${next ? `\n\nEarlier: page ${next}` : ""}`;
-        if (page !== undefined) return exchange;
-        const queue = queueBlock(await rooms.queue(id, { worker }));
-        return queue ? `${queue}\n\n${exchange}` : exchange;
-      }
-      const { base, latestAnswer, ...room } = await rooms.read(id);
-      const startingPoint = base
-        ? `${base.commit.slice(0, 7)} (${base.branch})`
-        : "unknown (created before bases were recorded)";
-      const queue = queueBlock(await rooms.queue(id));
-      const baseLine = `${roomLine(room)}\nbase ${startingPoint}`;
-      return `${baseLine}${queue ? `\n${queue}` : ""}\n\n${latestAnswer ?? "No answer yet."}`;
-    },
+    roomRead,
   );
   /*
    * The MCP HTTP handler caps the whole JSON body at 4 MiB, and base64 inflates bytes by about 4/3; the message,
@@ -148,14 +198,7 @@ export function roomTools(register: Register) {
           ),
       }),
     },
-    async ({ rooms }, { room: id, message, followUp, files }) => {
-      if (!files?.length) {
-        await rooms.send(id, message, { followUp });
-        return `Sent to #${id}.`;
-      }
-      const placed = await rooms.send(id, message, { followUp, files: decodeFiles(files) });
-      return `Sent to #${id}. Files: ${placed.join(", ")}`;
-    },
+    roomSend,
   );
   register(
     "room_rename",
@@ -163,10 +206,7 @@ export function roomTools(register: Register) {
       description: "Change a room's title. Its identity, history and branch stay.",
       inputSchema: z.object({ room, title: z.string().min(1).max(80) }),
     },
-    async ({ rooms }, { room: id, title }) => {
-      await rooms.rename(id, title);
-      return `Renamed #${id}.`;
-    },
+    roomRename,
   );
   register(
     "room_stop",
@@ -174,10 +214,7 @@ export function roomTools(register: Register) {
       description: "Stop a room's work: its manager's run and all its workers. The room stays open.",
       inputSchema: z.object({ room }),
     },
-    async ({ rooms }, { room: id }) => {
-      await rooms.stop(id);
-      return `Stopped #${id}.`;
-    },
+    roomStop,
   );
   register(
     "room_close",
@@ -186,17 +223,11 @@ export function roomTools(register: Register) {
         "Close a room: stop its work and its VM. It stays readable. Sending to it, or room_reopen, brings it back.",
       inputSchema: z.object({ room }),
     },
-    async ({ rooms }, { room: id }) => {
-      await rooms.close(id);
-      return `Closed #${id}.`;
-    },
+    roomClose,
   );
   register(
     "room_reopen",
     { description: "Reopen a closed room without sending anything.", inputSchema: z.object({ room }) },
-    async ({ rooms }, { room: id }) => {
-      await rooms.reopen(id);
-      return `Reopened #${id}.`;
-    },
+    roomReopen,
   );
 }
