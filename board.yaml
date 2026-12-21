@@ -6,7 +6,7 @@ manager:
   model: openai-codex/gpt-6.2-sol
   thinking: medium
   mcp: [context7]
-  instructions: [skills/ask-before-adding-tests]
+  instructions: [instructions/manager-workers, skills/ask-before-adding-tests]
   skills: [delegation, principle-imp, principle-bug, blunt-code, review, research, manage-board-tasks, unslop]
   role: |
     Own the room outcome from the brief to a result the coding agent can act on.
