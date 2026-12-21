@@ -77,7 +77,9 @@ if [ "$mode" = vm ]; then
 
   helper=$(CDPATH= cd "$(dirname "$0")" && pwd)/smoke-vm.py
   [ -f "$helper" ] || fail "Missing $helper."
-  scratch=$(mktemp -d)
+  # macOS's default temporary directory is too long for the VM's Unix socket paths.
+  scratch=$(mktemp -d /tmp/board-smoke.XXXXXX)
+  scratch=$(cd "$scratch" && pwd -P)
   name="smoke-$$"
   cleanup() {
     if [ -d "$scratch" ]; then

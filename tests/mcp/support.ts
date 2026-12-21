@@ -1,4 +1,5 @@
 import { spyOn } from "bun:test";
+import { realpathSync } from "node:fs";
 import { chmod, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -165,7 +166,9 @@ export function shell(cwd: string, command: string, home: string): string {
 }
 
 function createFakeVm(stageRoot: string) {
-  let current: { clone: string; root: string; paths: Map<string, string> } | undefined;
+  type FakeMachine = { name: string; clone: string; root: string; paths: Map<string, string> };
+  const machines = new Map<string, FakeMachine>();
+  let current: FakeMachine | undefined;
   const counts = { starts: 0, stops: 0 };
   const handlers: {
     onStart?: (call: number) => void | Promise<void>;
@@ -176,12 +179,14 @@ function createFakeVm(stageRoot: string) {
     if (!current) throw new Error("The room's sandbox isn't running.");
     return current;
   };
-  const fail = () => Promise.reject(new Error("Unexpected fake VM operation."));
-  const hostPath = (m: { clone: string; root: string; paths: Map<string, string> }, vmPath: string) => {
+  const hostPath = (m: FakeMachine, vmPath: string) => {
     const known = m.paths.get(vmPath);
     if (known !== undefined) return known;
+    if (vmPath === m.root || vmPath.startsWith(`${m.root}/`)) return vmPath;
     if (vmPath === "/work") return m.clone;
     if (vmPath.startsWith("/work/")) return join(m.clone, vmPath.slice("/work/".length));
+    if (vmPath === "/var/lib/board") return join(m.root, "board");
+    if (vmPath.startsWith("/var/lib/board/")) return join(m.root, "board", vmPath.slice("/var/lib/board/".length));
     if (vmPath.startsWith("/tmp/")) return join(m.root, "tmp", vmPath.slice("/tmp/".length));
     return join(m.root, vmPath.replace(/^\/+/, ""));
   };
@@ -201,12 +206,20 @@ function createFakeVm(stageRoot: string) {
     return target;
   };
   const vm: Vm = {
-    async start(_name, _template, clone) {
+    async start(name, _template, clone) {
       counts.starts++;
       await handlers.onStart?.(counts.starts);
-      const root = join(stageRoot, `${counts.starts}-room`);
-      await mkdir(join(root, "tmp"), { recursive: true });
-      current = { clone, root, paths: new Map() };
+      let known = machines.get(name);
+      if (!known) {
+        const base = join(stageRoot, name);
+        await mkdir(join(base, "tmp"), { recursive: true });
+        known = { name, clone, root: realpathSync(base), paths: new Map() };
+        machines.set(name, known);
+      } else {
+        await mkdir(join(known.root, "tmp"), { recursive: true });
+      }
+      known.clone = realpathSync(clone);
+      current = known;
     },
     async stop() {
       counts.stops++;
@@ -219,10 +232,11 @@ function createFakeVm(stageRoot: string) {
       const replacements = [...m.paths.entries()].sort(([a], [b]) => b.length - a.length);
       for (const [vmPath, host] of replacements) command = command.replaceAll(vmPath, quote(host));
       command = command.replaceAll("/tmp/push.bundle", quote(join(m.root, "tmp", "push.bundle")));
+      command = command.replaceAll("/var/lib/board", quote(join(m.root, "board")));
       command = command.replaceAll("/work", quote(m.clone));
       const stdout = shell(m.clone, command, m.root);
       await handlers.onRun?.();
-      return stdout;
+      return stdout.split(join(m.root, "board")).join("/var/lib/board").split(m.clone).join("/work");
     },
     async upload(_name, hostFile, vmFile) {
       const m = machine();
@@ -242,7 +256,14 @@ function createFakeVm(stageRoot: string) {
       if (argv.length === 0) throw new Error("Unexpected fake VM command without a program.");
       return [process.execPath, "-e", DAEMON_PROXY, await hostDaemon(m), m.clone, ...argv.slice(1)];
     },
-    remove: fail,
+    async remove(name) {
+      const known = machines.get(name);
+      if (known) {
+        await rm(known.root, { recursive: true, force: true });
+        machines.delete(name);
+      }
+      if (current?.name === name) current = undefined;
+    },
   };
   return {
     vm,
@@ -250,6 +271,9 @@ function createFakeVm(stageRoot: string) {
     handlers,
     get clone() {
       return machine().clone;
+    },
+    get root() {
+      return machine().root;
     },
   };
 }
@@ -266,11 +290,12 @@ function callTool(handler: ReturnType<typeof mcpHandler>) {
     const line = raw.split("\n").find((candidate) => candidate.startsWith("data:"));
     if (!line) throw new Error(`No MCP data line for ${name}: ${raw}`);
     const payload = JSON.parse(line.slice(5)) as {
-      result?: { content?: { text?: string }[]; isError?: boolean };
+      result?: { content?: { type?: string; text?: string; data?: string; mimeType?: string }[]; isError?: boolean };
       error?: { message?: string };
     };
     if (payload.error) throw new Error(payload.error.message ?? JSON.stringify(payload.error));
     return {
+      content: payload.result?.content ?? [],
       text: (payload.result?.content ?? []).map((block) => block.text ?? "").join("\n"),
       isError: payload.result?.isError === true,
     };

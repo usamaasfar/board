@@ -1,7 +1,10 @@
 """Real-VM smoke helper for scripts/smoke.sh --vm: loopback Azure Responses fake, checks and bounded stop."""
+import base64
 import json
 import os
+import random
 import signal
+import struct
 import subprocess
 import sys
 import threading
@@ -9,6 +12,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -22,6 +26,11 @@ README_LINE = "Edited in the sandbox by release smoke."
 README_EDITED = "# smoke\n\nOriginal line.\n" + README_LINE + "\n"
 EXPORT_BRANCH = "smoke-export"
 BASH_COMMAND = "echo SMOKE_COMMAND_OK && uname -s && pwd && git branch --show-current"
+PNG_WIDTH = 1024
+PNG_HEIGHT = 640
+PNG_MIN_BYTES = 1536 * 1024
+PNG_MAX_BYTES = 2 * 1024 * 1024
+NOTES_LOG = b"smoke room files: review the screenshot.\nsecond line\n"
 
 MCP_TIMEOUT = 30
 DETAIL_TIMEOUT = 60
@@ -40,6 +49,41 @@ POLL = 1
 
 class Failure(Exception):
     pass
+
+
+def png_chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+
+def build_png():
+    """Deterministic 1024x640 RGB PNG: filter-0 scanlines from random.Random(7), zlib level 6."""
+    rng = random.Random(7)
+    row_bytes = PNG_WIDTH * 3
+    rows = [b"\x00" + rng.getrandbits(row_bytes * 8).to_bytes(row_bytes, "big") for _ in range(PNG_HEIGHT)]
+    header = struct.pack(">IIBBBBB", PNG_WIDTH, PNG_HEIGHT, 8, 2, 0, 0, 0)
+    png = (
+        b"\x89PNG\r\n\x1a\n"
+        + png_chunk(b"IHDR", header)
+        + png_chunk(b"IDAT", zlib.compress(b"".join(rows), 6))
+        + png_chunk(b"IEND", b"")
+    )
+    if not PNG_MIN_BYTES < len(png) < PNG_MAX_BYTES:
+        raise Failure("smoke PNG is %d bytes, outside (%d, %d)" % (len(png), PNG_MIN_BYTES, PNG_MAX_BYTES))
+    return png
+
+
+def image_png_bytes(content):
+    """The single PNG image content block's decoded bytes, or a failure naming what was wrong."""
+    blocks = [block for block in content or [] if isinstance(block, dict) and block.get("type") == "image"]
+    if len(blocks) != 1:
+        raise Failure("expected one image content block, got %r" % (content,))
+    block = blocks[0]
+    if block.get("mimeType") != "image/png":
+        raise Failure("image content mimeType was %r, expected image/png" % block.get("mimeType"))
+    try:
+        return base64.b64decode(block.get("data") or "", validate=True)
+    except Exception as error:
+        raise Failure("image content data isn't valid base64: %s" % error)
 
 
 class Model:
@@ -222,8 +266,8 @@ class Smoke:
 
     def setup_repo(self):
         self.repo.mkdir(parents=True)
-        self.home.mkdir(parents=True)
-        self.msb_home.mkdir(parents=True)
+        self.home.mkdir(parents=True, exist_ok=True)
+        self.msb_home.mkdir(parents=True, exist_ok=True)
         self.git("init", "-q", "-b", "main")
         self.git("config", "user.name", "Smoke Developer")
         self.git("config", "user.email", "smoke@localhost")
@@ -276,7 +320,7 @@ class Smoke:
             raise Failure("board status failed:\n%s\n%s" % (status.stdout.strip(), status.stderr.strip()))
         print(status.stdout.strip())
 
-    def mcp(self, tool, arguments):
+    def mcp_full(self, tool, arguments):
         payload = json.dumps(
             {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}
         ).encode("utf-8")
@@ -298,16 +342,24 @@ class Smoke:
             message = json.loads(body)
         if "error" in message:
             raise Failure("MCP %s error: %s" % (tool, message["error"]))
-        result = message.get("result") or {}
+        return message.get("result") or {}
+
+    def mcp(self, tool, arguments):
+        result = self.mcp_full(tool, arguments)
         text = "\n".join(block.get("text", "") for block in result.get("content") or [])
         if result.get("isError"):
             raise Failure("MCP %s refused: %s" % (tool, text))
         return text
 
+    def png_read(self, path):
+        """The PNG image read's bytes, or its refusal text when the tool refused."""
+        result = self.mcp_full("sandbox_read", {"room": 1, "path": path})
+        if result.get("isError"):
+            return None, "\n".join(block.get("text", "") for block in result.get("content") or [])
+        return image_png_bytes(result.get("content")), ""
+
     def changes(self, path=None):
-        params = {"kind": "changes", "room": 1}
-        if path is not None:
-            params["path"] = path
+        params = {"kind": "changes", "room": 1} if path is None else {"kind": "patch", "room": 1, "path": path}
         token = (self.home / "workspaces" / self.name / "token").read_text(encoding="utf-8").strip()
         request = urllib.request.Request(
             "%s/board/detail?%s" % (self.base_url, urllib.parse.urlencode(params)),
@@ -315,10 +367,12 @@ class Smoke:
         )
         try:
             with urllib.request.urlopen(request, timeout=DETAIL_TIMEOUT) as response:
-                body = response.read().decode("utf-8")
+                line = response.readline()
         except urllib.error.HTTPError as error:
             raise Failure("Changes read failed: HTTP %s %s" % (error.code, error.read().decode("utf-8", "replace")))
-        value = json.loads(body.splitlines()[0])
+        if not line:
+            raise Failure("Changes detail closed without a snapshot")
+        value = json.loads(line)
         if isinstance(value, dict) and set(value) == {"error"}:
             raise Failure("Changes read error: %s" % value["error"])
         return value
@@ -404,6 +458,103 @@ class Smoke:
                 return report in history and "(open, idle)" in self.last_room and ACK in self.last_room
 
             self.wait(model, REPORT_TIMEOUT, "export report and idle room", reported)
+
+            png = build_png()
+            notes = NOTES_LOG
+            print("Built room files: shot.png (%d bytes) and notes.log (%d bytes)." % (len(png), len(notes)))
+            reply = self.mcp(
+                "room_send",
+                {
+                    "room": 1,
+                    "message": "Files for review",
+                    "files": [
+                        {"filename": "shot.png", "data": base64.b64encode(png).decode("ascii")},
+                        {"filename": "notes.log", "data": base64.b64encode(notes).decode("ascii")},
+                    ],
+                },
+            )
+            expected_reply = "Sent to #1. Files: /var/lib/board/shot.png, /var/lib/board/notes.log"
+            if reply != expected_reply:
+                raise Failure("room_send files answered %r, expected %r" % (reply, expected_reply))
+
+            def files_delivered():
+                history = self.mcp("room_read", {"room": 1, "limit": 30})
+                self.last_room = self.mcp("room_read", {"room": 1})
+                return (
+                    "Files (sandbox paths):" in history
+                    and "- /var/lib/board/shot.png (" in history
+                    and "- /var/lib/board/notes.log (" in history
+                    and "(open, idle)" in self.last_room
+                    and model.turns >= 5
+                )
+
+            self.wait(model, REPORT_TIMEOUT, "uploaded room files message and idle room", files_delivered)
+            print("Room files message delivered with sandbox paths and room idle.")
+
+            changed = self.changes()
+            diff = changed.get("diff") or {}
+            if (
+                changed.get("base") != base
+                or diff.get("files") != expected
+                or diff.get("added") != 1
+                or diff.get("removed") != 0
+            ):
+                raise Failure("Changes after room files wasn't exactly README.md +1 -0: %s" % changed)
+            print("Changes detail still lists exactly README.md after uploading room files.")
+
+            reply = self.mcp("sandbox_export", {"room": 1, "branch": EXPORT_BRANCH})
+            if ("Exporting #1's work to %s." % EXPORT_BRANCH) not in reply:
+                raise Failure("second sandbox_export answered: %s" % reply)
+
+            def reported_again():
+                history = self.mcp("room_read", {"room": 1, "limit": 30})
+                self.last_room = self.mcp("room_read", {"room": 1})
+                return history.count(report) >= 2 and "(open, idle)" in self.last_room and model.turns >= 6
+
+            self.wait(model, REPORT_TIMEOUT, "second export report and idle room", reported_again)
+            tree = self.git("ls-tree", "-r", "--name-only", EXPORT_BRANCH).splitlines()
+            uploaded = [name for name in tree if name in ("shot.png", "notes.log") or name.startswith("var/")]
+            if uploaded or "README.md" not in tree:
+                raise Failure("second export tree carried uploaded files or lost README.md: %s" % tree)
+            print("Second export to %s still carries no room file." % EXPORT_BRANCH)
+
+            log_text = self.mcp("sandbox_read", {"room": 1, "path": "/var/lib/board/notes.log"})
+            if log_text != notes.decode("utf-8"):
+                raise Failure("sandbox_read notes.log returned %r" % log_text)
+            png_back, refusal = self.png_read("/var/lib/board/shot.png")
+            if png_back is None:
+                raise Failure("sandbox_read shot.png refused: %s" % refusal)
+            if png_back != png:
+                raise Failure("sandbox_read shot.png returned %d bytes that differ from %d" % (len(png_back), len(png)))
+            print("sandbox_read returned notes.log exactly and shot.png byte-for-byte (%d bytes)." % len(png_back))
+
+            reply = self.mcp("room_close", {"room": 1})
+            if "Closed #1." not in reply:
+                raise Failure("room_close answered: %s" % reply)
+
+            def closed_room():
+                self.last_room = self.mcp("room_read", {"room": 1})
+                return "(closed)" in self.last_room
+
+            self.wait(model, REPORT_TIMEOUT, "room #1 closed", closed_room)
+            retained = {}
+
+            def retained_read():
+                data, failure = self.png_read("/var/lib/board/shot.png")
+                if data is None:
+                    if "is closing" in failure:
+                        return False
+                    raise Failure("sandbox_read after close refused: %s" % failure)
+                retained["png"] = data
+                return True
+
+            self.wait(model, START_TIMEOUT, "closed room retained sandbox read", retained_read)
+            if retained["png"] != png:
+                raise Failure(
+                    "closed room's sandbox returned %d bytes for shot.png that differ from %d"
+                    % (len(retained["png"]), len(png))
+                )
+            print("Closed room's retained sandbox read shot.png byte-for-byte (%d bytes)." % len(retained["png"]))
             print("Real-VM release smoke passed.")
         except Failure:
             self.ctx()

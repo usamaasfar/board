@@ -13,8 +13,10 @@ up any room where the last one left it: start with view. Tasks track commitments
 knowledge; only you write them. Move Git work explicitly with sandbox_export and sandbox_import: nothing else writes to your
 repository, and a closed room's sandbox is removed after 32 days.`;
 
-/** Runs a tool's work on the open Board and returns its text, or its refusal as the tool's error. */
-export type Answer = (run: (board: Board) => Promise<string> | string) => Promise<CallToolResult>;
+/** Runs a tool's work on the open Board and returns its text or its own result, or its refusal as the tool's error. */
+export type Answer = (
+  run: (board: Board) => Promise<string | CallToolResult> | string | CallToolResult,
+) => Promise<CallToolResult>;
 
 const reply = (text: string, isError = false): CallToolResult => ({ content: [{ type: "text", text }], isError });
 
@@ -26,7 +28,8 @@ export function mcpHandler(board: () => Board | undefined) {
       const open = board();
       if (!open) return reply("The Board is starting or stopping. Try again in a moment.", true);
       try {
-        return reply(await run(open));
+        const result = await run(open);
+        return typeof result === "string" ? reply(result) : result;
       } catch (error) {
         return reply(error instanceof Error ? error.message : String(error), true);
       }

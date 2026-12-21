@@ -1,5 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, rm } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExecutionEnv, FileChange as WatchChange, WatchTarget } from "@earendil-works/pi-durable/env";
 import type { Template } from "../../config/schema.ts";
@@ -14,19 +16,29 @@ import {
 import { exportBranch, mergeBundle, seedClone, setAuthor } from "./clones.ts";
 import { connectExecution } from "./execution.ts";
 import {
+  addressablePath,
   changesOutput,
   changesScript,
   type FileStat,
   type Frame,
   folderPath,
   frame,
+  imageExtension,
   inspectablePath,
   listOutput,
   listScript,
+  MAX_IMAGE_BYTES,
+  MAX_TEXT_BYTES,
   patchOutput,
   patchScript,
+  placeOutput,
+  placeScript,
+  probeOutput,
+  probeScript,
+  quote,
   readOutput,
   readScript,
+  splitFilename,
   statOutput,
   statScript,
 } from "./files.ts";
@@ -281,6 +293,14 @@ export type SandboxState = { sandbox: "running" | "idle" | "none" };
 /** The room's stored lifecycle state and whether its latest close is still underway. */
 export type RoomState = { state: "open" | "closed" | "expired"; closing: boolean };
 
+/** A file a coding agent sends into its room's file area: a bare name and its bytes. */
+export type UploadFile = { filename: string; data: Uint8Array };
+
+/** One file read from a room's sandbox: its text, or an image's base64 bytes and MIME type. */
+export type SandboxRead =
+  | { kind: "text"; text: string; size: number }
+  | { kind: "image"; data: string; mimeType: string; size: number };
+
 /**
  * A clone and a VM for each room. A room's VM starts when its tools first need it or when its files or changes are
  * inspected, and stops after five idle minutes. Its clone stays until the room's sandbox is removed.
@@ -407,6 +427,60 @@ export class Sandboxes {
       });
       const stats = direct.length ? await this.stats(room, direct, signal) : new Map<string, FileStat>();
       return folderPath(listed, path, stats);
+    });
+  }
+
+  /**
+   * Reads one file from the room's sandbox, starting its VM if idle: text within MAX_TEXT_BYTES, or an image's bytes
+   * within MAX_IMAGE_BYTES base64-encoded. Only the canonical path the VM probe reports is read or downloaded.
+   */
+  async read(room: number, path: string, signal?: AbortSignal): Promise<SandboxRead> {
+    const { root, relative } = addressablePath(path);
+    const image = imageExtension(path);
+    return this.inspect(room, signal, async () => {
+      const output = frame();
+      const probed = probeOutput(
+        await this.run(room, probeScript(root, relative, output, image === undefined), signal),
+        output,
+      );
+      if (probed.kind === "missing") throw new Error(`No file at ${JSON.stringify(path)} in this sandbox.`);
+      if (probed.kind === "directory") throw new Error(`${JSON.stringify(path)} is a directory, not a file.`);
+      if (probed.kind === "link")
+        throw new Error(`${JSON.stringify(path)} is a symbolic link; read the target path instead.`);
+      if (probed.kind === "outside")
+        throw new Error(`${JSON.stringify(path)} resolves outside /work and the room's file area.`);
+      if (probed.kind === "large")
+        throw new Error(
+          `${JSON.stringify(path)} is ${probed.size} bytes; text files over ${MAX_TEXT_BYTES} bytes are too large to read.`,
+        );
+      if (image !== undefined) {
+        if (probed.size > MAX_IMAGE_BYTES)
+          throw new Error(
+            `${JSON.stringify(path)} is ${probed.size} bytes; images over ${MAX_IMAGE_BYTES} bytes are too large to read.`,
+          );
+        const hostFile = join(tmpdir(), `board-read-${randomUUID()}`);
+        try {
+          // Download to a non-existent path: the VM copy may refuse an existing destination.
+          await untilAborted(this.vm.download(this.name(room), probed.canonical, hostFile), signal);
+          await chmod(hostFile, 0o600).catch(() => {});
+          const bytes = await readFile(hostFile);
+          if (bytes.length > MAX_IMAGE_BYTES)
+            throw new Error(
+              `${JSON.stringify(path)} is ${bytes.length} bytes; images over ${MAX_IMAGE_BYTES} bytes are too large to read.`,
+            );
+          return {
+            kind: "image",
+            data: bytes.toString("base64"),
+            mimeType: image === "jpg" ? "image/jpeg" : `image/${image}`,
+            size: bytes.length,
+          };
+        } finally {
+          await rm(hostFile, { force: true });
+        }
+      }
+      const text = probed.text ?? "";
+      if (text.includes("\0")) throw new Error(`${JSON.stringify(path)} is binary, not supported.`);
+      return { kind: "text", text, size: probed.size };
     });
   }
 
@@ -549,6 +623,45 @@ export class Sandboxes {
       await this.repository.bundle(bundle, branch);
       return mergeBundle(this.vm, this.name(room), bundle, branch);
     });
+  }
+
+  /**
+   * Places files in the room's `/var/lib/board` area through unique 0600 host staging files and VM staging paths, and
+   * returns their final sandbox paths. Collisions get the first free `name-2.ext`; staging is removed either way.
+   */
+  async upload(room: number, files: readonly UploadFile[]): Promise<string[]> {
+    const name = this.name(room);
+    const id = randomUUID();
+    const staged: string[] = [];
+    const remote: string[] = [];
+    try {
+      await mkdir(this.directory, { recursive: true });
+      for (const [index, file] of files.entries()) {
+        const hostFile = join(this.directory, `room-${room}-upload-${id}-${index}`);
+        await writeFile(hostFile, file.data, { mode: 0o600, flag: "wx" });
+        staged.push(hostFile);
+        const vmFile = `/tmp/board-upload-${id}-${index}`;
+        remote.push(vmFile);
+        await this.vm.upload(name, hostFile, vmFile);
+      }
+      const output = frame();
+      const placements = files.map(({ filename }, index) => ({
+        staging: remote[index] ?? "",
+        filename,
+        ...splitFilename(filename),
+      }));
+      const placed = placeOutput(await this.run(room, placeScript(placements, output)), output);
+      if (placed.length !== files.length) throw new Error("Unexpected output from the room's sandbox.");
+      return placed;
+    } catch (error) {
+      if (remote.length) {
+        const paths = remote.map((path) => quote(path)).join(" ");
+        await this.vm.run(name, `rm -f -- ${paths}`).catch(() => {});
+      }
+      throw error;
+    } finally {
+      await Promise.all(staged.map((file) => rm(file, { force: true })));
+    }
   }
 
   /** Puts the room's branch on a repository branch, `to`, which defaults to the room's own branch name. */

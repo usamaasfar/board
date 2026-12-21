@@ -193,14 +193,15 @@ configured by `board.yaml`.
 
 When a room starts work, its sandbox comes up before its manager
 starts: for the first message and for a later message that wakes an
-idle room. Room creation and messaging stay asynchronous. If startup
-fails, no model request runs and no tool runs; the actual sandbox error
-is recorded once on the room and shown by `view` and `room_read`. The
-room stays open and readable, with no automatic retry or push
-notification: after fixing the cause and reloading, a normal message
-retries it. Messages waiting for startup keep their steer or follow-up
-mode, and stopping or closing the room withdraws them and cancels the
-startup.
+idle room. Room creation and messaging stay asynchronous, except a
+`room_send` with files: it waits for the upload and delivery, and a
+failed upload admits nothing. If startup fails, no model request runs
+and no tool runs; the actual sandbox error is recorded once on the
+room and shown by `view` and `room_read`. The room stays open and
+readable, with no automatic retry or push notification: after fixing
+the cause and reloading, a normal message retries it. Messages waiting
+for startup keep their steer or follow-up mode, and stopping or
+closing the room withdraws them and cancels the startup.
 
 Coding tools run in the VM. Models, MCP, pages, and credentials
 stay in the server.
@@ -227,7 +228,10 @@ never the Board's credentials.
 Reviewing a room's files or changes happens in its VM against the
 commit the room opened on, including committed and fresh uncommitted
 work. MCP `sandbox_diff` and explicit Files reads are fresh on-demand
-reads, starting the VM first if it was idle. There is no persistent
+reads, starting the VM first if it was idle. `room_send` can carry
+files into the room's `/var/lib/board` area outside `/work`, and
+`sandbox_read` reads one `/work` or `/var/lib/board` file as text or an
+image through the VM's canonical-path checks. There is no persistent
 or server-side diff cache. Ordinary room reads, transcripts, the
 overview, passive MCP reads and sidebar highlighting never start a VM
 or change Git state. Inspecting a closed room's retained sandbox may

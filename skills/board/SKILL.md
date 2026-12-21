@@ -35,7 +35,7 @@ room_create({
 
 An acknowledgement means the room received the assignment, not that the work succeeded. Tell the developer what's underway and continue useful work. Don't hold the conversation open in a polling loop.
 
-Board brings a room's sandbox up before its manager starts work; `room_create` and `room_send` return without waiting for the VM. If sandbox startup fails, no model request runs and nothing retries automatically. `view` and `room_read` show `sandbox failed` with the error. Tell the developer what failed, fix the configuration if asked, reload the Board, then send the room a normal message to retry. Messages sent while the sandbox is starting wait and are delivered once it's ready.
+Board brings a room's sandbox up before its manager starts work; `room_create` and `room_send` return without waiting for the VM. A `room_send` with `files` is the exception: it waits for the upload and delivery (see [Share files with a room](#share-files-with-a-room)). If sandbox startup fails, no model request runs and nothing retries automatically. `view` and `room_read` show `sandbox failed` with the error. Tell the developer what failed, fix the configuration if asked, reload the Board, then send the room a normal message to retry. Messages sent while the sandbox is starting wait and are delivered once it's ready.
 
 ## Read the result before deciding what to do
 
@@ -62,6 +62,12 @@ Passing `worker`, `page` or `limit` switches to history, newest first. Even `lim
 - **Resume after a stop or interruption:** `room_send` the manager to carry on. Stopped workers stay idle until the manager messages them again.
 
 Answer the manager yourself when the developer's intent already settles the question. Otherwise, bring the developer the choice, the trade-off, and your recommendation. Send the decision back to the room that needs it.
+
+## Share files with a room
+
+- **Send files with a message:** `room_send({ room: 3, message: "Here is the failing screenshot.", files: [{ filename: "shot.png", data: "<strict base64>" }] })`. Up to 8 files and 2 MiB decoded in all (2 MiB per file); filenames are bare, at most 128 bytes, with no `/`, `\`, control characters or leading dot; `data` is strict base64. Files land in the room's sandbox at `/var/lib/board/` (outside Git, never exported or imported; kept until the room expires), collisions rename to `name-2.ext`, and the message lists their sandbox paths. `files: []` is a plain text send.
+- **File sends wait:** the call returns only after upload and delivery. Any failure (validation, startup, placement) is a tool error and nothing is admitted, queued or recorded. If the room is stopped or closed while files are uploading, the send is not admitted (a closed room stays closed) and the error says nothing was sent. A cold file send can outlast the client's 30 s request timeout while still delivering: call `room_read` before resending.
+- **Read files back:** `sandbox_read({ room: 3, path: "/var/lib/board/shot.png" })` reads one file as text up to 1 MiB (NUL bytes refuse as binary) or an image content block for png/jpg/jpeg/gif/webp up to 2 MiB. Only absolute paths under `/work/` or `/var/lib/board/` are accepted. Missing files, directories, symlinks, paths resolving outside their root, and oversize files are clear errors. It uses the same VM lifecycle as `sandbox_diff`: idle sandboxes start, a closed room's retained sandbox wakes without reopening the room, closing or expired rooms refuse, and an expired sandbox is never recreated. Managers and workers can open the same `/var/lib/board/...` paths with their own file tools; the reply never gives you a host path.
 
 ## Keep commitments and knowledge distinct
 
