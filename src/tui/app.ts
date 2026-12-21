@@ -30,10 +30,10 @@ import { ListViewport } from "./list-viewport.ts";
 import { SPINNER_INTERVAL_MS } from "./style.ts";
 import { clamp, spread } from "./text.ts";
 import { theme } from "./theme.ts";
-import { type ChangeDetailState, changeDetail } from "./views/diff.ts";
+import { type ChangeDetailState, changeDetail, patchHeader } from "./views/diff.ts";
 import { pageDetail, pageList } from "./views/pages.ts";
 import { roomDetail, roomList, sessionDetail, sessionList } from "./views/rooms.ts";
-import { changesList, folderEntries, sandboxesList, sandboxFile, sandboxList } from "./views/sandbox.ts";
+import { changesHeader, changesList, folderEntries, sandboxesList, sandboxFile, sandboxList } from "./views/sandbox.ts";
 import {
   type Section,
   sandboxRooms,
@@ -235,7 +235,7 @@ function printableText(data: string): string | undefined {
 /**
  * The whole screen, view only. Owns what is selected and focused, turns keys into changes of both, and tells its
  * connection which detail the selection shows.
- * Design: two halves. The left one is the sidebar (40%) and the list (60%); the right one, the selection in full.
+ * Design: navigation drops first when space is tight; the focused pane remains readable.
  */
 export class App implements Component {
   private board: BoardView | undefined;
@@ -324,33 +324,80 @@ export class App implements Component {
       return [truncateToWidth(`Disconnected from ${this.target.name}. Reconnecting… (q to quit)`, width)];
     if (!board || !section) return [];
     if (this.help) return this.renderHelp(board, width);
-    // Each column's interior: the box takes 4 columns, each divider 3.
-    const left = Math.floor((width - 4) / 2);
-    const sidebarWidth = Math.max(0, Math.floor(left * 0.4) - 2);
-    const listWidth = Math.max(0, left - sidebarWidth - 3);
+    // Budget interiors, not screen-size categories. The navigation column goes first unless focused.
+    const sidebarMin = 24;
+    const listMin = 31;
+    const detailMin = 37;
+    const fitsListAndDetail = width >= listMin + detailMin + 7;
+    const changes = this.files?.changes;
+    const changesRoom = changes !== undefined ? this.sandboxRoom() : undefined;
+    const summary = changesRoom && this.changesSummaryFor(changesRoom);
+    const change = changesRoom && this.selectedChange();
+    const narrowPatch = this.focus === "detail" && !fitsListAndDetail ? change : undefined;
+    const [first, detail] =
+      changesRoom && changes !== undefined
+        ? this.changeColumns(changesRoom, changes, summary, change, Boolean(narrowPatch))
+        : this.columns(board, section);
+    if (!first) return [];
+    const viewport = this.files ? this.filesViewport : this.listViewport;
+    const panel = "render" in first ? { ...first, viewport } : first;
+
+    const sidebarWidth = Math.min(30, Math.max(sidebarMin, Math.floor(width / 4)));
+    const listWidth = Math.min(40, Math.max(listMin, Math.floor(width / 3)));
+    let showSidebar = false;
+    let showPanel = false;
+    let showDetail = false;
+    if (detail) {
+      if (width >= sidebarMin + listMin + detailMin + 10) {
+        showSidebar = showPanel = showDetail = true;
+      } else if (this.focus === "sidebar") {
+        showSidebar = true;
+        showPanel = width >= sidebarMin + detailMin + 7;
+      } else if (fitsListAndDetail) {
+        showPanel = showDetail = true;
+      } else if (this.focus === "detail") showDetail = true;
+      else showPanel = true;
+    } else if (width >= sidebarMin + detailMin + 7) {
+      showSidebar = showPanel = true;
+    } else if (this.focus === "sidebar") showSidebar = true;
+    else showPanel = true;
+
+    // Divide only the space left after every visible neighbor has its minimum.
+    const side =
+      showSidebar && (showPanel || showDetail)
+        ? Math.min(sidebarWidth, width - 7 - (showDetail && showPanel ? listMin + detailMin + 3 : detailMin))
+        : Math.max(0, width - 4);
+    const list =
+      showPanel && showDetail ? Math.min(listWidth, width - 7 - (showSidebar ? side + 3 : 0) - detailMin) : 0;
     const sidebar = sidebarColumn(
       board,
       sections(board),
       this.section,
       this.focus === "sidebar",
-      sidebarWidth,
+      side,
       this.sidebarViewport,
     );
-    // A room has no list: its conversation takes the list's place too.
-    const [first, detail] = this.columns(board, section);
-    if (!first) return [];
-    const viewport = this.files ? this.filesViewport : this.listViewport;
-    const panel = "render" in first ? { ...first, viewport } : first;
-    const frame = renderFrame(
-      detail ? [sidebar, { ...panel, width: listWidth }, detail] : [sidebar, panel],
-      width,
-      this.tui.terminal.rows - 1,
-      {
-        title: `${theme.strong(`${board.name.charAt(0).toUpperCase()}${board.name.slice(1)}`)} ${theme.dim("·")} ${theme.muted(tilde(board.cwd))}`,
-        dropFirst: this.focus !== "sidebar",
-        registerWheel: (x, y, width, rows, wheel) => this.wheelRegions.push({ x, y, width, rows, wheel }),
-      },
-    );
+    const columns: Column[] = [];
+    if (showSidebar) columns.push({ ...sidebar, width: side });
+    if (showPanel) columns.push({ ...panel, width: list });
+    if (showDetail && detail) columns.push(detail);
+
+    // Prose should not stretch indefinitely; Files and patches are deliberately unconstrained.
+    if (!this.files && (showDetail || (showPanel && !detail)) && columns.length) {
+      const last = columns[columns.length - 1];
+      if (last && "fill" in last) {
+        const fill = last.fill;
+        columns[columns.length - 1] = { ...last, fill: (w, rows, wheel) => fill(Math.min(w, 90), rows, wheel) };
+      }
+    }
+    const frame = renderFrame(columns, width, this.tui.terminal.rows - 1, {
+      title: `${theme.strong(`${board.name.charAt(0).toUpperCase()}${board.name.slice(1)}`)} ${theme.dim("·")} ${theme.muted(tilde(board.cwd))}`,
+      ...(changesRoom && {
+        header: (w) =>
+          changesHeader(changesRoom, summary, w, narrowPatch ? patchHeader(narrowPatch, w, true) : undefined),
+      }),
+      registerWheel: (x, y, width, rows, wheel) => this.wheelRegions.push({ x, y, width, rows, wheel }),
+    });
     const footer = this.prompt !== undefined ? this.promptLine(width) : ` ${this.keys(section, width)}`;
     return [...frame, footer].map((line) => truncateToWidth(line, width, ""));
   }
@@ -439,7 +486,7 @@ export class App implements Component {
 
   // ── columns ────────────────────────────────────────────────────────────────
 
-  /** The list and detail columns for the selected sidebar entry. */
+  /** The panels for the selected sidebar entry outside of Changes. */
   private columns(board: BoardView, section: Section): Column[] {
     const listFocused = this.focus === "list";
     const focused = this.focus === "detail";
@@ -458,7 +505,7 @@ export class App implements Component {
         // Design: the Rooms header shows all rooms on the right; opening one replaces the list with its conversation.
         const rooms = this.allRooms();
         const room = this.files ? this.sandboxRoom() : rooms[this.item];
-        if ((focused || this.focus === "workers" || this.files) && room)
+        if ((focused || this.focus === "workers" || this.files || this.sidebarShowsRoom(room)) && room)
           return this.roomColumns(room, followed, unavailable, focused);
         return [roomList(rooms, this.item, listFocused)];
       }
@@ -512,44 +559,14 @@ export class App implements Component {
 
   /**
    * A room as its manager's conversation with its Workers list, or as the session opened from that list; or its
-   * sandbox: a folder or file, or its changes beside the selected one's diff.
+   * sandbox folder or file.
    */
   private roomColumns(room: RoomView, followed: Followed | undefined, unavailable: boolean, focused: boolean) {
     if (this.files) {
-      const { open, dir, item, changes } = this.files;
+      const { open, dir, item } = this.files;
       const value = followed?.value;
       const error = followed?.error;
       const starting = this.starting(room, followed);
-      if (changes !== undefined) {
-        const diff = this.currentDiff(room.id);
-        const summary = this.changesSummaryFor(room);
-        const change = this.selectedChange();
-        const follow = this.connection.changesFollow();
-        const changesFollow = follow?.room === room.id ? follow : undefined;
-        const changesStarting = Boolean(changesFollow?.loading && !changesFollow.value && room.sandbox !== "running");
-        const placeholder = diff
-          ? "No changes"
-          : summary && summary.files === 0
-            ? "No changes"
-            : changesFollow?.error
-              ? changesFollow.error
-              : changesStarting
-                ? "Starting sandbox…"
-                : "Loading…";
-        const list = changesList(diff, summary, changes, this.focus === "files", placeholder);
-        if (!change) return [list];
-        return [
-          list,
-          changeDetail(
-            room,
-            change,
-            this.changeDetailState(room, change),
-            this.scroll,
-            focused,
-            this.files.full === true,
-          ),
-        ];
-      }
       const folder = value as SandboxPath | undefined;
       if (open) return [sandboxFile(room, open, folder, error, starting, this.scroll, focused)];
       return [sandboxList(room, dir, folder, error, starting, item, this.focus === "files", this.filesViewport)];
@@ -574,6 +591,36 @@ export class App implements Component {
         changes: this.changesSummaryFor(room),
       }),
     ];
+  }
+
+  /** Changes puts the list and its selected patch under one pinned frame header. */
+  private changeColumns(
+    room: RoomView,
+    selected: number,
+    summary: ChangesSummary | undefined,
+    change: FileChange | undefined,
+    patchInFrame: boolean,
+  ): Column[] {
+    const diff = this.currentDiff(room.id);
+    const follow = this.connection.changesFollow();
+    const state = follow?.room === room.id ? follow : undefined;
+    const starting = Boolean(state?.loading && !state.value && room.sandbox !== "running");
+    const placeholder =
+      diff || summary?.files === 0 ? "No changes" : (state?.error ?? (starting ? "Starting sandbox…" : "Loading…"));
+    const list = changesList(diff, selected, this.focus === "files", placeholder);
+    return change
+      ? [
+          list,
+          changeDetail(
+            change,
+            this.changeDetailState(room, change),
+            this.scroll,
+            this.focus === "detail",
+            this.files?.full === true,
+            patchInFrame,
+          ),
+        ]
+      : [list];
   }
 
   /** Only the keys that work where the focus is, keeping whole hints and always keeping Quit. */
@@ -607,16 +654,16 @@ export class App implements Component {
         if (change) add("→", "Read");
         if (change) add("e", this.files?.full ? "Collapse" : "Expand", 55);
       } else if (this.fileRows()[this.files?.item ?? 0]) add("→", "Open");
-      if (this.currentRoom()) add("d", changes ? "Files" : "Changes");
+      if (this.currentRoom()) add("d", changes ? "Files" : "Changes", 35);
       add("ctrl+r", "Refresh", 70);
       add("←", changes ? "Files" : this.files?.up.length ? "Up" : "Back");
-      if (this.currentRoom()) add("s", this.current()?.kind === "sandboxes" ? "List" : "Conversation");
+      if (this.currentRoom()) add("s", this.current()?.kind === "sandboxes" ? "List" : "Conversation", 45);
     } else {
       add("↑↓", "Scroll");
       if (this.hasSiblings()) add("[ ]", "Cycle", 45);
       if (this.roomWorkers().length && !this.opened && !this.files) add("tab", "Workers", 80);
-      if (this.currentRoom() && !this.files) add("s", "Sandbox");
-      if (this.currentRoom() && !this.files) add("d", "Changes");
+      if (this.currentRoom() && !this.files) add("s", "Sandbox", 35);
+      if (this.currentRoom() && !this.files) add("d", "Changes", 40);
       if (this.showsConversation()) add("a", "Activity", 60);
       if (this.showsConversation() && this.queuedCount() > 0)
         add("e", this.queueExpanded ? "Collapse queue" : "Expand queue", 55);
@@ -673,7 +720,7 @@ export class App implements Component {
     this.helpScroll = top;
     const title = `${theme.strong(`${board.name.charAt(0).toUpperCase()}${board.name.slice(1)}`)} ${theme.dim("·")} ${theme.muted("Help")}`;
     const column: Column = { width: 0, render: () => lines.slice(top, top + rows) };
-    const frame = renderFrame([column], width, this.tui.terminal.rows - 1, { title, dropFirst: false });
+    const frame = renderFrame([column], width, this.tui.terminal.rows - 1, { title });
     const scroll = `${theme.muted("↑↓")} ${theme.dim("Scroll")} ${theme.dim("·")} `;
     const close = `${theme.muted("? / esc")} ${theme.dim("Close")} ${theme.dim("·")} `;
     const shortClose = `${theme.muted("?")} ${theme.dim("Close")} ${theme.dim("·")} `;
@@ -1276,7 +1323,9 @@ export class App implements Component {
     } else if (this.focus === "files" && this.files)
       this.files.item = clamp(this.files.item + step, this.fileRows().length);
     else if (this.focus === "sidebar" && this.board) {
-      this.section = clamp(this.section + step, sections(this.board).length);
+      const section = clamp(this.section + step, sections(this.board).length);
+      if (section !== this.section) this.observed = undefined;
+      this.section = section;
       this.item = 0;
       this.worker = 0;
       this.opened = undefined;
@@ -1306,7 +1355,7 @@ export class App implements Component {
       const room = current?.kind === "room";
       if (room) this.observed = current.room.id;
       if (!room && current?.kind === "page" && this.pageJump) this.resetDetail();
-      this.focus = room ? "detail" : "list";
+      this.focus = room || this.sidebarShowsRoom(this.shownRoom()) ? "detail" : "list";
     } else if (this.focus === "files" && this.files?.changes !== undefined) {
       if (this.selectedChange()) this.focus = "detail";
     } else if (this.focus === "files") this.openFile();
@@ -1767,6 +1816,11 @@ export class App implements Component {
     files.changePath = count ? diff.files[files.changes]?.path : undefined;
   }
 
+  /** Sidebar focus does not close a conversation opened from the global Rooms list. */
+  private sidebarShowsRoom(room: RoomView | undefined): boolean {
+    return this.focus === "sidebar" && room !== undefined && this.observed === room.id;
+  }
+
   /** The room whose conversation, session, files or changes is actually on the right. */
   private rightRoom(): RoomView | undefined {
     const board = this.board;
@@ -1778,7 +1832,9 @@ export class App implements Component {
       case "room":
         return section.room;
       case "rooms":
-        return this.focus === "detail" || this.focus === "workers" ? this.allRooms()[this.item] : undefined;
+        return this.focus === "detail" || this.focus === "workers" || this.sidebarShowsRoom(this.allRooms()[this.item])
+          ? this.allRooms()[this.item]
+          : undefined;
       case "worker":
         return this.focus === "detail" ? this.workerSession()?.room : undefined;
       default:

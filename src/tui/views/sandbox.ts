@@ -1,4 +1,4 @@
-import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { RoomView } from "../../shared/overview.ts";
 import type { ChangesSummary, Diff, FileEntry, SandboxPath } from "../../shared/sandbox.ts";
 import { type Column, detailColumn, type Scroll } from "../frame.ts";
@@ -33,15 +33,29 @@ export const folderEntries = (value: SandboxPath | string | undefined): FileEntr
 
 const STATUS_COLORS: Record<string, (text: string) => string> = { A: theme.green, D: theme.red };
 
+/** The shared room identity and last successful aggregate, before the Changes list and patch. */
+export function changesHeader(
+  room: RoomView,
+  summary: ChangesSummary | undefined,
+  width: number,
+  patch?: string,
+): string[] {
+  const title = theme.strong(`#${room.id} ${room.title}`);
+  if (patch) return [truncateToWidth(title, width, "…"), patch];
+  const left = `${title} ${theme.dim("› changes")}`;
+  const right = summary ? diffSummary(summary) : "";
+  if (visibleWidth(left) + (right ? visibleWidth(right) + 2 : 0) <= width) return [spread(left, right, width)];
+  return [truncateToWidth(title, width, "…"), spread(theme.muted("Changes"), right, width)];
+}
+
 /**
- * The room's changes against the commit it opened on, under their total: one file a row, its path cut from the left
+ * The room's changes against the commit it opened on: one file a row, its path cut from the left
  * so its name shows.
  * Design: the sandbox opens on its files; `d` shows its changes like Tasks, this list in the middle and the selected
  * file's diff, with its counts, on the right.
  */
 export function changesList(
   diff: Diff | undefined,
-  summary: ChangesSummary | undefined,
   selected: number,
   focused: boolean,
   placeholder = "No changes",
@@ -60,7 +74,6 @@ export function changesList(
         visibleWidth(path) <= fits ? path : fits <= 0 ? "" : `…${path.slice(Math.max(0, path.length - (fits - 1)))}`;
       return spread(`${prefix}${theme.text(shown)}`, counts, width);
     },
-    { head: (width) => spread(theme.muted("Changes"), summary ? diffSummary(summary) : "", width) },
   );
 }
 
@@ -83,14 +96,14 @@ export function sandboxList(
     width: 0,
     fill: (width, height, registerWheel) => {
       const where = dir ? `sandbox › ${dir}` : "sandbox";
-      const head = [
-        spread(
-          `${theme.strong(`#${room.id} ${room.title}`)} ${theme.dim(`› ${where}`)}`,
-          room.sandbox === "none" ? "" : `${dot(room)} ${lifetime(room)}`,
-          width,
-        ),
-        "",
-      ];
+      const title = theme.strong(`#${room.id} ${room.title}`);
+      const breadcrumb = theme.dim(`› ${where}`);
+      const state = room.sandbox === "none" ? "" : `${dot(room)} ${lifetime(room)}`;
+      const left = `${title} ${breadcrumb}`;
+      const head =
+        visibleWidth(left) + (state ? 2 + visibleWidth(state) : 0) <= width
+          ? [spread(left, state, width), ""]
+          : [truncateToWidth(title, width, "…"), spread(breadcrumb, state, width), ""];
       const lines: string[] = [];
       let at = 0;
       entries.forEach((entry, i) => {

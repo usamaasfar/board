@@ -1,4 +1,4 @@
-import { Markdown, truncateToWidth } from "@earendil-works/pi-tui";
+import { Markdown, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { StatusKind, Task } from "../../shared/tasks.ts";
 import { type Column, detailColumn, type Scroll } from "../frame.ts";
 import { markdownTheme, statusGlyph, textStyles } from "../style.ts";
@@ -13,7 +13,13 @@ export function taskList(tasks: Task[], kind: StatusKind, selected: number, focu
     // Design: tasks don't belong to rooms, so the column shows the task's age and a task has no open-room action.
     // Tasks never show what the workers are doing; that lives in the room.
     const age = theme.dim(ago(task.updatedAt).padStart(3));
-    return spread(`${statusGlyph(kind)} ${theme.dim(task.id.padEnd(6))}${title}`, age, width);
+    const prefix = `${statusGlyph(kind)} ${theme.dim(task.id.padEnd(6))}`;
+    const readableTitle = Math.min(visibleWidth(title), 20);
+    return spread(
+      `${prefix}${title}`,
+      visibleWidth(prefix) + readableTitle + 2 + visibleWidth(age) <= width ? age : "",
+      width,
+    );
   });
 }
 

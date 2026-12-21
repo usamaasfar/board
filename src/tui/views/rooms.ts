@@ -81,18 +81,28 @@ function withQueue(lines: string[], queued: QueuedInput[] | undefined, width: nu
   return [...lines, ...(lines.length ? [""] : []), ...queue];
 }
 
-/** Keep the title identifiable and the session settings together as the header narrows. The cost is the last fact. */
-function transcriptHeader(title: string, session: SessionView | undefined, facts: string[], width: number): string {
-  const minTitle = Math.min(visibleWidth(title), 8);
-  let right = facts.join("   ");
-  for (let i = 1; right && visibleWidth(right) + 2 + minTitle > width; i++) right = facts.slice(i).join("   ");
+/** The title comes first; settings and facts are shown only when they don't take columns from it. */
+function transcriptHeader(
+  title: string,
+  session: SessionView | undefined,
+  facts: string[],
+  width: number,
+  sandbox = "",
+): string[] {
   const id = session?.model;
   const model = id?.slice(id.indexOf("/") + 1);
   const settings = [model, session?.thinking].filter(Boolean).join(" · ");
-  const titleRoom = width - (right ? visibleWidth(right) + 2 : 0) - visibleWidth(settings) - 3;
-  const left =
-    settings && titleRoom >= minTitle ? `${truncateToWidth(title, titleRoom, "…")} · ${theme.muted(settings)}` : title;
-  return spread(left, right, width);
+  const fits = (left: string, right: string) => visibleWidth(left) + (right ? 2 + visibleWidth(right) : 0) <= width;
+  const separateSandbox = Boolean(sandbox && !fits(title, sandbox));
+  const right = [separateSandbox ? "" : sandbox];
+  const left = settings ? `${title} · ${theme.muted(settings)}` : title;
+  const withSettings = fits(left, right[0] ?? "") ? left : title;
+  for (const fact of facts) {
+    if (!fits(separateSandbox ? sandbox : withSettings, [...right, fact].filter(Boolean).join("   "))) break;
+    right.push(fact);
+  }
+  const extra = right.filter(Boolean).join("   ");
+  return separateSandbox ? [withSettings, spread(sandbox, extra, width)] : [spread(withSettings, extra, width)];
 }
 
 /** Dollars, or a dash when unknown: nothing ran yet, or its model has no prices. */
@@ -195,11 +205,12 @@ export function roomDetail({
     const liveActivity = items?.some((item) => "steps" in item && item.live);
     return {
       head: [
-        transcriptHeader(
+        ...transcriptHeader(
           theme.strong(`#${room.id} ${room.title}`),
           room.sessions[0],
-          roomStatus(room, room.sessions[0], changes),
+          roomFacts(room),
           width,
+          sandboxStatus(room, changes),
         ),
         "",
       ],
@@ -213,6 +224,7 @@ export function roomDetail({
           ...(unavailable ? ["", theme.dim("Room disconnected. Reselect it to retry.")] : []),
         ];
       },
+      anchorLine: transcriptAnchorLine,
       foot: (rows) => ({
         lines: workerList(room.sessions.slice(1), selected, width, rows, workers),
         wheel: workers.wheel,
@@ -295,7 +307,7 @@ export function sessionDetail(
     const state = session.working ? `${spinner()} ${theme.muted("working")}` : theme.dim("idle");
     return {
       head: [
-        transcriptHeader(
+        ...transcriptHeader(
           `${theme.strong(`#${room.id}`)} ${theme.dim("›")} ${theme.strong(`${session.key}-${session.worker}`)}`,
           session,
           [state, theme.muted(contextUse(session)), theme.muted(dollars(session.cost))],
@@ -310,20 +322,21 @@ export function sessionDetail(
           ...(unavailable ? ["", theme.dim("Session disconnected. Reselect it to retry.")] : []),
         ];
       },
+      anchorLine: transcriptAnchorLine,
     };
   });
 }
 
-/**
- * The room's sandbox and last known change count, Git work under way, how full its manager's context is, and what the
- * room has cost.
- */
-function roomStatus(room: RoomView, manager: SessionView | undefined, changes?: ChangesSummary): string[] {
-  // Design: the sandbox is a dot in the room header: blinking amber starting, red failed, green running, gray idle; its
-  // state needs no word. Its live change count sits beside it and is silently replaced when a fresh snapshot arrives.
+/** Design: the sandbox dot shows its state; the last known count sits beside it. */
+function sandboxStatus(room: RoomView, changes?: ChangesSummary): string {
   const count = changes ? ` ${theme.dim("·")} ${diffSummary(changes)}` : "";
+  return `${sandboxDot(room.sandbox)} ${theme.muted("Sandbox")}${count}`;
+}
+
+/** Git work under way, the manager's context, and what the room has cost. */
+function roomFacts(room: RoomView): string[] {
+  const manager = room.sessions[0];
   return [
-    `${sandboxDot(room.sandbox)} ${theme.muted("Sandbox")}${count}`,
     ...room.operations.map((operation) => `${spinner()} ${theme.muted(operation)}`),
     ...(manager && !room.closedAt ? [theme.muted(contextUse(manager))] : []),
     theme.muted(dollars(room.cost)),
@@ -395,6 +408,11 @@ function conversation(
     prev = item;
   }
   return lines;
+}
+
+/** The user-message bar repeats on each wrapped line; date rules stretch with the column. */
+function transcriptAnchorLine(line: string): string {
+  return line.replace(/^┃ /, "").replace(/^─+(.*?)─+$/, "$1");
 }
 
 function dayDivider(time: number, width: number): string {

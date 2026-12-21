@@ -23,27 +23,20 @@ export type Column =
 export interface FrameOptions {
   /** Laid over the top border, at its start. */
   title: string;
-  /** Whether the first column may be dropped before the others on a narrow screen. */
-  dropFirst: boolean;
+  /** Lines pinned across the full box above every visible pane. */
+  header?: (width: number) => string[];
   /** Receives the actual rendered interior rectangles, in screen coordinates. */
   registerWheel?: (x: number, y: number, width: number, rows: number, wheel: (step: number) => void) => void;
 }
 
-/**
- * The narrowest the last column gets before a column is dropped.
- * Design: on narrow screens the sidebar goes first (unless it has focus), so the list and detail stay together.
- */
-const MIN_LAST = 30;
-
-/**
- * Columns side by side in one rounded box, with thin dividers between them. The title sits in the top border. Columns that don't fit are dropped: the first one when allowed, then from the right.
- */
-export function renderFrame(all: Column[], width: number, height: number, options: FrameOptions): string[] {
-  if (width < 4) return [];
-  const columns = fitting(all, width, options.dropFirst);
+/** Columns side by side in one rounded box, with thin dividers and a title on the top border. */
+export function renderFrame(columns: Column[], width: number, height: number, options: FrameOptions): string[] {
+  if (width < 4 || !columns.length) return [];
   const fixed = sum(columns.slice(0, -1).map((column) => column.width + 3));
   const widths = columns.map((column, i) => (i === columns.length - 1 ? width - 4 - fixed : column.width));
-  const rows = Math.max(0, height - 2);
+  const header = options.header?.(width - 4).slice(0, Math.max(0, height - 3)) ?? [];
+  const headerRows = header.length ? header.length + 1 : 0;
+  const rows = Math.max(0, height - 2 - headerRows);
   let x = 1;
   const cells = columns.map((column, i) => {
     const columnWidth = Math.max(0, widths[i] ?? 0);
@@ -52,7 +45,7 @@ export function renderFrame(all: Column[], width: number, height: number, option
     return visibleLines(column, columnWidth, rows, (start, count, wheel) => {
       const top = Math.max(0, start);
       const bottom = Math.min(rows, start + count);
-      if (bottom > top) options.registerWheel?.(left, top + 1, columnWidth + 2, bottom - top, wheel);
+      if (bottom > top) options.registerWheel?.(left, top + 1 + headerRows, columnWidth + 2, bottom - top, wheel);
     });
   });
 
@@ -72,16 +65,14 @@ export function renderFrame(all: Column[], width: number, height: number, option
     };
     return inside.map((cell, i) => border(i) + cell).join("") + border(inside.length);
   });
-  return [overlay(`╭${rule("┬")}╮`, ` ${options.title} `), ...body, theme.line(`╰${rule("┴")}╯`)];
-}
-
-/** Each column takes its width and a divider; the box adds a border on each side. */
-function fitting(all: Column[], width: number, dropFirst: boolean): Column[] {
-  const need = (columns: Column[]) => sum(columns.slice(0, -1).map((column) => column.width + 3)) + 4 + MIN_LAST;
-  let columns = all;
-  if (dropFirst && need(columns) > width) columns = columns.slice(1);
-  while (columns.length > 1 && need(columns) > width) columns = columns.slice(0, -1);
-  return columns;
+  const top = header.length ? `╭${"─".repeat(width - 2)}╮` : `╭${rule("┬")}╮`;
+  const pinned = header.length
+    ? [
+        ...header.map((line) => `${theme.line("│")} ${truncateToWidth(line, width - 4, "…", true)} ${theme.line("│")}`),
+        theme.line(`├${rule("┬")}┤`),
+      ]
+    : [];
+  return [overlay(top, ` ${options.title} `), ...pinned, ...body, theme.line(`╰${rule("┴")}╯`)];
 }
 
 function visibleLines(column: Column, width: number, rows: number, registerWheel: RegisterWheel) {
@@ -124,12 +115,16 @@ export function scrollBy(scroll: Scroll, step: number): void {
   const from = scroll.offset === "end" ? scroll.max : Math.min(scroll.offset, scroll.max);
   const to = Math.max(0, Math.min(scroll.max, from + step));
   scroll.offset = scroll.follows && to === scroll.max ? "end" : to;
+  const cached = reflow.get(scroll);
+  if (cached) cached.anchor = undefined;
 }
 
 /** What a detail column shows: `head` stays at the top, `foot` on the bottom edge, and `body` scrolls between. */
 export interface Detail {
   head: string[];
   body: (width: number) => string[];
+  /** Remove width-dependent decoration from a plain body line when anchoring reflow. */
+  anchorLine?: (line: string) => string;
   foot?: string[] | ((rows: number) => { lines: string[]; wheel: (step: number) => void });
 }
 
@@ -140,15 +135,39 @@ export function detailColumn(scroll: Scroll, focused: boolean, detail: (width: n
     fill: (width, rows, registerWheel) => {
       const shown = detail(width);
       if (!shown) return [];
-      const { head, body, foot } = shown;
+      const { head, body, foot, anchorLine } = shown;
       const pane = typeof foot === "function" ? foot(rows - head.length) : undefined;
       const footer = pane?.lines ?? (Array.isArray(foot) ? foot : []);
       const footStart = rows - footer.length;
       if (pane) registerWheel(footStart, footer.length, pane.wheel);
       registerWheel(0, pane ? footStart : rows, (step) => scrollBy(scroll, step));
-      return [...head, ...scrollArea(body, width, footStart - head.length, scroll, focused), ...footer];
+      return [...head, ...scrollArea(body, width, footStart - head.length, scroll, focused, anchorLine), ...footer];
     },
   };
+}
+
+// Retain the text position rather than a wrapped line number across width changes.
+// Weak keys keep this rendering-only cache out of navigation history and snapshots.
+const reflow = new WeakMap<Scroll, { width: number; lines: string[]; anchor?: number }>();
+
+function anchorReflow(scroll: Scroll, width: number, lines: string[], normalize?: (line: string) => string): void {
+  const previous = reflow.get(scroll);
+  let anchor = previous?.anchor;
+  if (previous && previous.width !== width && scroll.offset !== "end") {
+    const size = (line: string) => {
+      const plain = stripAnsi(line);
+      return (normalize ? normalize(plain) : plain).replace(/\s/g, "").length;
+    };
+    anchor ??= previous.lines.slice(0, scroll.offset).reduce((n, line) => n + size(line), 0);
+    let count = 0;
+    let index = 0;
+    while (anchor > 0 && index < lines.length - 1 && count + size(lines[index] ?? "") <= anchor) {
+      count += size(lines[index] ?? "");
+      index++;
+    }
+    scroll.offset = index;
+  }
+  reflow.set(scroll, { width, lines, anchor: scroll.offset === "end" ? undefined : anchor });
 }
 
 /**
@@ -161,6 +180,7 @@ function scrollArea(
   rows: number,
   scroll: Scroll,
   focused: boolean,
+  normalize?: (line: string) => string,
 ): string[] {
   if (rows <= 0) {
     scroll.max = 0;
@@ -168,6 +188,7 @@ function scrollArea(
   }
   const all = render(width);
   if (all.length <= rows) {
+    anchorReflow(scroll, width, all, normalize);
     scroll.max = 0;
     return [...all, ...Array<string>(rows - all.length).fill("")];
   }
@@ -177,6 +198,7 @@ function scrollArea(
     return all.slice(0, rows);
   }
   const lines = render(width - 2);
+  anchorReflow(scroll, width - 2, lines, normalize);
   const max = Math.max(0, lines.length - rows);
   scroll.max = max;
   const start = scroll.offset === "end" ? max : Math.min(scroll.offset, max);

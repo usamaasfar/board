@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import type { RoomView, SessionView } from "../../shared/overview.ts";
 import { MessageEntry, type QueuedInput, type Transcript } from "../../shared/transcript.ts";
-import { type Column, scrollEnd } from "../frame.ts";
+import { type Column, scrollBy, scrollEnd } from "../frame.ts";
 import { ListViewport } from "../list-viewport.ts";
 import { theme } from "../theme.ts";
 import { roomDetail, sessionDetail } from "./rooms.ts";
@@ -150,6 +150,46 @@ describe("queued messages in the TUI", () => {
       expect(queueJoined).not.toContain("+1 more");
       expect(queueJoined).not.toContain("…");
       for (const line of raw) expect(visibleWidth(line), `${name} wraps within width`).toBeLessThanOrEqual(width);
+    }
+  });
+});
+
+describe("transcript reflow", () => {
+  test("keeps scrolled room and session messages through repeated resizes", () => {
+    for (const from of ["coding agent", "manager"]) {
+      const base = fakeTranscript([]);
+      const transcript = { ...base, view: { ...base.view, entries: [] } };
+      transcript.earlier = Array.from({ length: 75 }, (_, i) => ({
+        from,
+        at: now - (i < 40 ? 86_400_000 : 0) + i * 100,
+        text: `NOTE-${String(i + 1).padStart(3, "0")} ${"The workspace is permanent. Conversations are temporary. Board keeps lasting knowledge on pages. ".repeat(i % 3 === 1 ? 3 : 2)}`,
+      }));
+      const scroll = scrollEnd();
+      const column =
+        from === "manager"
+          ? sessionDetail(room, manager, transcript, false, scroll, true, false, false)
+          : roomDetail({
+              room,
+              transcript,
+              workers: new ListViewport(),
+              unavailable: false,
+              scroll,
+              focused: true,
+              expanded: false,
+              queueExpanded: false,
+            });
+      const draw = (width: number) => render(column, width, 20).text.join("\n");
+      const note = (screen: string) => Number(screen.match(/NOTE-(\d+)/)?.[1]);
+      draw(86);
+      scrollBy(scroll, -22);
+      const wide = note(draw(86));
+      expect(wide).toBeGreaterThan(0);
+      const narrow = note(draw(46));
+      expect(narrow).toBe(wide);
+      for (let i = 0; i < 5; i++) {
+        expect(note(draw(86))).toBe(wide);
+        expect(note(draw(46))).toBe(narrow);
+      }
     }
   });
 });
