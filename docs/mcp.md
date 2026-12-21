@@ -12,19 +12,19 @@ The signatures below show fields of **one JSON object**. A question mark marks a
 
 Room ids are numbers: `3` for `#3`. Titles are at most 80 characters.
 
-| Tool                                      | Result                                                                                                                                         |
-| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `room_create(message, title?)`            | Opens a room and briefs its manager. The title defaults to the message's first line; the sandbox starts first.                                 |
-| `room_read(room, worker?, page?, limit?)` | The room now, its sandbox, starting commit, current queue, and the manager's latest final answer. See below for history.                       |
-| `room_send(room, message, followUp?)`     | Steers the manager's run, or starts one (waiting for the sandbox first). Reopens a closed room. `followUp: true` waits for the current answer. |
-| `room_rename(room, title)`                | Changes the title. Its identity, history and branch stay.                                                                                      |
-| `room_stop(room)`                         | Stops the manager's run and all its workers. The room stays open.                                                                              |
-| `room_close(room)`                        | Stops the room's work and its VM. Writes nothing to your repository. It stays readable.                                                        |
-| `room_reopen(room)`                       | Reopens a closed room without sending anything.                                                                                                |
+| Tool                                          | Result                                                                                                                                                                                                                                              |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `room_create(message, title?)`                | Opens a room and briefs its manager. The title defaults to the message's first line; the sandbox starts first.                                                                                                                                      |
+| `room_read(room, worker?, page?, limit?)`     | The room now, its sandbox, starting commit, current queue, and the manager's latest final answer. See below for history.                                                                                                                            |
+| `room_send(room, message, followUp?, files?)` | Steers the manager's run, or starts one (waiting for the sandbox first). Reopens a closed room. `followUp: true` waits for the current answer. With `files`, places them in `/var/lib/board` and waits for delivery; see [Room files](#room-files). |
+| `room_rename(room, title)`                    | Changes the title. Its identity, history and branch stay.                                                                                                                                                                                           |
+| `room_stop(room)`                             | Stops the manager's run and all its workers. The room stays open.                                                                                                                                                                                   |
+| `room_close(room)`                            | Stops the room's work and its VM. Writes nothing to your repository. It stays readable.                                                                                                                                                             |
+| `room_reopen(room)`                           | Reopens a closed room without sending anything.                                                                                                                                                                                                     |
 
 A new room starts from the current commit of the local default branch, whatever is checked out: the branch `origin/HEAD` names, or else `main`, then `master`. Board doesn't fetch. Use `sandbox_import` to bring in another branch.
 
-Creating and sending return once the room has the message, not when the sandbox is ready or the manager answers. When a room starts work, its sandbox comes up first; the manager starts only once it's ready. If startup fails, no model request runs: the room stays open and readable, `view` and `room_read` show `sandbox failed` with the error, and nothing retries automatically. Fix the cause, reload the Board's configuration, and send a normal message to try again. Messages sent while the sandbox is starting are kept and delivered once it's ready, in order.
+Creating and sending return once the room has the message, not when the sandbox is ready or the manager answers. Sending with `files` is the exception: it waits for the upload and delivery; see [Room files](#room-files). When a room starts work, its sandbox comes up first; the manager starts only once it's ready. If startup fails, no model request runs: the room stays open and readable, `view` and `room_read` show `sandbox failed` with the error, and nothing retries automatically. Fix the cause, reload the Board's configuration, and send a normal message to try again. Messages sent while the sandbox is starting are kept and delivered once it's ready, in order.
 
 A closed room can be reopened for 32 days after its last close. After that its sandbox is removed and it can't open again; its history stays readable.
 
@@ -69,14 +69,40 @@ Paths are lowercase segments joined by `/`: `design/product`. Everyone reads pag
 
 ## Sandbox
 
-| Tool                            | Result                                                                                                                                  |
-| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `sandbox_diff(room, path?)`     | The room's current changes against its base, read from its VM: a summary, or with `path` that file's full patch. Starts the VM if idle. |
-| `sandbox_export(room, branch?)` | Commits the room's pending work and puts it on a local branch, the room's own by default. Only a fast-forward.                          |
-| `sandbox_import(room, branch)`  | Merges a local branch into the room.                                                                                                    |
+| Tool                            | Result                                                                                                                                                             |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `sandbox_diff(room, path?)`     | The room's current changes against its base, read from its VM: a summary, or with `path` that file's full patch. Starts the VM if idle.                            |
+| `sandbox_read(room, path)`      | One file of the room's sandbox as text or image content; absolute paths under `/work/` or `/var/lib/board/`. Starts the VM if idle. See [Room files](#room-files). |
+| `sandbox_export(room, branch?)` | Commits the room's pending work and puts it on a local branch, the room's own by default. Only a fast-forward.                                                     |
+| `sandbox_import(room, branch)`  | Merges a local branch into the room.                                                                                                                               |
 
 `sandbox_diff` starts the room's VM if it is idle and waits until it's ready, then reads fresh changes from the pinned base through the VM, including committed and uncommitted work and new files. Every call is fresh: nothing is cached or refreshed in the background. A successful empty result says `No changes.`; a path not in the changes says so; startup or read failures return the error. Ordinary `view` and `room_read` calls never start the VM. Inspecting a closed room's retained sandbox wakes its VM without reopening the room; an expired room's sandbox is never recreated.
 
 Export and import run as durable transfers. The tool returns once the transfer is queued; the room's history reports how it went, and the manager is told. Neither fetches nor pushes. Stopping a room doesn't cancel a transfer.
+
+## Room files
+
+A room's sandbox has a room-owned file area at `/var/lib/board/`, outside the checkout at `/work/`. It isn't part of Git: diffs, `sandbox_export`, `sandbox_import` and the changes watcher never see it. It survives the VM stopping and starting idle, and is removed with the sandbox when the room expires.
+
+`room_send({ room, message, followUp?, files? })` carries files with a message. Each file is `{ filename, data }`: `filename` is one bare name of at most 128 bytes, with no `/`, `\`, NUL, control characters or leading dot; `data` is strict base64. A send carries at most 8 files and at most 2 MiB decoded in all (2 MiB per file). `files: []` is the same as a plain send. With files, the call waits for delivery instead of returning at admission:
+
+1. It refuses an expired room, a closing room, or a closed room with no sandbox (reopen it or send a plain message first). A closed room with a retained sandbox wakes its VM without reopening it.
+2. It starts the VM if idle, places the files in `/var/lib/board/`, and renames collisions to the first free `name-2.ext`, `name-3.ext`, ... It refuses when the area already holds 256 MiB.
+3. It sends the message through the normal room send path, with a block appended:
+
+   ```text
+   Files (sandbox paths):
+   - /var/lib/board/screenshot.png (123 KB)
+   ```
+
+The result is `Sent to #3. Files: /var/lib/board/screenshot.png, /var/lib/board/notes-2.md` with the final paths. Any failure is a tool error and nothing is admitted, queued or recorded; files already placed without a message are inert until the room expires. If the room is stopped or closed while files are uploading, the send is not admitted, nothing starts, a closed room stays closed, and the tool errors saying nothing was sent. An explicit new send afterwards behaves normally.
+
+The MCP HTTP handler caps the whole JSON request body at 4 MiB, and base64 adds about a third. The 2 MiB decoded cap is deliberately conservative under that limit; the tool doesn't change it. Measured with the real client transport: 3,000,000 decoded bytes passed with a matching SHA-256; exactly 3 MiB decoded (3,145,728 bytes) made a 4,194,462-byte request and got HTTP 413 before `room_send` ran. Larger requests still fail at the transport, delivering nothing.
+
+The coding-agent client's default per-request timeout (30 s in pi-mcp) can fire while a cold file send is still uploading and delivering. After a timeout, check `room_read` before resending: a blind retry sends a second message.
+
+`sandbox_read({ room, path })` reads one file from the room's sandbox, as text or an MCP image content block. `path` must be absolute, under `/work/` or `/var/lib/board/`, with no NUL or control characters; relative paths and other absolute paths are refused. It uses the same explicit VM lifecycle as `sandbox_diff`: an idle sandbox starts, a closed room's retained sandbox may wake without reopening the room, and a closing, expired or removed sandbox is refused and never recreated. Reads never touch Git, tasks or conversations.
+
+The VM resolves the path canonically and refuses missing files, directories, symbolic links, and paths resolving outside their root. Text files (any extension other than the image ones) up to 1 MiB return their text; a NUL byte is `binary, not supported`; larger files error with their size. `png`, `jpg`, `jpeg`, `gif` and `webp` (case-insensitive) up to 2 MiB raw return an image content block with `image/<ext>`, base64-encoded (`jpg` maps to `image/jpeg`); larger images error with their size. The reply never carries a host path: the canonical path is in the VM, and an image's bytes come to the host only through a unique 0600 temp file deleted immediately.
 
 [Sandboxes guide](guides/2-sandboxes.md) · [Board skill](../skills/board/SKILL.md)

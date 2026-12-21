@@ -2,10 +2,39 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
 import type { Board } from "../board/board.ts";
 import type { Said } from "../board/rooms/history.ts";
+import { hasControl, MAX_SEND_BYTES, MAX_SEND_FILES } from "../board/sandbox/files.ts";
 import { roomLine } from "./format.ts";
 import type { Answer } from "./server.ts";
 
 const room = z.number().int().positive().describe("The room's number: 3 for #3.");
+
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
+/** Validates and decodes a `room_send` files list: bare names, strict base64, and the send's size and count caps. */
+function decodeFiles(files: readonly { filename: string; data: string }[]) {
+  if (files.length > MAX_SEND_FILES) throw new Error(`At most ${MAX_SEND_FILES} files can be sent at once.`);
+  let total = 0;
+  return files.map(({ filename, data }) => {
+    if (!filename) throw new Error("A file needs a name.");
+    if (Buffer.byteLength(filename, "utf8") > 128)
+      throw new Error(`File name ${JSON.stringify(filename)} is longer than 128 bytes.`);
+    if (filename.includes("/") || filename.includes("\\") || hasControl(filename))
+      throw new Error(
+        `File name ${JSON.stringify(filename)} must be a bare name without /, \\, NUL or control characters.`,
+      );
+    if (filename.startsWith(".")) throw new Error(`File name ${JSON.stringify(filename)} must not start with a dot.`);
+    if (!BASE64.test(data)) throw new Error(`File ${JSON.stringify(filename)} data is not strict base64.`);
+    const bytes = new Uint8Array(Buffer.from(data, "base64"));
+    if (bytes.length > MAX_SEND_BYTES)
+      throw new Error(
+        `File ${JSON.stringify(filename)} is ${bytes.length} bytes; files are limited to ${MAX_SEND_BYTES} bytes.`,
+      );
+    total += bytes.length;
+    if (total > MAX_SEND_BYTES)
+      throw new Error(`The files total ${total} bytes; one send is limited to ${MAX_SEND_BYTES} bytes.`);
+    return { filename, data: bytes };
+  });
+}
 
 const transcript = ({ from, text }: Said) => `${from === "manager" ? "manager" : "input"}: ${text}`;
 
@@ -78,17 +107,44 @@ export function roomTools(server: McpServer, answer: Answer) {
         return `${baseLine}${queue ? `\n${queue}` : ""}\n\n${latestAnswer ?? "No answer yet."}`;
       }),
   );
+  /*
+   * The MCP HTTP handler caps the whole JSON body at 4 MiB, and base64 inflates bytes by about 4/3; the message,
+   * filenames and JSON envelope need headroom. Hence the deliberately conservative 2 MiB decoded cap below, under that
+   * transport limit, which the tool does not change. Measured figures are in docs/mcp.md: 3,000,000 decoded bytes
+   * passed; exactly 3 MiB decoded got HTTP 413 before room_send ran.
+   */
   server.registerTool(
     "room_send",
     {
       description:
-        "Message a room's manager. It steers a run in progress, or starts one, and reopens a closed room. A message that starts work waits for the sandbox to come up first. With followUp, it waits for the current answer first.",
-      inputSchema: z.object({ room, message: z.string().min(1), followUp: z.boolean().optional() }),
+        "Message a room's manager. It steers a run in progress, or starts one, and reopens a closed room. A message that starts work waits for the sandbox to come up first. With followUp, it waits for the current answer first. With files, waits for the upload to /var/lib/board in the room's sandbox before admitting the message, and lists the sandbox paths.",
+      inputSchema: z.object({
+        room,
+        message: z.string().min(1),
+        followUp: z.boolean().optional(),
+        files: z
+          .array(
+            z.object({
+              filename: z
+                .string()
+                .describe("A bare file name of at most 128 bytes, without /, \\, control characters or a leading dot."),
+              data: z.string().describe("The file's bytes as strict base64."),
+            }),
+          )
+          .optional()
+          .describe(
+            "Files for the room's sandbox /var/lib/board area: at most 8, 2 MiB decoded in all. The call waits for the upload, not a reply.",
+          ),
+      }),
     },
-    ({ room: id, message, followUp }) =>
+    ({ room: id, message, followUp, files }) =>
       answer(async ({ rooms }) => {
-        await rooms.send(id, message, { followUp });
-        return `Sent to #${id}.`;
+        if (!files?.length) {
+          await rooms.send(id, message, { followUp });
+          return `Sent to #${id}.`;
+        }
+        const placed = await rooms.send(id, message, { followUp, files: decodeFiles(files) });
+        return `Sent to #${id}. Files: ${placed.join(", ")}`;
       }),
   );
   server.registerTool(

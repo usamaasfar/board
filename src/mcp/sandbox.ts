@@ -26,6 +26,23 @@ export function sandboxTools(server: McpServer, answer: Answer) {
       }),
   );
   server.registerTool(
+    "sandbox_read",
+    {
+      description:
+        "Read one file from the room's sandbox as text or an image, starting its VM if idle. Absolute paths only, under /work/ or the room's file area /var/lib/board/. Text up to 1 MiB; images (png, jpg, jpeg, gif, webp) up to 2 MiB.",
+      inputSchema: z.object({
+        room,
+        path: z.string().min(1).describe("An absolute sandbox path under /work/ or /var/lib/board/."),
+      }),
+    },
+    ({ room: id, path }) =>
+      answer(async ({ rooms }) => {
+        const read = await rooms.readFile(id, path);
+        if (read.kind === "image") return { content: [{ type: "image", data: read.data, mimeType: read.mimeType }] };
+        return read.text;
+      }),
+  );
+  server.registerTool(
     "sandbox_import",
     {
       description:

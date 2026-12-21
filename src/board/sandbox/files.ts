@@ -7,8 +7,30 @@ import type { Diff, FileChange, FileEntry, SandboxPath } from "../../shared/sand
  * index; the scripts use a throwaway copy to include untracked files as intended additions without changing it.
  */
 
-/** Larger files are listed but not read. */
-const MAX_TEXT_BYTES = 1024 * 1024;
+/** Larger text files are listed but not read. */
+export const MAX_TEXT_BYTES = 1024 * 1024;
+
+/** Largest image `sandbox_read` returns, and largest file a room send may carry. */
+export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+export const MAX_SEND_BYTES = 2 * 1024 * 1024;
+export const MAX_SEND_FILES = 8;
+
+/** The room-owned directory inside the room's VM, outside the checkout at `/work`. */
+const FILE_AREA = "/var/lib/board";
+
+/** The file area refuses more placements once it already holds this many MiB. */
+const FILE_AREA_LIMIT_MB = 256;
+
+const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
+
+/** A path's image extension when it names one of the supported image types, lowercase. */
+export function imageExtension(path: string): string | undefined {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return undefined;
+  const extension = name.slice(dot + 1).toLowerCase();
+  return IMAGE_EXTENSIONS.has(extension) ? extension : undefined;
+}
 
 /** Markers around a script's output, so trimming its output can't drop content. */
 export type Frame = { begin: string; end: string; separator: string };
@@ -20,7 +42,7 @@ export const frame = (): Frame => ({
 });
 
 /** A value as one shell word. */
-const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+export const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
 /** The output between the frame's markers. */
 function framed(output: string, { begin, end }: Frame): string {
@@ -36,6 +58,160 @@ export function inspectablePath(path: string): boolean {
     path === "" ||
     (!path.includes("\0") && path.split("/").every((part) => part !== "" && part !== "." && part !== ".."))
   );
+}
+
+/** A path `room_send` or `sandbox_read` may address: absolute, under one of the two allowed roots. */
+export type FileAddress = { root: typeof FILE_AREA | "/work"; relative: string };
+
+const CONTROL_CHAR = (char: string) => {
+  const code = char.charCodeAt(0);
+  return code < 0x20 || (code >= 0x7f && code <= 0x9f);
+};
+
+/** Whether a value contains a NUL or other control character. */
+export const hasControl = (value: string): boolean => [...value].some(CONTROL_CHAR);
+
+/** Absolute paths under `/work/` or the room's file area only; control characters and dot segments are refused. */
+export function addressablePath(path: string): FileAddress {
+  if (hasControl(path)) throw new Error(`Path ${JSON.stringify(path)} contains a control character.`);
+  const root = path.startsWith(`${FILE_AREA}/`) ? FILE_AREA : path.startsWith("/work/") ? "/work" : undefined;
+  if (!root) throw new Error(`Path ${JSON.stringify(path)} must be absolute under /work/ or ${FILE_AREA}/.`);
+  const relative = path.slice(root.length + 1);
+  if (!relative || relative.split("/").some((part) => part === "" || part === "." || part === ".."))
+    throw new Error(`Path ${JSON.stringify(path)} must name a file under /work/ or ${FILE_AREA}/.`);
+  return { root, relative };
+}
+
+/**
+ * One file's in-VM probe: its kind, size and canonical path, resolving the containing directory and refusing anything
+ * whose canonical path leaves the root. With `readText`, a regular file within MAX_TEXT_BYTES also carries its text.
+ */
+export const probeScript = (root: string, relative: string, output: Frame, readText: boolean): string => `set -e
+set -- ${quote(root)} ${quote(relative)} ${quote(output.begin)} ${quote(output.separator)} ${quote(output.end)}
+printf '%s' "$3"
+if ! cd -- "$1" 2>/dev/null; then
+  printf '%s' "missing"
+else
+  root=$(pwd -P)
+  if [ "$root" != "$1" ]; then
+    printf '%s' "outside"
+  else
+    relative=$2
+    case "$relative" in
+      */*) dir=\${relative%/*} ;;
+      *) dir=. ;;
+    esac
+    base=\${relative##*/}
+    if ! canon=$(CDPATH= cd -- "./$dir" 2>/dev/null && pwd -P); then
+      printf '%s' "missing"
+    else
+      case "$canon" in
+        "$root"|"$root"/*) inside=1 ;;
+        *) inside=0 ;;
+      esac
+      if [ "$inside" != 1 ]; then
+        printf '%s' "outside"
+      else
+        full="$canon/$base"
+        if [ -L "$full" ]; then
+          printf '%s' "link"
+        elif [ -d "$full" ]; then
+          printf '%s' "directory"
+        elif [ ! -f "$full" ]; then
+          printf '%s' "missing"
+        else
+          size=$(LC_ALL=C wc -c < "$full")
+          size=\${size##* }
+          if [ ${readText ? 1 : 0} = 1 ] && [ "$size" -gt ${MAX_TEXT_BYTES} ]; then
+            printf '%s' "large"; printf '%s' "$4"; printf '%s' "$size"; printf '%s' "$4"; printf '%s' "$full"
+          else
+            printf '%s' "file"; printf '%s' "$4"; printf '%s' "$size"; printf '%s' "$4"; printf '%s' "$full"
+            ${readText ? `printf '%s' "$4"; cat -- "$full"` : ""}
+          fi
+        fi
+      fi
+    fi
+  fi
+fi
+printf '%s' "$5"`;
+
+/** One probed path: what it is, its size and canonical path, and its text when a text read asked for it. */
+export type Probe =
+  | { kind: "missing" }
+  | { kind: "directory" }
+  | { kind: "link" }
+  | { kind: "outside" }
+  | { kind: "large"; size: number; canonical: string }
+  | { kind: "file"; size: number; canonical: string; text?: string };
+
+export function probeOutput(output: string, frame: Frame): Probe {
+  const parts = framed(output, frame).split(frame.separator);
+  const status = parts[0] ?? "";
+  if (status === "missing") return { kind: "missing" };
+  if (status === "directory") return { kind: "directory" };
+  if (status === "link") return { kind: "link" };
+  if (status === "outside") return { kind: "outside" };
+  const size = Number(parts[1] ?? 0) || 0;
+  const canonical = parts[2];
+  if (!canonical) throw new Error("Unexpected output from the room's sandbox.");
+  if (status === "large") return { kind: "large", size, canonical };
+  if (status !== "file") throw new Error("Unexpected output from the room's sandbox.");
+  if (parts.length > 3) return { kind: "file", size, canonical, text: parts.slice(3).join(frame.separator) };
+  return { kind: "file", size, canonical };
+}
+
+/** One uploaded file to place: its VM staging path, its bare name, and the name split for collision suffixes. */
+export type Placement = { staging: string; filename: string; stem: string; ext: string };
+
+/** Splits a bare filename at its last dot for `name-2.ext` collision names; dot-leading names are refused earlier. */
+export function splitFilename(filename: string): { stem: string; ext: string } {
+  const dot = filename.lastIndexOf(".");
+  return dot > 0 ? { stem: filename.slice(0, dot), ext: filename.slice(dot) } : { stem: filename, ext: "" };
+}
+
+/**
+ * Places uploaded files in the room's file area: resolves the area canonically and refuses unless it is the
+ * room-owned `/var/lib/board` outside `/work`, enforces the area cap, claims the first free name with noclobber and
+ * moves each file into it. Staging is removed on exit; final paths are printed between the frame markers.
+ */
+export const placeScript = (files: readonly Placement[], output: Frame): string => `set -e
+cleanup() { rm -f -- ${files.map(({ staging }) => quote(staging)).join(" ") || "''"}; }
+trap cleanup EXIT
+printf '%s' ${quote(output.begin)}
+mkdir -p -- ${quote(FILE_AREA)}
+area=$(CDPATH= cd -- ${quote(FILE_AREA)} && pwd -P)
+if [ "$area" != ${quote(FILE_AREA)} ]; then
+  printf '%s\\n' ${quote(`The room's file area ${FILE_AREA} is not the room-owned directory; refusing to place files.`)} >&2
+  exit 1
+fi
+used=$(du -sm -- "$area" | cut -f1)
+case "$used" in ''|*[!0-9]*) used=0 ;; esac
+if [ "$used" -ge ${FILE_AREA_LIMIT_MB} ]; then
+  printf '%s\\n' "The room's file area already holds $used MB of its ${FILE_AREA_LIMIT_MB} MB limit; remove files before sending more." >&2
+  exit 1
+fi
+${files
+  .map(
+    ({ staging, filename, stem, ext }) => `n=1
+while :; do
+  if [ "$n" = 1 ]; then candidate=${quote(filename)}; else candidate=${quote(`${stem}-`)}"$n"${quote(ext)}; fi
+  if ( set -C; : > "$area/$candidate" ) 2>/dev/null; then dest="$area/$candidate"; break; fi
+  if [ -e "$area/$candidate" ] || [ -L "$area/$candidate" ]; then n=$((n + 1)); continue; fi
+  printf '%s\\n' ${quote("Could not create a file in the room's file area.")} >&2
+  exit 1
+done
+if ! mv -f -- ${quote(staging)} "$dest"; then
+  rm -f -- "$dest"
+  exit 1
+fi
+printf '%s' "$dest"; printf '%s' ${quote(output.separator)}`,
+  )
+  .join("\n")}
+printf '%s' ${quote(output.end)}`;
+
+/** The final paths the placement script printed, in the order its files were given. */
+export function placeOutput(output: string, frame: Frame): string[] {
+  return framed(output, frame).split(frame.separator).filter(Boolean);
 }
 
 /** Lists the non-ignored files at or below `path`, relative to the clone's root. */

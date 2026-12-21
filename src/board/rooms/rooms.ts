@@ -19,7 +19,7 @@ import { queuedInputs } from "../../shared/transcript.ts";
 import { ABORTED, COMPLETED } from "../outcomes.ts";
 import { assignSandbox } from "../sandbox/env.ts";
 import type { Repository, RoomBase } from "../sandbox/repository.ts";
-import type { Sandboxes } from "../sandbox/sandboxes.ts";
+import type { Sandboxes, UploadFile } from "../sandbox/sandboxes.ts";
 import type { createTransferTask } from "../sandbox/transfer.ts";
 import type { createCloseTask } from "./close.ts";
 import { latestAnswer, readExchange } from "./history.ts";
@@ -30,6 +30,9 @@ const context = BACKGROUND_CONTEXT;
 
 /** Thirty-two days after it closes, a room is over: its sandbox is removed and it can't open again. */
 export const EXPIRES_AFTER = 32 * 24 * 60 * 60 * 1000;
+
+/** A file's size in a message's `Files (sandbox paths)` block. */
+const sizeLabel = (bytes: number): string => (bytes < 1024 ? `${bytes} B` : `${Math.ceil(bytes / 1024)} KB`);
 
 type Room = {
   id: number;
@@ -46,13 +49,15 @@ type Room = {
   closing?: TaskId;
   /** The task bringing the sandbox up and delivering the room's pending inputs. */
   startup?: TaskId;
+  /** How many times the room was stopped or closed; a file send that spans one must not admit. */
+  stopCount?: number;
   /** The last sandbox startup failure, shown until a later attempt starts. */
   sandboxError?: { message: string; at: number };
 };
 
 const Rooms = defineDoc<{ rooms: Room[] }>({
   kind: "board.rooms",
-  version: 3,
+  version: 4,
   scope: "session",
   initial: () => ({ rooms: [] }),
   migrate: (value, fromVersion) => ({
@@ -301,8 +306,75 @@ export function createRooms(
   /** Stops the room's work: the manager's run and all its workers. The room stays open. */
   async function stop(id: number): Promise<void> {
     const room = await find(id);
-    await harness.commit((tx) => clearPendingInputs(tx, room.conversationId), context);
+    await harness.commit(async (tx) => {
+      const stored = (await tx.doc(Rooms)).rooms.find((known) => known.id === id);
+      if (stored) stored.stopCount = (stored.stopCount ?? 0) + 1;
+      await clearPendingInputs(tx, room.conversationId);
+    }, context);
     await (await manager(room)).abort(context, { background: true });
+  }
+
+  /** The room's stored state, whether its latest close is still underway, and how many stops/closes it had. */
+  async function roomState(id: number): Promise<{
+    state: Room["state"];
+    closing: boolean;
+    stopCount: number | undefined;
+  }> {
+    const room = await find(id);
+    if (room.closing === undefined) return { state: room.state, closing: false, stopCount: room.stopCount };
+    const status = (await harness.getTask(room.closing, context))?.state.status;
+    return {
+      state: room.state,
+      closing: status !== undefined && status !== "completing" && status !== "terminal",
+      stopCount: room.stopCount,
+    };
+  }
+
+  /** Admits one message through the room's normal send path, checking a file send's stop/close token in its commit. */
+  async function sendMessage(
+    id: number,
+    message: string,
+    followUp: boolean,
+    guard?: { stopCount: number | undefined },
+  ): Promise<void> {
+    const room = await find(id);
+    const conversation = await manager(room);
+    await open(id, async (tx, stored) => {
+      if (guard && stored.stopCount !== guard.stopCount) {
+        throw new Error(
+          stored.state === "closed"
+            ? `Room #${stored.id} closed while its files were uploading; nothing was sent.`
+            : `Room #${stored.id} was stopped while its files were uploading; nothing was sent.`,
+        );
+      }
+      const pending = await tx.doc(PendingInputs, stored.conversationId);
+      const live = await tx.doc(LiveDoc, stored.conversationId);
+      // A running manager already has its sandbox, and a running sandbox is ready. Otherwise the message waits for
+      // the sandbox to start first, in order with messages already waiting.
+      const ready =
+        stored.startup === undefined &&
+        pending.items.length === 0 &&
+        (live.run !== undefined || jobs.sandboxes.state(id).sandbox === "running");
+      if (ready) {
+        delete stored.sandboxError;
+        await conversation.admit(tx, input("coding agent", message, { whenBusy: followUp ? "followUp" : "steer" }));
+        return;
+      }
+      pending.items.push({
+        requestId: randomUUID(),
+        from: "coding agent",
+        text: message,
+        whenBusy: followUp ? "followUp" : "steer",
+      });
+      if (stored.startup === undefined) {
+        delete stored.sandboxError;
+        stored.startup = await tx.createTask(
+          jobs.start,
+          { room: id },
+          { ownership: { kind: "conversation" }, conversationId: stored.conversationId, background: true },
+        );
+      }
+    });
   }
 
   return {
@@ -398,38 +470,29 @@ export function createRooms(
     },
 
     /** Steers the manager's run, or starts one; with `followUp`, waits for the current answer first. Reopens a closed room. */
-    async send(id: number, message: string, { followUp = false } = {}): Promise<void> {
-      const room = await find(id);
-      const conversation = await manager(room);
-      await open(id, async (tx, stored) => {
-        const pending = await tx.doc(PendingInputs, stored.conversationId);
-        const live = await tx.doc(LiveDoc, stored.conversationId);
-        // A running manager already has its sandbox, and a running sandbox is ready. Otherwise the message waits for
-        // the sandbox to start first, in order with messages already waiting.
-        const ready =
-          stored.startup === undefined &&
-          pending.items.length === 0 &&
-          (live.run !== undefined || jobs.sandboxes.state(id).sandbox === "running");
-        if (ready) {
-          delete stored.sandboxError;
-          await conversation.admit(tx, input("coding agent", message, { whenBusy: followUp ? "followUp" : "steer" }));
-          return;
-        }
-        pending.items.push({
-          requestId: randomUUID(),
-          from: "coding agent",
-          text: message,
-          whenBusy: followUp ? "followUp" : "steer",
-        });
-        if (stored.startup === undefined) {
-          delete stored.sandboxError;
-          stored.startup = await tx.createTask(
-            jobs.start,
-            { room: id },
-            { ownership: { kind: "conversation" }, conversationId: stored.conversationId, background: true },
-          );
-        }
+    async send(
+      id: number,
+      message: string,
+      { followUp = false, files = [] }: { followUp?: boolean; files?: readonly UploadFile[] } = {},
+    ): Promise<string[]> {
+      if (!files.length) {
+        await sendMessage(id, message, followUp);
+        return [];
+      }
+      const before = await roomState(id);
+      const sandbox = jobs.sandboxes.state(id).sandbox;
+      if (before.state === "expired") throw new Error(`Room #${id} is over: its sandbox was removed.`);
+      if (before.state === "closed" && before.closing) throw new Error(`Room #${id} is closing.`);
+      if (before.state === "closed" && sandbox === "none")
+        throw new Error(`Room #${id} is closed and has no sandbox; reopen it or send a plain message first.`);
+      await jobs.sandboxes.start(id);
+      const placed = await jobs.sandboxes.upload(id, files);
+      const sizes = files.map(({ data }) => sizeLabel(data.length));
+      const block = placed.map((path, index) => `- ${path} (${sizes[index] ?? ""})`).join("\n");
+      await sendMessage(id, `${message}\n\nFiles (sandbox paths):\n${block}`, followUp, {
+        stopCount: before.stopCount,
       });
+      return placed;
     },
 
     stop,
@@ -443,6 +506,7 @@ export function createRooms(
         await clearPendingInputs(tx, stored.conversationId);
         stored.state = "closed";
         stored.closedAt = stored.activeAt = Date.now();
+        stored.stopCount = (stored.stopCount ?? 0) + 1;
         stored.closing = await tx.createTask(jobs.close, { room: id, manager: room.conversationId }, BOARD_OWNED);
       }, context);
     },
@@ -481,18 +545,21 @@ export function createRooms(
       return { conversationId: worker.conversationId, worker: worker.id };
     },
 
-    /** The room's stored state, and whether its latest close is still underway. */
-    async state(id: number): Promise<{ state: Room["state"]; closing: boolean }> {
-      const room = await find(id);
-      if (room.closing === undefined) return { state: room.state, closing: false };
-      const status = (await harness.getTask(room.closing, context))?.state.status;
-      return { state: room.state, closing: status !== undefined && status !== "completing" && status !== "terminal" };
+    /** The room's stored state, whether its latest close is still underway, and how many stops/closes it had. */
+    state(id: number) {
+      return roomState(id);
     },
 
     /** The room's changes now from its VM, or one file's patch; starts its VM if idle. */
     async diff(id: number, path?: string, signal?: AbortSignal) {
       await find(id);
       return jobs.sandboxes.changes(id, path, signal);
+    },
+
+    /** One file of the room's sandbox as text or an image, read from its VM; starts its VM if idle. */
+    async readFile(id: number, path: string, signal?: AbortSignal) {
+      await find(id);
+      return jobs.sandboxes.read(id, path, signal);
     },
 
     /** Merges a repository branch into the room's sandbox. The manager is told how it went. */
