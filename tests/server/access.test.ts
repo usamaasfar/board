@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { ObservationStreams } from "../../src/server/streams.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "../..");
 const MAIN = join(REPO_ROOT, "src/main.ts");
@@ -394,6 +395,43 @@ describe("server access", () => {
       expect(local.text).toContain("No rooms.");
     } finally {
       await fixture.dispose();
+    }
+  });
+
+  test("stream shutdown waits for iterator cleanup, including a concurrent disconnect", async () => {
+    for (const disconnect of [false, true]) {
+      const streams = new ObservationStreams();
+      const cleaning = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      let finished = false;
+      const response = streams.ndjson(async function* (signal) {
+        try {
+          yield 1;
+          await new Promise<void>((resolve) => {
+            if (signal.aborted) resolve();
+            else signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+        } finally {
+          cleaning.resolve();
+          await release.promise;
+          finished = true;
+        }
+      });
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error("Observation response has no body.");
+      expect((await reader.read()).done).toBe(false);
+      const pending = disconnect ? reader.cancel() : reader.read();
+      const closing = streams.close();
+      await cleaning.promise;
+      expect(finished).toBe(false);
+      let closed = false;
+      void closing.then(() => (closed = true));
+      await Bun.sleep(0);
+      expect(closed).toBe(false);
+      release.resolve();
+      await Promise.all([closing, pending]);
+      expect(finished).toBe(true);
+      if (!disconnect) expect((await reader.read()).done).toBe(true);
     }
   });
 });
