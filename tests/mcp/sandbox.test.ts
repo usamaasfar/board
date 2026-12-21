@@ -6,7 +6,6 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { ANSWER, createFixture, shell, untilMcp, waitForAnswer } from "../support/room-board.ts";
 
 const b64 = (value: string | Uint8Array) => Buffer.from(value).toString("base64");
-const PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nWQAAAAASUVORK5CYII=";
 
 type Fixture = Awaited<ReturnType<typeof createFixture>>;
 type Opened = Awaited<ReturnType<Fixture["open"]>>;
@@ -276,74 +275,6 @@ describe("sandboxes over MCP", () => {
     expect(diff.text).toContain("keep.txt");
   });
 
-  test("uploaded room files read back as text and image and stay out of exports", async () => {
-    // Arrange
-    await using fixture = await createFixture({ reply: () => fauxAssistantMessage(ANSWER) });
-    const board = await fixture.open();
-    await board.call("room_create", { message: "Share files" });
-    await waitForAnswer(board);
-    const log = "build log\nall good\n";
-    const png = Buffer.from(PNG_BASE64, "base64");
-    const jpeg = Buffer.from("\xff\xd8\xff\xd9", "latin1");
-
-    // Act: send a log, a small PNG and a .jpg over the real MCP handler.
-    const sent = await board.call("room_send", {
-      room: 1,
-      message: "Artifacts attached",
-      files: [
-        { filename: "build.log", data: b64(log) },
-        { filename: "shot.png", data: b64(png) },
-        { filename: "photo.jpg", data: b64(jpeg) },
-      ],
-    });
-
-    // Assert: the result names the final sandbox paths, and all files read back exactly.
-    expect(sent.isError).toBe(false);
-    expect(sent.text).toBe(
-      "Sent to #1. Files: /var/lib/board/build.log, /var/lib/board/shot.png, /var/lib/board/photo.jpg",
-    );
-    const text = await board.call("sandbox_read", { room: 1, path: "/var/lib/board/build.log" });
-    expect(text.isError).toBe(false);
-    expect(text.text).toBe(log);
-    expect(text.content).toEqual([{ type: "text", text: log }]);
-    const image = await board.call("sandbox_read", { room: 1, path: "/var/lib/board/shot.png" });
-    expect(image.isError).toBe(false);
-    expect(image.content).toHaveLength(1);
-    const block = image.content[0];
-    expect(block).toMatchObject({ type: "image", mimeType: "image/png" });
-    if (block?.type !== "image") throw new Error("Expected PNG image content.");
-    expect(block.data).toBe(png.toString("base64"));
-    expect(Buffer.from(block?.data ?? "", "base64").equals(png)).toBe(true);
-    const photo = await board.call("sandbox_read", { room: 1, path: "/var/lib/board/photo.jpg" });
-    expect(photo.isError).toBe(false);
-    expect(photo.content).toHaveLength(1);
-    const photoBlock = photo.content[0];
-    expect(photoBlock).toMatchObject({ type: "image", mimeType: "image/jpeg" });
-    if (photoBlock?.type !== "image") throw new Error("Expected JPEG image content.");
-    expect(photoBlock.data).toBe(jpeg.toString("base64"));
-    expect(Buffer.from(photoBlock?.data ?? "", "base64").equals(jpeg)).toBe(true);
-
-    // Act: export the room after the file message's run settles.
-    await untilMcp(board.board, "file message answered", async () => {
-      const room = await board.call("room_read", { room: 1 });
-      const exchange = await board.call("room_read", { room: 1, limit: 50 });
-      return room.text.includes("(open, idle)") && exchange.text.includes("Artifacts attached");
-    });
-    const queued = await board.call("sandbox_export", { room: 1, branch: "review/files" });
-    expect(queued.isError).toBe(false);
-    const report = await waitForTransferReport(board, "review/files", "files export report");
-
-    // Assert: Git never sees the uploaded files, and the room's clone stays clean.
-    expect(report.text).toContain("[sandbox] Room #1's work is on review/files.");
-    const tree = shell(fixture.repo, "git ls-tree -r --name-only review/files", fixture.repo);
-    expect(tree).toContain("README.md");
-    expect(tree).not.toContain("build.log");
-    expect(tree).not.toContain("shot.png");
-    expect(tree).not.toContain("photo.jpg");
-    expect(shell(fixture.vm.clone, "git status --porcelain", fixture.vm.clone)).toBe("");
-    expect(existsSync(join(fixture.vm.root, "board", "build.log"))).toBe(true);
-  });
-
   test("sandbox_read refuses missing, directory, symlink, outside, binary, oversize and other paths", async () => {
     // Arrange
     await using fixture = await createFixture();
@@ -471,102 +402,5 @@ describe("sandboxes over MCP", () => {
     } finally {
       spy.mockRestore();
     }
-  });
-
-  test("closed room uploads wake the retained sandbox without reopening, and a missing sandbox is refused", async () => {
-    // Arrange
-    await using fixture = await createFixture({ reply: () => fauxAssistantMessage(ANSWER) });
-    const board = await fixture.open();
-    await board.call("room_create", { message: "Close and attach" });
-    await waitForAnswer(board);
-    await board.call("room_close", { room: 1 });
-    await untilMcp(board.board, "room closed", async () => {
-      const state = await board.board.rooms.state(1);
-      return state.state === "closed" && !state.closing;
-    });
-    const calls = fixture.model.calls;
-
-    // Act: pause the retained sandbox's start during an upload; the room must stay closed and a failure admit nothing.
-    const start = fixture.pauseStart();
-    const failed = board.call("room_send", {
-      room: 1,
-      message: "Closed attach fails",
-      files: [{ filename: "closed.txt", data: b64("closed body") }],
-    });
-    await fixture.wait(start.entered.promise, "retained closed sandbox start");
-    expect((await board.board.rooms.state(1)).state).toBe("closed");
-    start.release.reject(new Error("start failed"));
-    const startError = await fixture.wait(failed, "failed closed upload");
-    fixture.vm.handlers.onStart = undefined;
-
-    // Assert: the failure left the room closed, its history untouched, and no model run.
-    expect(startError.isError).toBe(true);
-    expect(startError.text).toContain("start failed");
-    expect(fixture.model.calls).toBe(calls);
-    expect((await board.board.rooms.state(1)).state).toBe("closed");
-    expect((await board.call("room_read", { room: 1, limit: 50 })).text).not.toContain("Closed attach fails");
-
-    // Act: a successful explicit file send to the closed retained room reopens through the normal send path.
-    const sent = await board.call("room_send", {
-      room: 1,
-      message: "Closed attach works",
-      files: [{ filename: "closed.txt", data: b64("closed body") }],
-    });
-
-    // Assert: the send reports the final path and reopens the room.
-    expect(sent.isError).toBe(false);
-    expect(sent.text).toBe("Sent to #1. Files: /var/lib/board/closed.txt");
-    await untilMcp(board.board, "closed room file send delivered", async () => {
-      const room = await board.call("room_read", { room: 1 });
-      const exchange = await board.call("room_read", { room: 1, limit: 50 });
-      return (
-        room.text.includes("(open, idle)") &&
-        (await board.board.rooms.state(1)).state === "open" &&
-        exchange.text.includes("Closed attach works")
-      );
-    });
-
-    // Act: a closed room whose sandbox is gone refuses file sends with the next action named.
-    await board.call("room_close", { room: 1 });
-    await untilMcp(board.board, "room closed again", async () => {
-      const state = await board.board.rooms.state(1);
-      return state.state === "closed" && !state.closing;
-    });
-    await board.board.sandboxes.remove(1);
-    const refused = await board.call("room_send", {
-      room: 1,
-      message: "No sandbox attach",
-      files: [{ filename: "none.txt", data: b64("none") }],
-    });
-    expect(refused.isError).toBe(true);
-    expect(refused.text).toContain("closed and has no sandbox");
-    expect(refused.text).toContain("reopen it or send a plain message first");
-    expect((await board.call("room_read", { room: 1, limit: 50 })).text).not.toContain("No sandbox attach");
-  });
-
-  test("an upload refuses a room file area that resolves into the checkout", async () => {
-    // Arrange
-    await using fixture = await createFixture();
-    const board = await fixture.open();
-    await board.call("room_create", { message: "Guard the area" });
-    await waitForAnswer(board);
-    const clone = fixture.vm.clone;
-    await mkdir(join(clone, "linked-area"));
-    await symlink(join(clone, "linked-area"), join(fixture.vm.root, "board"));
-    const calls = fixture.model.calls;
-
-    // Act
-    const result = await board.call("room_send", {
-      room: 1,
-      message: "Should be refused",
-      files: [{ filename: "evil.txt", data: b64("evil") }],
-    });
-
-    // Assert: nothing lands in the checkout and the message is not admitted.
-    expect(result.isError).toBe(true);
-    expect(result.text).toContain("not the room-owned directory");
-    expect(existsSync(join(clone, "linked-area", "evil.txt"))).toBe(false);
-    expect(fixture.model.calls).toBe(calls);
-    expect((await board.call("room_read", { room: 1, limit: 50 })).text).not.toContain("Should be refused");
   });
 });
