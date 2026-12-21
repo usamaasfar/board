@@ -150,7 +150,7 @@ leaves the open lists but remains readable. `room_reopen` returns
 it without sending anything, and sending a message reopens it too.
 A message or reopen that arrives while the close is still under way
 waits for the close task, then reopens the room, so nothing sent
-after a close is stopped by it. Thirty-two days after its last
+after a close is stopped by it. Seven days after its last
 close, a room is over: its sandbox is removed, and it can't open
 again.
 
@@ -210,7 +210,7 @@ The VM stops after five idle minutes, and when its room closes. An
 open room explicitly viewed in the terminal holds its VM while that
 room remains selected; leaving it releases the hold and normal idle
 policy resumes. A sandbox lasts as long as its room is open, and is
-removed thirty-two days after the room closes.
+removed seven days after the room closes.
 
 Moving work between the repository and a sandbox is explicit, and
 nothing else writes to the repository:

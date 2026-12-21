@@ -28,8 +28,8 @@ import { findWorker, listWorkers } from "./sessions.ts";
 
 const context = BACKGROUND_CONTEXT;
 
-/** Thirty-two days after it closes, a room is over: its sandbox is removed and it can't open again. */
-export const EXPIRES_AFTER = 32 * 24 * 60 * 60 * 1000;
+/** Seven days after it closes, a room is over: its sandbox is removed and it can't open again. */
+export const EXPIRES_AFTER = 7 * 24 * 60 * 60 * 1000;
 
 /** A file's size in a message's `Files (sandbox paths)` block. */
 const sizeLabel = (bytes: number): string => (bytes < 1024 ? `${bytes} B` : `${Math.ceil(bytes / 1024)} KB`);
@@ -590,7 +590,7 @@ export function createRooms(
       );
     },
 
-    /** Ends rooms closed for thirty-two days, and removes the sandbox of every ended room. */
+    /** Ends rooms closed for seven days, and removes the sandbox of every ended room. */
     async expire(): Promise<void> {
       const cutoff = Date.now() - EXPIRES_AFTER;
       await harness.commit(async (tx) => {

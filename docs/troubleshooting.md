@@ -30,7 +30,7 @@ A stopped Board cannot progress. Restarting resumes pending work; it isn’t a w
 
 A room commit lives in its sandbox. Closing never writes it to your repository. Check the latest transfer outcome in room history, not just the tool’s acceptance message. For divergence, a checked-out target, or merge conflicts, see the [sandboxes guide](guides/2-sandboxes.md).
 
-A closed room can reopen for 32 days. After that, read its history and use a new room with any branch you previously transferred. History alone cannot recover the deleted clone.
+A closed room can reopen for 7 days. After that, read its history and use a new room with any branch you previously transferred. History alone cannot recover the deleted clone.
 
 ## Still blocked?
 
