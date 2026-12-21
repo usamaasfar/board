@@ -235,7 +235,7 @@ function printableText(data: string): string | undefined {
 /**
  * The whole screen, view only. Owns what is selected and focused, turns keys into changes of both, and tells its
  * connection which detail the selection shows.
- * Design: two halves. The left one is the sidebar (40%) and the list (60%); the right one, the selection in full.
+ * Design: navigation drops first when space is tight; the focused pane remains readable.
  */
 export class App implements Component {
   private board: BoardView | undefined;
@@ -324,33 +324,68 @@ export class App implements Component {
       return [truncateToWidth(`Disconnected from ${this.target.name}. Reconnecting… (q to quit)`, width)];
     if (!board || !section) return [];
     if (this.help) return this.renderHelp(board, width);
-    // Each column's interior: the box takes 4 columns, each divider 3.
-    const left = Math.floor((width - 4) / 2);
-    const sidebarWidth = Math.max(0, Math.floor(left * 0.4) - 2);
-    const listWidth = Math.max(0, left - sidebarWidth - 3);
+    const [first, detail] = this.columns(board, section);
+    if (!first) return [];
+    const viewport = this.files ? this.filesViewport : this.listViewport;
+    const panel = "render" in first ? { ...first, viewport } : first;
+
+    // Budget interiors, not screen-size categories. The navigation column goes first unless focused.
+    const sidebarMin = 20;
+    const listMin = 24;
+    const detailMin = 30;
+    const sidebarWidth = Math.min(30, Math.max(sidebarMin, Math.floor(width / 4)));
+    const listWidth = Math.min(40, Math.max(listMin, Math.floor(width / 3)));
+    let showSidebar = false;
+    let showPanel = false;
+    let showDetail = false;
+    if (detail) {
+      if (width >= sidebarMin + listMin + detailMin + 10) {
+        showSidebar = showPanel = showDetail = true;
+      } else if (this.focus === "sidebar") {
+        showSidebar = true;
+        showPanel = width >= sidebarMin + detailMin + 7;
+      } else if (width >= listMin + detailMin + 7) {
+        showPanel = showDetail = true;
+      } else if (this.focus === "detail") showDetail = true;
+      else showPanel = true;
+    } else if (width >= sidebarMin + detailMin + 7) {
+      showSidebar = showPanel = true;
+    } else if (this.focus === "sidebar") showSidebar = true;
+    else showPanel = true;
+
+    // Divide only the space left after every visible neighbor has its minimum.
+    const side =
+      showSidebar && (showPanel || showDetail)
+        ? Math.min(sidebarWidth, width - 7 - (showDetail && showPanel ? listMin + detailMin + 3 : detailMin))
+        : Math.max(0, width - 4);
+    const list =
+      showPanel && showDetail ? Math.min(listWidth, width - 7 - (showSidebar ? side + 3 : 0) - detailMin) : 0;
     const sidebar = sidebarColumn(
       board,
       sections(board),
       this.section,
       this.focus === "sidebar",
-      sidebarWidth,
+      side,
       this.sidebarViewport,
     );
-    // A room has no list: its conversation takes the list's place too.
-    const [first, detail] = this.columns(board, section);
-    if (!first) return [];
-    const viewport = this.files ? this.filesViewport : this.listViewport;
-    const panel = "render" in first ? { ...first, viewport } : first;
-    const frame = renderFrame(
-      detail ? [sidebar, { ...panel, width: listWidth }, detail] : [sidebar, panel],
-      width,
-      this.tui.terminal.rows - 1,
-      {
-        title: `${theme.strong(`${board.name.charAt(0).toUpperCase()}${board.name.slice(1)}`)} ${theme.dim("·")} ${theme.muted(tilde(board.cwd))}`,
-        dropFirst: this.focus !== "sidebar",
-        registerWheel: (x, y, width, rows, wheel) => this.wheelRegions.push({ x, y, width, rows, wheel }),
-      },
-    );
+    const columns: Column[] = [];
+    if (showSidebar) columns.push({ ...sidebar, width: side });
+    if (showPanel) columns.push({ ...panel, width: list });
+    if (showDetail && detail) columns.push(detail);
+
+    // Prose should not stretch indefinitely; Files and patches are deliberately unconstrained.
+    if (!this.files && (showDetail || (showPanel && !detail)) && columns.length) {
+      const last = columns[columns.length - 1];
+      if (last && "fill" in last) {
+        const fill = last.fill;
+        columns[columns.length - 1] = { ...last, fill: (w, rows, wheel) => fill(Math.min(w, 90), rows, wheel) };
+      }
+    }
+    const frame = renderFrame(columns, width, this.tui.terminal.rows - 1, {
+      title: `${theme.strong(`${board.name.charAt(0).toUpperCase()}${board.name.slice(1)}`)} ${theme.dim("·")} ${theme.muted(tilde(board.cwd))}`,
+      dropFirst: false,
+      registerWheel: (x, y, width, rows, wheel) => this.wheelRegions.push({ x, y, width, rows, wheel }),
+    });
     const footer = this.prompt !== undefined ? this.promptLine(width) : ` ${this.keys(section, width)}`;
     return [...frame, footer].map((line) => truncateToWidth(line, width, ""));
   }

@@ -25,6 +25,8 @@ export interface FrameOptions {
   title: string;
   /** Whether the first column may be dropped before the others on a narrow screen. */
   dropFirst: boolean;
+  /** Lines pinned across the full box above every visible pane. */
+  header?: (width: number) => string[];
   /** Receives the actual rendered interior rectangles, in screen coordinates. */
   registerWheel?: (x: number, y: number, width: number, rows: number, wheel: (step: number) => void) => void;
 }
@@ -43,7 +45,9 @@ export function renderFrame(all: Column[], width: number, height: number, option
   const columns = fitting(all, width, options.dropFirst);
   const fixed = sum(columns.slice(0, -1).map((column) => column.width + 3));
   const widths = columns.map((column, i) => (i === columns.length - 1 ? width - 4 - fixed : column.width));
-  const rows = Math.max(0, height - 2);
+  const header = options.header?.(width - 4).slice(0, Math.max(0, height - 3)) ?? [];
+  const headerRows = header.length ? header.length + 1 : 0;
+  const rows = Math.max(0, height - 2 - headerRows);
   let x = 1;
   const cells = columns.map((column, i) => {
     const columnWidth = Math.max(0, widths[i] ?? 0);
@@ -52,7 +56,7 @@ export function renderFrame(all: Column[], width: number, height: number, option
     return visibleLines(column, columnWidth, rows, (start, count, wheel) => {
       const top = Math.max(0, start);
       const bottom = Math.min(rows, start + count);
-      if (bottom > top) options.registerWheel?.(left, top + 1, columnWidth + 2, bottom - top, wheel);
+      if (bottom > top) options.registerWheel?.(left, top + 1 + headerRows, columnWidth + 2, bottom - top, wheel);
     });
   });
 
@@ -72,7 +76,14 @@ export function renderFrame(all: Column[], width: number, height: number, option
     };
     return inside.map((cell, i) => border(i) + cell).join("") + border(inside.length);
   });
-  return [overlay(`╭${rule("┬")}╮`, ` ${options.title} `), ...body, theme.line(`╰${rule("┴")}╯`)];
+  const top = header.length ? `╭${"─".repeat(width - 2)}╮` : `╭${rule("┬")}╮`;
+  const pinned = header.length
+    ? [
+        ...header.map((line) => `${theme.line("│")} ${truncateToWidth(line, width - 4, "…", true)} ${theme.line("│")}`),
+        theme.line(`├${rule("┬")}┤`),
+      ]
+    : [];
+  return [overlay(top, ` ${options.title} `), ...pinned, ...body, theme.line(`╰${rule("┴")}╯`)];
 }
 
 /** Each column takes its width and a divider; the box adds a border on each side. */
@@ -151,6 +162,26 @@ export function detailColumn(scroll: Scroll, focused: boolean, detail: (width: n
   };
 }
 
+// Retain the text position rather than a wrapped line number across width changes.
+// Weak keys keep this rendering-only cache out of navigation history and snapshots.
+const reflow = new WeakMap<Scroll, { width: number; lines: string[] }>();
+
+function anchorReflow(scroll: Scroll, width: number, lines: string[]): void {
+  const previous = reflow.get(scroll);
+  if (previous && previous.width !== width && scroll.offset !== "end") {
+    const size = (line: string) => stripAnsi(line).replace(/\s/g, "").length;
+    const target = previous.lines.slice(0, scroll.offset).reduce((n, line) => n + size(line), 0);
+    let count = 0;
+    let index = 0;
+    while (target > 0 && index < lines.length - 1 && count + size(lines[index] ?? "") <= target) {
+      count += size(lines[index] ?? "");
+      index++;
+    }
+    scroll.offset = index;
+  }
+  reflow.set(scroll, { width, lines });
+}
+
 /**
  * Exactly `rows` lines of `render`'s output, from where `scroll` is. When they don't all fit, the text narrows by two
  * columns for a scrollbar on the right: a thumb on a faint track, brighter while the area has focus.
@@ -168,6 +199,7 @@ function scrollArea(
   }
   const all = render(width);
   if (all.length <= rows) {
+    anchorReflow(scroll, width, all);
     scroll.max = 0;
     return [...all, ...Array<string>(rows - all.length).fill("")];
   }
@@ -177,6 +209,7 @@ function scrollArea(
     return all.slice(0, rows);
   }
   const lines = render(width - 2);
+  anchorReflow(scroll, width - 2, lines);
   const max = Math.max(0, lines.length - rows);
   scroll.max = max;
   const start = scroll.offset === "end" ? max : Math.min(scroll.offset, max);
