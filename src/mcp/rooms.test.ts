@@ -1,6 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
 import type { Board } from "../board/board.ts";
-import { MAX_SEND_BYTES, MAX_SEND_FILES } from "../board/sandbox/files.ts";
 import { roomClose, roomCreate, roomRead, roomRename, roomReopen, roomSend, roomStop } from "./rooms.ts";
 
 type Rooms = Board["rooms"];
@@ -169,19 +168,45 @@ describe("room_send", () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
   const file = (filename: string, data = "") => ({ filename, data });
-  const big = Buffer.alloc(MAX_SEND_BYTES + 1).toString("base64");
-  const halfPlus = Buffer.alloc(MAX_SEND_BYTES / 2 + 1).toString("base64");
+  test("accepts eight files totaling 2,097,152 bytes", async () => {
+    const send = mock(async (..._args: Parameters<Rooms["send"]>) => ["/var/lib/board/a"]);
+    const bytes = Buffer.alloc(2_097_152);
+    const files = [file("a", bytes.toString("base64")), ...Array.from({ length: 7 }, () => file("b"))];
+    expect(await roomSend({ rooms: { send } }, { room: 3, message: "files", files })).toBe(
+      "Sent to #3. Files: /var/lib/board/a",
+    );
+    expect(send.mock.calls).toEqual([
+      [
+        3,
+        "files",
+        {
+          followUp: undefined,
+          files: [
+            { filename: "a", data: new Uint8Array(bytes) },
+            ...Array.from({ length: 7 }, () => ({ filename: "b", data: new Uint8Array() })),
+          ],
+        },
+      ],
+    ]);
+  });
+  const big = Buffer.alloc(2_097_153).toString("base64");
+  const halfPlus = Buffer.alloc(1_048_577).toString("base64");
   test.each([
     ["blank name", [file("")], "A file needs a name."],
     ["slash", [file("a/b")], "must be a bare name"],
     ["backslash", [file("a\\b")], "must be a bare name"],
-    ["control", [file("a\u0000b")], "must be a bare name"],
+    ["NUL", [file("a\u0000b")], "must be a bare name"],
+    ["newline", [file("a\nb")], "must be a bare name"],
     ["leading dot", [file(".hidden")], "must not start with a dot"],
     ["UTF-8 byte length", [file("é".repeat(65))], "longer than 128 bytes"],
     ["invalid base64", [file("a", "YQ=")], "not strict base64"],
-    ["file count", Array.from({ length: MAX_SEND_FILES + 1 }, () => file("a")), `At most ${MAX_SEND_FILES} files`],
-    ["per-file size", [file("a", big)], "files are limited"],
-    ["aggregate size", [file("a", halfPlus), file("b", halfPlus)], "one send is limited"],
+    ["file count", Array.from({ length: 9 }, () => file("a")), "At most 8 files can be sent at once."],
+    ["per-file size", [file("a", big)], 'File "a" is 2097153 bytes; files are limited to 2097152 bytes.'],
+    [
+      "aggregate size",
+      [file("a", halfPlus), file("b", halfPlus)],
+      "The files total 2097154 bytes; one send is limited to 2097152 bytes.",
+    ],
   ])("rejects %s before calling the dependency", async (_name, files, message) => {
     const send = mock(async (..._args: Parameters<Rooms["send"]>) => []);
     await expect(roomSend({ rooms: { send } }, { room: 3, message: "x", files })).rejects.toThrow(message);
