@@ -325,9 +325,9 @@ export class App implements Component {
     if (!board || !section) return [];
     if (this.help) return this.renderHelp(board, width);
     // Budget interiors, not screen-size categories. The navigation column goes first unless focused.
-    const sidebarMin = 20;
-    const listMin = 24;
-    const detailMin = 30;
+    const sidebarMin = 24;
+    const listMin = 31;
+    const detailMin = 37;
     const fitsListAndDetail = width >= listMin + detailMin + 7;
     const changes = this.files?.changes;
     const changesRoom = changes !== undefined ? this.sandboxRoom() : undefined;
@@ -396,7 +396,6 @@ export class App implements Component {
         header: (w) =>
           changesHeader(changesRoom, summary, w, narrowPatch ? patchHeader(narrowPatch, w, true) : undefined),
       }),
-      dropFirst: false,
       registerWheel: (x, y, width, rows, wheel) => this.wheelRegions.push({ x, y, width, rows, wheel }),
     });
     const footer = this.prompt !== undefined ? this.promptLine(width) : ` ${this.keys(section, width)}`;
@@ -506,7 +505,7 @@ export class App implements Component {
         // Design: the Rooms header shows all rooms on the right; opening one replaces the list with its conversation.
         const rooms = this.allRooms();
         const room = this.files ? this.sandboxRoom() : rooms[this.item];
-        if ((focused || this.focus === "workers" || this.files) && room)
+        if ((focused || this.focus === "workers" || this.files || this.sidebarShowsRoom(room)) && room)
           return this.roomColumns(room, followed, unavailable, focused);
         return [roomList(rooms, this.item, listFocused)];
       }
@@ -721,7 +720,7 @@ export class App implements Component {
     this.helpScroll = top;
     const title = `${theme.strong(`${board.name.charAt(0).toUpperCase()}${board.name.slice(1)}`)} ${theme.dim("·")} ${theme.muted("Help")}`;
     const column: Column = { width: 0, render: () => lines.slice(top, top + rows) };
-    const frame = renderFrame([column], width, this.tui.terminal.rows - 1, { title, dropFirst: false });
+    const frame = renderFrame([column], width, this.tui.terminal.rows - 1, { title });
     const scroll = `${theme.muted("↑↓")} ${theme.dim("Scroll")} ${theme.dim("·")} `;
     const close = `${theme.muted("? / esc")} ${theme.dim("Close")} ${theme.dim("·")} `;
     const shortClose = `${theme.muted("?")} ${theme.dim("Close")} ${theme.dim("·")} `;
@@ -1324,7 +1323,9 @@ export class App implements Component {
     } else if (this.focus === "files" && this.files)
       this.files.item = clamp(this.files.item + step, this.fileRows().length);
     else if (this.focus === "sidebar" && this.board) {
-      this.section = clamp(this.section + step, sections(this.board).length);
+      const section = clamp(this.section + step, sections(this.board).length);
+      if (section !== this.section) this.observed = undefined;
+      this.section = section;
       this.item = 0;
       this.worker = 0;
       this.opened = undefined;
@@ -1354,7 +1355,7 @@ export class App implements Component {
       const room = current?.kind === "room";
       if (room) this.observed = current.room.id;
       if (!room && current?.kind === "page" && this.pageJump) this.resetDetail();
-      this.focus = room ? "detail" : "list";
+      this.focus = room || this.sidebarShowsRoom(this.shownRoom()) ? "detail" : "list";
     } else if (this.focus === "files" && this.files?.changes !== undefined) {
       if (this.selectedChange()) this.focus = "detail";
     } else if (this.focus === "files") this.openFile();
@@ -1815,6 +1816,11 @@ export class App implements Component {
     files.changePath = count ? diff.files[files.changes]?.path : undefined;
   }
 
+  /** Sidebar focus does not close a conversation opened from the global Rooms list. */
+  private sidebarShowsRoom(room: RoomView | undefined): boolean {
+    return this.focus === "sidebar" && room !== undefined && this.observed === room.id;
+  }
+
   /** The room whose conversation, session, files or changes is actually on the right. */
   private rightRoom(): RoomView | undefined {
     const board = this.board;
@@ -1826,7 +1832,9 @@ export class App implements Component {
       case "room":
         return section.room;
       case "rooms":
-        return this.focus === "detail" || this.focus === "workers" ? this.allRooms()[this.item] : undefined;
+        return this.focus === "detail" || this.focus === "workers" || this.sidebarShowsRoom(this.allRooms()[this.item])
+          ? this.allRooms()[this.item]
+          : undefined;
       case "worker":
         return this.focus === "detail" ? this.workerSession()?.room : undefined;
       default:

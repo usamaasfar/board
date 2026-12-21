@@ -23,26 +23,15 @@ export type Column =
 export interface FrameOptions {
   /** Laid over the top border, at its start. */
   title: string;
-  /** Whether the first column may be dropped before the others on a narrow screen. */
-  dropFirst: boolean;
   /** Lines pinned across the full box above every visible pane. */
   header?: (width: number) => string[];
   /** Receives the actual rendered interior rectangles, in screen coordinates. */
   registerWheel?: (x: number, y: number, width: number, rows: number, wheel: (step: number) => void) => void;
 }
 
-/**
- * The narrowest the last column gets before a column is dropped.
- * Design: on narrow screens the sidebar goes first (unless it has focus), so the list and detail stay together.
- */
-const MIN_LAST = 30;
-
-/**
- * Columns side by side in one rounded box, with thin dividers between them. The title sits in the top border. Columns that don't fit are dropped: the first one when allowed, then from the right.
- */
-export function renderFrame(all: Column[], width: number, height: number, options: FrameOptions): string[] {
-  if (width < 4) return [];
-  const columns = fitting(all, width, options.dropFirst);
+/** Columns side by side in one rounded box, with thin dividers and a title on the top border. */
+export function renderFrame(columns: Column[], width: number, height: number, options: FrameOptions): string[] {
+  if (width < 4 || !columns.length) return [];
   const fixed = sum(columns.slice(0, -1).map((column) => column.width + 3));
   const widths = columns.map((column, i) => (i === columns.length - 1 ? width - 4 - fixed : column.width));
   const header = options.header?.(width - 4).slice(0, Math.max(0, height - 3)) ?? [];
@@ -86,15 +75,6 @@ export function renderFrame(all: Column[], width: number, height: number, option
   return [overlay(top, ` ${options.title} `), ...pinned, ...body, theme.line(`╰${rule("┴")}╯`)];
 }
 
-/** Each column takes its width and a divider; the box adds a border on each side. */
-function fitting(all: Column[], width: number, dropFirst: boolean): Column[] {
-  const need = (columns: Column[]) => sum(columns.slice(0, -1).map((column) => column.width + 3)) + 4 + MIN_LAST;
-  let columns = all;
-  if (dropFirst && need(columns) > width) columns = columns.slice(1);
-  while (columns.length > 1 && need(columns) > width) columns = columns.slice(0, -1);
-  return columns;
-}
-
 function visibleLines(column: Column, width: number, rows: number, registerWheel: RegisterWheel) {
   if ("fill" in column) return { lines: column.fill(width, rows, registerWheel), flushFrom: rows };
   const { viewport, foot } = column;
@@ -135,6 +115,8 @@ export function scrollBy(scroll: Scroll, step: number): void {
   const from = scroll.offset === "end" ? scroll.max : Math.min(scroll.offset, scroll.max);
   const to = Math.max(0, Math.min(scroll.max, from + step));
   scroll.offset = scroll.follows && to === scroll.max ? "end" : to;
+  const cached = reflow.get(scroll);
+  if (cached) cached.anchor = undefined;
 }
 
 /** What a detail column shows: `head` stays at the top, `foot` on the bottom edge, and `body` scrolls between. */
@@ -164,22 +146,23 @@ export function detailColumn(scroll: Scroll, focused: boolean, detail: (width: n
 
 // Retain the text position rather than a wrapped line number across width changes.
 // Weak keys keep this rendering-only cache out of navigation history and snapshots.
-const reflow = new WeakMap<Scroll, { width: number; lines: string[] }>();
+const reflow = new WeakMap<Scroll, { width: number; lines: string[]; anchor?: number }>();
 
 function anchorReflow(scroll: Scroll, width: number, lines: string[]): void {
   const previous = reflow.get(scroll);
+  let anchor = previous?.anchor;
   if (previous && previous.width !== width && scroll.offset !== "end") {
     const size = (line: string) => stripAnsi(line).replace(/\s/g, "").length;
-    const target = previous.lines.slice(0, scroll.offset).reduce((n, line) => n + size(line), 0);
+    anchor ??= previous.lines.slice(0, scroll.offset).reduce((n, line) => n + size(line), 0);
     let count = 0;
     let index = 0;
-    while (target > 0 && index < lines.length - 1 && count + size(lines[index] ?? "") <= target) {
+    while (anchor > 0 && index < lines.length - 1 && count + size(lines[index] ?? "") <= anchor) {
       count += size(lines[index] ?? "");
       index++;
     }
     scroll.offset = index;
   }
-  reflow.set(scroll, { width, lines });
+  reflow.set(scroll, { width, lines, anchor: scroll.offset === "end" ? undefined : anchor });
 }
 
 /**
