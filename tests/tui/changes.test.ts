@@ -285,6 +285,43 @@ async function openChanges(fixture: Fixture) {
 describe("terminal changes view", () => {
   setDefaultTimeout(20_000);
 
+  test("e expands and collapses queued conversation inputs", async () => {
+    await using fixture = createFixture();
+    await openConversation(fixture);
+    const conversation = await fixture.take(
+      (request) => request.path === "/board/detail" && request.params.get("kind") === "conversation",
+      "conversation stream",
+    );
+    conversation.write({
+      view: { conversation: { id: "conversation" }, entries: [], docs: {} },
+      earlier: [],
+      queued: [
+        { from: "coding agent", text: "First queued instruction", mode: "steer" },
+        { from: "coding agent", text: "Second distinct request", mode: "followUp" },
+      ],
+    });
+    await fixture.waitForScreen("queue preview", (text) => text.includes("First queued instruction"));
+    const expectPreview = (screen: string) => {
+      expect(screen).toContain("First queued instruction");
+      expect(screen).toContain("+1 more");
+      expect(screen).toContain("Expand queue");
+      expect(screen).not.toContain("Second distinct request");
+      expect(screen).not.toContain("Collapse queue");
+    };
+    expectPreview(fixture.screen());
+
+    fixture.app.handleInput("e");
+    const expanded = fixture.screen();
+    expect(expanded).toContain("First queued instruction");
+    expect(expanded).toContain("Second distinct request");
+    expect(expanded).toContain("Collapse queue");
+    expect(expanded).not.toContain("+1 more");
+    expect(expanded).not.toContain("Expand queue");
+
+    fixture.app.handleInput("e");
+    expectPreview(fixture.screen());
+  });
+
   test("the room header shows fresh counts, singular grammar, empty and retained failures", async () => {
     await using fixture = createFixture();
     const { changes } = await openConversation(fixture);
