@@ -16,7 +16,7 @@ const entry = ({ path, content }: Pick<Page, "path" | "content">): PageView => (
 const fields = "path, content, token, created_at AS createdAt, updated_at AS updatedAt";
 
 /** Role grants are additive; a removed role fails closed. */
-export function canPage(role: Worker | undefined, path: string, access: "read" | "write"): boolean {
+function canPage(role: Worker | undefined, path: string, access: "read" | "write"): boolean {
   if (!role) return false;
   if (role.pages === undefined) return access === "read";
   return Object.entries(role.pages).some(
@@ -24,7 +24,12 @@ export function canPage(role: Worker | undefined, path: string, access: "read" |
   );
 }
 
-export class RolePages {
+function requirePage(path: string, page: Page | null): Page {
+  if (!page) throw new Error(`No page "${path}". page_list shows the pages.`);
+  return page;
+}
+
+class RolePages {
   constructor(
     private readonly pages: Pages,
     private readonly current: () => Worker | undefined,
@@ -36,18 +41,17 @@ export class RolePages {
   canWrite(path: string): boolean {
     return canPage(this.current(), path, "write");
   }
-  paths(): string[] {
-    return this.pages.paths((path) => this.canRead(path));
-  }
   list(): PageView[] {
     return this.pages.list((path) => this.canRead(path));
   }
   search(query: string): PageView[] {
     return this.pages.search(query, (path) => this.canRead(path));
   }
+  find(path: string): Page | null {
+    return this.canRead(path) ? this.pages.find(path) : null;
+  }
   read(path: string): Page {
-    if (!this.canRead(path)) throw new Error(`No page "${path}". page_list shows the pages.`);
-    return this.pages.read(path);
+    return requirePage(path, this.find(path));
   }
   write(path: string, content: string, token?: string): Page {
     if (!this.canWrite(path)) throw new Error(`Cannot write page "${path}".`);
@@ -64,14 +68,6 @@ export class Pages {
     return new RolePages(this, current);
   }
 
-  paths(allow: (path: string) => boolean = () => true): string[] {
-    return this.db
-      .query<{ path: string }, []>("SELECT path FROM pages ORDER BY path")
-      .all()
-      .map(({ path }) => path)
-      .filter(allow);
-  }
-
   list(allow: (path: string) => boolean = () => true): PageView[] {
     return this.db
       .query<Pick<Page, "path" | "content">, []>("SELECT path, content FROM pages ORDER BY path")
@@ -80,10 +76,12 @@ export class Pages {
       .map(entry);
   }
 
+  find(path: string): Page | null {
+    return this.db.query<Page, [string]>(`SELECT ${fields} FROM pages WHERE path = ?`).get(path);
+  }
+
   read(path: string): Page {
-    const page = this.db.query<Page, [string]>(`SELECT ${fields} FROM pages WHERE path = ?`).get(path);
-    if (!page) throw new Error(`No page "${path}". page_list shows the pages.`);
-    return page;
+    return requirePage(path, this.find(path));
   }
 
   /** Writes the page. With `token`, only if the page is still as it was when that token was read. */
@@ -116,7 +114,7 @@ export class Pages {
 
   /** A page's text and last edit time; authors are not stored. */
   content(path: string): PageContent | null {
-    const page = this.db.query<Page, [string]>(`SELECT ${fields} FROM pages WHERE path = ?`).get(path);
+    const page = this.find(path);
     return page && { text: page.content, at: page.updatedAt };
   }
 

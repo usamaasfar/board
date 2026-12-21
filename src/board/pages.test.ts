@@ -114,7 +114,6 @@ describe("Pages", () => {
 describe("role page access", () => {
   test("validates grants and applies strongest matching slash-boundary grant", async () => {
     const { File } = await import("../config/schema.ts");
-    const { canPage } = await import("./pages.ts");
     const base = { name: "board", manager: { model: "test/model", thinking: "off" }, workers: {} };
     for (const path of ["./reports", "reports/", "reports//x", "Reports"]) {
       expect(File.safeParse({ ...base, manager: { ...base.manager, pages: { [path]: "read" } } }).success).toBe(false);
@@ -126,19 +125,23 @@ describe("role page access", () => {
         pages: { reports: "write", "reports/narrow": "read", public: "read", "public/edit": "write" },
       },
     });
+    using db = openDatabase(":memory:");
+    const pages = new Pages(db);
     const role = { name: "manager", ...parsed.manager };
-    expect(canPage(role, "reports/narrow/deep", "write")).toBe(true);
-    expect(canPage(role, "reports-private", "read")).toBe(false);
-    expect(canPage(role, "public/edit", "write")).toBe(true);
-    expect(canPage(role, "public", "write")).toBe(false);
-    expect(canPage({ ...role, pages: {} }, "reports", "read")).toBe(false);
-    expect(canPage({ ...role, pages: undefined }, "reports", "read")).toBe(true);
-    expect(canPage({ ...role, pages: undefined }, "reports", "write")).toBe(false);
-    expect(canPage(undefined, "reports", "read")).toBe(false);
+    const scoped = pages.forRole(() => role);
+    expect(scoped.canWrite("reports/narrow/deep")).toBe(true);
+    expect(scoped.canRead("reports-private")).toBe(false);
+    expect(scoped.canWrite("public/edit")).toBe(true);
+    expect(scoped.canWrite("public")).toBe(false);
+    expect(pages.forRole(() => ({ ...role, pages: {} })).canRead("reports")).toBe(false);
+    const omitted = pages.forRole(() => ({ ...role, pages: undefined }));
+    expect(omitted.canRead("reports")).toBe(true);
+    expect(omitted.canWrite("reports")).toBe(false);
+    expect(pages.forRole(() => undefined).canRead("reports")).toBe(false);
   });
 
   test("briefings and warnings omit inaccessible configured paths", async () => {
-    const { briefing, missingPageWarnings } = await import("./extensions/roles.ts");
+    const { briefing, pageWarnings } = await import("./extensions/roles.ts");
     const db = openDatabase(":memory:");
     try {
       const pages = new Pages(db);
@@ -161,12 +164,7 @@ describe("role page access", () => {
       expect(rendered).toContain("skills/missing");
       expect(rendered).not.toContain("private");
       expect(rendered).not.toContain("hidden");
-      expect(
-        missingPageWarnings(
-          [role],
-          pages.list().map(({ path }) => path),
-        ),
-      ).toEqual(["engineer: missing configured pages public/missing, skills/missing"]);
+      expect(pageWarnings(role, pages)).toEqual(["engineer: missing configured pages public/missing, skills/missing"]);
     } finally {
       db.close();
     }

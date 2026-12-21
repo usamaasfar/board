@@ -345,10 +345,12 @@ test("role page grants apply to real manager tools and reload in the same room",
   const prompts: string[] = [];
   await using fixture = await createFixture({
     config: (repo) =>
-      `name: room-test\ncwd: ${JSON.stringify(repo)}\nmanager:\n  model: test-model/fake-1\n  thinking: off\n  instructions: [private/secret, public/missing]\n  skills: [hidden]\n  pages: {reports: write, public: read}\nworkers: {}\n`,
+      `name: room-test\ncwd: ${JSON.stringify(repo)}\nmanager:\n  model: test-model/fake-1\n  thinking: off\n  instructions: [private/secret, reports/instructions, public/missing]\n  skills: [hidden, review]\n  pages: {reports: write, public: read, skills/review: read}\nworkers: {}\n`,
     reply: async (context) => {
-      const system = context.messages.find((message) => message.role === "system");
-      prompts[phase] = JSON.stringify(system);
+      const system = context.messages.findLast(
+        (message) => message.role === "system" && message.sections?.manager !== undefined,
+      );
+      prompts[phase] = system?.role === "system" ? (system.sections?.manager ?? "") : "";
       const actions = plans[phase] ?? [];
       if (step++ === 0)
         return fauxAssistantMessage(
@@ -361,6 +363,8 @@ test("role page grants apply to real manager tools and reload in the same room",
   });
   const board = await fixture.open();
   board.board.pages.write("reports/old", "old");
+  board.board.pages.write("reports/instructions", "REPORT INSTRUCTIONS");
+  board.board.pages.write("skills/review", "---\ndescription: Review reports\n---\nREVIEW SKILL");
   board.board.pages.write("private/secret", "# Secret title\nSECRET CONTENT");
   board.board.pages.write("skills/hidden", "invalid skill without frontmatter");
   await board.call("room_create", { message: "exercise grants" });
@@ -384,6 +388,8 @@ test("role page grants apply to real manager tools and reload in the same room",
   expect(prompts[0]).not.toContain("SECRET CONTENT");
   expect(prompts[0]).not.toContain("skills/hidden");
   expect(prompts[0]).toContain("public/missing");
+  expect(prompts[0]).toContain("REPORT INSTRUCTIONS");
+  expect(prompts[0]).toContain("skills/review");
   expect(board.board.pages.read("reports/new").content).toBe("NEW REPORT");
 
   for (phase = 1; phase <= 3; phase++) {
@@ -402,6 +408,10 @@ test("role page grants apply to real manager tools and reload in the same room",
   }
   expect(results[1]?.[0]?.text).toContain("NEW REPORT");
   expect(results[1]?.[1]?.isError).toBe(true);
+  expect(prompts[1]).toContain("REPORT INSTRUCTIONS");
+  expect(prompts[1]).not.toContain("skills/review");
+  expect(prompts[2]).not.toContain("REPORT INSTRUCTIONS");
+  expect(prompts[2]).not.toContain("skills/review");
   expect(results[2]?.[0]?.text).toBe("No pages.");
   expect(results[2]?.[1]?.isError).toBe(true);
   expect(results[2]?.[2]?.isError).toBe(true);

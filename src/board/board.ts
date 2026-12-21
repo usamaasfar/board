@@ -7,11 +7,10 @@ import type { Config, Worker } from "../config/schema.ts";
 import type { Auth } from "../integrations/auth.ts";
 import { checkModels, loadModels, refreshModels, splitModel } from "../integrations/models.ts";
 import type { Author } from "../shared/author.ts";
-import { invalidSkill, skillPath } from "../shared/pages.ts";
 import { openDatabase } from "./database.ts";
 import { createExtensions } from "./extensions/index.ts";
 import { McpServers } from "./extensions/mcp.ts";
-import { missingPageWarnings } from "./extensions/roles.ts";
+import { pageWarnings } from "./extensions/roles.ts";
 import { managerExtensionSelection, reconcileExtensionSelection } from "./extensions/selection.ts";
 import { openHarness } from "./harness.ts";
 import { Overview } from "./overview.ts";
@@ -50,18 +49,7 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
   let config = initial;
   const tasks = new Tasks(db, () => config.statuses);
   const pages = new Pages(db);
-  const warnings = () => {
-    const participants = [config.manager, ...config.workers];
-    const invalid = participants.flatMap((participant) => {
-      const visible = pages.forRole(() => participant).list();
-      return participant.skills.flatMap((skill) => {
-        const page = visible.find(({ path }) => path === skillPath(skill));
-        const why = page && invalidSkill(page);
-        return why ? [`${participant.name}: ${page?.path} ${why}.`] : [];
-      });
-    });
-    return [...missingPageWarnings(participants, pages.paths()), ...invalid];
-  };
+  const warnings = () => [config.manager, ...config.workers].flatMap((participant) => pageWarnings(participant, pages));
   for (const warning of warnings()) console.warn(warning);
   let harness: Harness;
   const makeExtensions = (roles: readonly Worker[]) =>
