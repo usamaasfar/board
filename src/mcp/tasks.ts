@@ -1,5 +1,5 @@
 import * as z from "zod";
-import type { Task } from "../board/tasks.ts";
+import type { Task, TaskChange, Tasks } from "../board/tasks.ts";
 import type { Register } from "./server.ts";
 
 /** `3m ago`, `2h ago`. */
@@ -19,6 +19,36 @@ const taskCard = ({ id, status, title, description, createdAt, updatedAt }: Task
 
 const task = z.string().describe("A task's id: t-3.");
 
+export function taskList({ tasks }: { tasks: Pick<Tasks, "list"> }, { status }: { status?: string }) {
+  return taskLines(tasks.list(status));
+}
+
+export function taskSearch({ tasks }: { tasks: Pick<Tasks, "search"> }, { query }: { query: string }) {
+  return taskLines(tasks.search(query));
+}
+
+export function taskRead({ tasks }: { tasks: Pick<Tasks, "read"> }, { task }: { task: string }) {
+  return taskCard(tasks.read(task));
+}
+
+export function taskCreate(
+  { tasks }: { tasks: Pick<Tasks, "create" | "firstStatus"> },
+  { title, description, status }: { title: string; description?: string; status?: string },
+) {
+  return taskCard(tasks.create(title, status ?? tasks.firstStatus(), description));
+}
+
+export function taskUpdate(
+  { tasks }: { tasks: Pick<Tasks, "update"> },
+  { task, ...change }: { task: string } & TaskChange,
+) {
+  return taskCard(tasks.update(task, change));
+}
+
+export function taskDelete({ tasks }: { tasks: Pick<Tasks, "delete"> }, { task }: { task: string }) {
+  return `Deleted ${tasks.delete(task).id}.`;
+}
+
 /** The coding agent's commitments: only it creates, edits, moves and deletes them. */
 export function taskTools(register: Register) {
   register(
@@ -27,7 +57,7 @@ export function taskTools(register: Register) {
       description: "The Board's tasks, newest first, optionally filtered by status.",
       inputSchema: z.object({ status: z.string().optional() }),
     },
-    ({ tasks }, { status }) => taskLines(tasks.list(status)),
+    taskList,
   );
   register(
     "task_search",
@@ -35,13 +65,9 @@ export function taskTools(register: Register) {
       description: "Tasks whose id, title or description contain every word of the query.",
       inputSchema: z.object({ query: z.string() }),
     },
-    ({ tasks }, { query }) => taskLines(tasks.search(query)),
+    taskSearch,
   );
-  register(
-    "task_read",
-    { description: "A task in full.", inputSchema: z.object({ task }) },
-    ({ tasks }, { task: id }) => taskCard(tasks.read(id)),
-  );
+  register("task_read", { description: "A task in full.", inputSchema: z.object({ task }) }, taskRead);
   register(
     "task_create",
     {
@@ -53,8 +79,7 @@ export function taskTools(register: Register) {
         status: z.string().optional(),
       }),
     },
-    ({ tasks }, { title, description, status }) =>
-      taskCard(tasks.create(title, status ?? tasks.firstStatus(), description)),
+    taskCreate,
   );
   register(
     "task_update",
@@ -67,11 +92,7 @@ export function taskTools(register: Register) {
         status: z.string().optional(),
       }),
     },
-    ({ tasks }, { task: id, ...change }) => taskCard(tasks.update(id, change)),
+    taskUpdate,
   );
-  register(
-    "task_delete",
-    { description: "Delete a task.", inputSchema: z.object({ task }) },
-    ({ tasks }, { task: id }) => `Deleted ${tasks.delete(id).id}.`,
-  );
+  register("task_delete", { description: "Delete a task.", inputSchema: z.object({ task }) }, taskDelete);
 }
