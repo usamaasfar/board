@@ -1,8 +1,9 @@
 import { defineExtension, section } from "@earendil-works/pi-durable";
 import type { Worker } from "../../config/schema.ts";
 import { skillPath } from "../../shared/pages.ts";
-import type { Pages } from "../pages.ts";
+import { canPage, type Pages } from "../pages.ts";
 import { roleExtensionName } from "./selection.ts";
+import { pageTools } from "./workspace.ts";
 
 /** Configured page paths a participant names: instructions in order, then skills, without duplicates. */
 function configuredPages(participant: Worker): string[] {
@@ -13,7 +14,7 @@ function configuredPages(participant: Worker): string[] {
 /** Configured pages this participant names that aren't in `paths` yet. */
 function missingPages(participant: Worker, paths: readonly string[]): string[] {
   const existing = new Set(paths);
-  return configuredPages(participant).filter((path) => !existing.has(path));
+  return configuredPages(participant).filter((path) => canPage(participant, path, "read") && !existing.has(path));
 }
 
 /** One warning for each participant whose configured pages don't exist yet: its role, and the missing paths. */
@@ -32,9 +33,10 @@ export function missingPageWarnings(participants: readonly Worker[], paths: read
  */
 export function briefing(participant: Worker, pages: Pages): string[] {
   const { instructions, skills } = participant;
-  const paths = pages.list().map(({ path }) => path);
+  const scoped = pages.forRole(() => participant);
+  const paths = scoped.paths();
   const written = Array.isArray(instructions)
-    ? instructions.filter((path) => paths.includes(path)).map((path) => pages.read(path).content)
+    ? instructions.filter((path) => paths.includes(path)).map((path) => scoped.read(path).content)
     : [instructions];
   const loadable = skills.map(skillPath).filter((path) => paths.includes(path));
   const missing = missingPages(participant, paths);
@@ -80,17 +82,21 @@ commands and results behind it, what you saw and what you only read, and
 what you couldn't check.`;
 
 /** For each role, what its workers run with: its instructions, and the skills it can load. */
-export function createRoleExtensions(roles: readonly Worker[], pages: Pages) {
+export function createRoleExtensions(roles: readonly Worker[], pages: Pages, currentRoles: () => readonly Worker[]) {
   return roles.map((role) =>
     defineExtension({
       name: roleExtensionName(role),
+      tools: pageTools(pages, () => currentRoles().find(({ name }) => name === role.name)),
       sections: [
         // Built on every request, so a page's latest text applies.
-        section("worker", () =>
-          [`You are this room's ${role.name}. ${role.role}`, BOARD_WORKER_INSTRUCTION, ...briefing(role, pages)].join(
-            "\n\n",
-          ),
-        ),
+        section("worker", () => {
+          const current = currentRoles().find(({ name }) => name === role.name);
+          return [
+            `You are this room's ${role.name}. ${current?.role ?? ""}`,
+            BOARD_WORKER_INSTRUCTION,
+            ...(current ? briefing(current, pages) : []),
+          ].join("\n\n");
+        }),
       ],
     }),
   );

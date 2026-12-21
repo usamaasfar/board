@@ -9,8 +9,8 @@ export type PageView = {
   description?: string;
 };
 
-/** A page: its text, who wrote it (`coding agent`, `#3 manager`) and when. */
-export type PageContent = { text: string; by: string; at: number };
+/** A page: its text and last edit time. Authors are not stored. */
+export type PageContent = { text: string; at: number };
 
 const SEGMENT = "[a-z0-9][a-z0-9-]*";
 

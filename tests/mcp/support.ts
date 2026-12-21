@@ -122,7 +122,7 @@ async function bounded<T>(promise: Promise<T>, description: string, state: () =>
   }
 }
 
-function createFakeModel(reply?: FakeModelReply) {
+function createFakeModel(reply?: FakeModelReply, responses?: number) {
   const requests: string[][] = [];
   const faux = fauxProvider({ provider: "test-model", models: [{ id: "fake-1", reasoning: false }] });
   const answer = reply ?? (() => fauxAssistantMessage(ANSWER));
@@ -136,7 +136,7 @@ function createFakeModel(reply?: FakeModelReply) {
     return answer(context, options);
   };
   // Plain rooms and sandboxes get the prior three responses; scripted workers use a fixed modest budget.
-  faux.setResponses(Array.from({ length: reply === undefined ? 3 : 8 }, () => respond));
+  faux.setResponses(Array.from({ length: responses ?? (reply === undefined ? 3 : 8) }, () => respond));
   return {
     provider: faux.provider,
     requests,
@@ -330,6 +330,7 @@ export type FixtureOptions = {
   config?: (repo: string) => string;
   /** Scripts model responses; the default answers with `ANSWER`. */
   reply?: FakeModelReply;
+  responses?: number;
 };
 
 export async function createFixture(options: FixtureOptions = {}) {
@@ -358,7 +359,7 @@ export async function createFixture(options: FixtureOptions = {}) {
       durable: join(dir, "durable.sqlite"),
       clones: join(dir, "clones"),
     };
-    const model = createFakeModel(options.reply);
+    const model = createFakeModel(options.reply, options.responses);
     const vm = createFakeVm(join(caseDir, "vm"));
     const gates: Gate[] = [];
     const boards: { close: () => Promise<void> }[] = [];

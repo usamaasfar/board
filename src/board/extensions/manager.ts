@@ -5,6 +5,7 @@ import type { Pages } from "../pages.ts";
 import { activity, createWorker, listWorkers, sendWorker, stopWorker } from "../rooms/sessions.ts";
 import { briefing } from "./roles.ts";
 import { managerExtensionName } from "./selection.ts";
+import { pageTools } from "./workspace.ts";
 
 const BOARD_MANAGER_INSTRUCTION = `You manage this room for the coding agent, who works with the developer.
 You own the outcome it asked for, from its brief to a result it can
@@ -95,7 +96,7 @@ function elapsed(ms: number): string {
 }
 
 export function createManagerExtension(
-  manager: Worker,
+  manager: () => Worker,
   roles: () => readonly Worker[],
   pages: Pages,
   harness: () => Harness,
@@ -105,12 +106,13 @@ export function createManagerExtension(
     sections: [
       // Built on every request, so a page's latest text and roles apply.
       section("manager", () =>
-        [BOARD_MANAGER_INSTRUCTION, availableWorkers(roles()), manager.role, ...briefing(manager, pages)]
+        [BOARD_MANAGER_INSTRUCTION, availableWorkers(roles()), manager().role, ...briefing(manager(), pages)]
           .filter(Boolean)
           .join("\n\n"),
       ),
     ],
     tools: [
+      ...pageTools(pages, manager),
       defineTool({
         name: "worker_create",
         description: "Start a configured worker with its brief. Its answer comes back to you.",
@@ -141,7 +143,7 @@ export function createManagerExtension(
             workers.map(async ({ id, conversationId, working }) => {
               const parts = [id, working ? "working" : "idle"];
               if (!working) return parts.join("  ");
-              const { doing, since } = await activity(harnessReader, conversationId, context);
+              const { doing, since } = await activity(harnessReader, conversationId, context, true);
               parts.push(doing);
               if (since !== undefined) parts.push(elapsed(Date.now() - since));
               return parts.join("  ");

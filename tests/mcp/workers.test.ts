@@ -311,3 +311,210 @@ describe("workers over MCP", () => {
     expect(managerHistory.split(`input: ${FOLLOW_UP_ANSWER}`)).toHaveLength(2);
   });
 });
+
+test("role page grants apply to real manager tools and reload in the same room", async () => {
+  const { loadConfig } = await import("../../src/config/load.ts");
+  const { join } = await import("node:path");
+  const plans = [
+    [
+      ["page_list", {}],
+      ["page_search", { query: "secret" }],
+      ["page_read", { path: "private/secret" }],
+      ["page_read", { path: "private/missing" }],
+      ["page_write", { path: "reports/new", content: "NEW REPORT" }],
+      ["page_write", { path: "reports/old", content: "NO", token: "stale" }],
+      ["page_write", { path: "private/secret", content: "NO" }],
+    ],
+    [
+      ["page_read", { path: "reports/new" }],
+      ["page_write", { path: "reports/new", content: "NO" }],
+    ],
+    [
+      ["page_list", {}],
+      ["page_read", { path: "reports/new" }],
+      ["page_write", { path: "reports/new", content: "NO" }],
+    ],
+    [
+      ["page_read", { path: "private/secret" }],
+      ["page_write", { path: "reports/new", content: "NO" }],
+    ],
+  ] as const;
+  let phase = 0;
+  let step = 0;
+  const results: ReturnType<typeof toolResults>[] = [[], [], [], []];
+  const prompts: string[] = [];
+  await using fixture = await createFixture({
+    config: (repo) =>
+      `name: room-test\ncwd: ${JSON.stringify(repo)}\nmanager:\n  model: test-model/fake-1\n  thinking: off\n  instructions: [private/secret, public/missing]\n  skills: [hidden]\n  pages: {reports: write, public: read}\nworkers: {}\n`,
+    reply: async (context) => {
+      const system = context.messages.find((message) => message.role === "system");
+      prompts[phase] = JSON.stringify(system);
+      const actions = plans[phase] ?? [];
+      if (step++ === 0)
+        return fauxAssistantMessage(
+          actions.map(([name, args]) => fauxToolCall(name, args)),
+          { stopReason: "toolUse" },
+        );
+      results[phase] = toolResults(context).slice(-actions.length);
+      return fauxAssistantMessage(`phase-${phase}-done`);
+    },
+  });
+  const board = await fixture.open();
+  board.board.pages.write("reports/old", "old");
+  board.board.pages.write("private/secret", "# Secret title\nSECRET CONTENT");
+  board.board.pages.write("skills/hidden", "invalid skill without frontmatter");
+  await board.call("room_create", { message: "exercise grants" });
+  await untilMcp(
+    board.board,
+    "first page tool sequence",
+    async () =>
+      (await board.call("room_read", { room: 1 })).text.includes("phase-0-done") &&
+      (await board.call("room_read", { room: 1 })).text.includes("(open, idle)"),
+  );
+  expect(results[0]?.[0]?.text).not.toContain("private");
+  expect(results[0]?.[0]?.text).not.toContain("Secret title");
+  expect(results[0]?.[1]?.text).not.toContain("private");
+  expect(results[0]?.[2]?.isError).toBe(true);
+  expect(results[0]?.[2]?.text.replace("private/secret", "PATH")).toBe(
+    results[0]?.[3]?.text.replace("private/missing", "PATH"),
+  );
+  expect(results[0]?.[4]?.isError).toBe(false);
+  expect(results[0]?.[5]?.isError).toBe(true);
+  expect(results[0]?.[6]?.isError).toBe(true);
+  expect(prompts[0]).not.toContain("SECRET CONTENT");
+  expect(prompts[0]).not.toContain("skills/hidden");
+  expect(prompts[0]).toContain("public/missing");
+  expect(board.board.pages.read("reports/new").content).toBe("NEW REPORT");
+
+  for (phase = 1; phase <= 3; phase++) {
+    const config = await loadConfig(join(fixture.repo, "..", "board.yaml"));
+    step = 0;
+    config.manager.pages = phase === 1 ? { reports: "read" } : phase === 2 ? {} : undefined;
+    await board.board.reload(config);
+    await board.call("room_send", { room: 1, message: `continue phase ${phase}` });
+    await untilMcp(
+      board.board,
+      `page tool sequence ${phase}`,
+      async () =>
+        (await board.call("room_read", { room: 1 })).text.includes(`phase-${phase}-done`) &&
+        (await board.call("room_read", { room: 1 })).text.includes("(open, idle)"),
+    );
+  }
+  expect(results[1]?.[0]?.text).toContain("NEW REPORT");
+  expect(results[1]?.[1]?.isError).toBe(true);
+  expect(results[2]?.[0]?.text).toBe("No pages.");
+  expect(results[2]?.[1]?.isError).toBe(true);
+  expect(results[2]?.[2]?.isError).toBe(true);
+  expect(results[3]?.[0]?.text).toContain("SECRET CONTENT");
+  expect(board.board.warnings()).toContain("manager: skills/hidden has no description in its frontmatter.");
+  expect(results[3]?.[1]?.isError).toBe(true);
+}, 30_000);
+
+test("worker pages follow reload and removed roles retain tasks without page grants", async () => {
+  const { loadConfig } = await import("../../src/config/load.ts");
+  const { join } = await import("node:path");
+  let phase = 0;
+  let managerStarted = false;
+  let managerCaptured = false;
+  let workerStep = 0;
+  const managerResults: ReturnType<typeof toolResults>[] = [[], [], []];
+  const workerResults: ReturnType<typeof toolResults>[] = [[], [], []];
+  const prompts: string[] = [];
+  await using fixture = await createFixture({
+    responses: 30,
+    config: (repo) =>
+      `name: room-test\ncwd: ${JSON.stringify(repo)}\nmanager:\n  model: test-model/fake-1\n  thinking: off\n  pages: {}\nworkers:\n  engineer:\n    model: test-model/fake-1\n    thinking: off\n    role: Engineer\n    instructions: [private/secret, reports/instruction]\n    pages: {reports: write}\n`,
+    reply: async (context) => {
+      const worker =
+        isWorker(context) ||
+        context.messages.some(
+          (message) => message.role === "user" && JSON.stringify(message.content).includes("worker-brief-marker"),
+        );
+      if (worker) {
+        prompts[phase] = JSON.stringify(context.messages.find((message) => message.role === "system"));
+        if (workerStep++ === 0) {
+          return fauxAssistantMessage(
+            [
+              fauxToolCall("page_read", { path: "reports/input" }),
+              fauxToolCall("page_write", { path: "reports/doc", content: `worker phase ${phase}` }),
+              fauxToolCall("page_read", { path: "private/secret" }),
+              fauxToolCall("task_list", {}),
+            ],
+            { stopReason: "toolUse" },
+          );
+        }
+        workerResults[phase] = toolResults(context).slice(-4);
+        return fauxAssistantMessage(`worker-result-${phase}`);
+      }
+      if (!managerStarted) {
+        managerStarted = true;
+        const workerCall = fauxToolCall(
+          phase === 0 ? "worker_create" : "worker_send",
+          phase === 0
+            ? { worker: "engineer", brief: "worker-brief-marker" }
+            : { id: "1-engineer", message: `worker followup ${phase}` },
+        );
+        return fauxAssistantMessage(
+          phase === 0
+            ? [fauxToolCall("page_list", {}), fauxToolCall("page_read", { path: "reports/doc" }), workerCall]
+            : [fauxToolCall("page_read", { path: "reports/doc" }), workerCall],
+          { stopReason: "toolUse" },
+        );
+      }
+      if (!managerCaptured) {
+        managerCaptured = true;
+        managerResults[phase] = toolResults(context).slice(phase === 0 ? -3 : -2);
+      }
+      return fauxAssistantMessage(`manager-result-${phase}`);
+    },
+  });
+  const board = await fixture.open();
+  board.board.pages.write("private/secret", "PRIVATE WORKER SECRET");
+  board.board.pages.write("reports/doc", "initial");
+  board.board.pages.write("reports/input", "input text");
+  board.board.pages.write("reports/instruction", "WORKER INSTRUCTION");
+  await board.call("room_create", { message: "Start worker" });
+  await untilMcp(
+    board.board,
+    "worker initial result",
+    async () =>
+      (await board.call("room_read", { room: 1, limit: 30 })).text.includes("worker-result-0") &&
+      (await board.call("room_read", { room: 1 })).text.includes("(open, idle)"),
+  );
+  expect(workerResults[0]?.[0]?.text).toContain("input text");
+  expect(managerResults[0]?.[0]?.text).toBe("No pages.");
+  expect(managerResults[0]?.[1]?.isError).toBe(true);
+  expect(workerResults[0]?.[1]?.isError).toBe(false);
+  expect(workerResults[0]?.[2]?.isError).toBe(true);
+  expect(workerResults[0]?.[3]?.isError).toBe(false);
+  expect(prompts[0]).toContain("WORKER INSTRUCTION");
+  expect(prompts[0]).not.toContain("PRIVATE WORKER SECRET");
+  for (phase = 1; phase <= 2; phase++) {
+    const config = await loadConfig(join(fixture.repo, "..", "board.yaml"));
+    managerStarted = false;
+    managerCaptured = false;
+    workerStep = 0;
+    if (phase === 1) {
+      const worker = config.workers[0];
+      if (!worker) throw new Error("Missing fixture worker");
+      worker.pages = { reports: "read" };
+      config.manager.pages = { reports: "read" };
+    } else config.workers = [];
+    await board.board.reload(config);
+    await board.call("room_send", { room: 1, message: `Resume worker ${phase}` });
+    await untilMcp(
+      board.board,
+      `worker result ${phase}`,
+      async () =>
+        (await board.call("room_read", { room: 1, limit: 30 })).text.includes(`worker-result-${phase}`) &&
+        (await board.call("room_read", { room: 1 })).text.includes("(open, idle)"),
+    );
+  }
+  expect(managerResults[1]?.[0]?.text).toContain("worker phase 0");
+  expect(workerResults[1]?.[0]?.text).toContain("input text");
+  expect(workerResults[1]?.[1]?.isError).toBe(true);
+  expect(workerResults[2]?.[0]?.isError).toBe(true);
+  expect(workerResults[2]?.[1]?.isError).toBe(true);
+  expect(workerResults[2]?.[3]?.isError).toBe(false);
+  expect(board.board.pages.read("reports/doc").content).toBe("worker phase 0");
+}, 30_000);

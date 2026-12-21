@@ -11,19 +11,19 @@ import { createWorkspaceExtension } from "./workspace.ts";
  * manager renders its prompt or creates a worker, so those follow a reload.
  */
 export function createExtensions(
-  manager: Worker,
   roles: readonly Worker[],
+  currentManager: () => Worker,
   currentRoles: () => readonly Worker[],
   tasks: Tasks,
   pages: Pages,
   harness: () => Harness,
 ) {
   return {
-    /** Read-only tasks and pages: every conversation has these. */
-    workspace: createWorkspaceExtension(tasks, pages),
+    /** Read-only tasks: every conversation has these. */
+    workspace: createWorkspaceExtension(tasks),
     /** The manager's prompt and its worker tools. */
-    manager: createManagerExtension(manager, currentRoles, pages, harness),
+    manager: createManagerExtension(currentManager, currentRoles, pages, harness),
     /** One per role: what its workers run with. */
-    roles: createRoleExtensions(roles, pages),
+    roles: createRoleExtensions(roles, pages, currentRoles),
   };
 }
