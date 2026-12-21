@@ -77,7 +77,7 @@ Answer the manager yourself when the developer's intent already settles the ques
 
 **Pages keep what another room will need.** They're the Board's memory for its agents, not a wiki. Find prior decisions with `page_search` or list them all with `page_list`. Read the page before editing. Use `page_write` with the full Markdown `content` and the opaque edit token from `page_read` when replacing an existing page. On conflict, reread and reconcile. Pages keep only their current text; `page_delete` removes the page. Manager and worker `pages` grants in `board.yaml` can limit reads and allow writes. Do not grant write access to instructions or skills unless you trust that role to direct the readers.
 
-Managers and workers read pages but don’t write them. When a room finds something future rooms need, write it yourself where they can discover it. For example, save the cold-start benchmark procedure and why it matters, not a running log of who's measuring it.
+When a room finds something future rooms need, save it where the roles that need it can read it. For example, save the cold-start benchmark procedure and why it matters, not a running log of who's measuring it.
 
 ## Review and land the work
 
