@@ -6,13 +6,13 @@ import { openDatabase } from "../../../src/board/database.ts";
 import { Pages } from "../../../src/board/pages.ts";
 import { Tasks } from "../../../src/board/tasks.ts";
 
-export async function storedBoard() {
+export async function storedBoard(statuses = [{ name: "open" }]) {
   const dir = await mkdtemp(join(tmpdir(), "board-mcp-pages-"));
   try {
     const db = openDatabase(join(dir, "board.sqlite"));
     const board = {
       pages: new Pages(db),
-      tasks: new Tasks(db, () => [{ name: "open" }]),
+      tasks: new Tasks(db, () => statuses),
       get rooms(): Board["rooms"] {
         throw new Error("Rooms not available in stored-board fixture.");
       },

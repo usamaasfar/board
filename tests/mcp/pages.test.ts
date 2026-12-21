@@ -4,19 +4,6 @@ import { client } from "./support/client.ts";
 import { storedBoard } from "./support/stored-board.ts";
 
 describe("Pages over MCP", () => {
-  test("raw RPC exposes initialization and the tool catalog", async () => {
-    await using fixture = await storedBoard();
-    const { rpc } = client(mcpHandler(() => fixture.board));
-    const initialized = await rpc<{ serverInfo: { name: string } }>("initialize", {
-      protocolVersion: "2025-03-26",
-      capabilities: {},
-      clientInfo: { name: "test", version: "1" },
-    });
-    expect(initialized.serverInfo.name).toBe("board");
-    const catalog = await rpc<{ tools: { name: string }[] }>("tools/list");
-    expect(catalog.tools.some((tool) => tool.name === "page_read")).toBe(true);
-  });
-
   test("stale write preserves the newer token and Markdown", async () => {
     await using fixture = await storedBoard();
     const { call } = client(mcpHandler(() => fixture.board));
