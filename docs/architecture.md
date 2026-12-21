@@ -15,19 +15,19 @@ CLI ─────────── process management ────┘   ├�
 
 Dependencies point down: the runtime never imports the server, MCP, CLI or terminal.
 
-| Folder                                          | Owns                                                                                                     |
-| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| [`config/`](../src/config/)                     | The `board.yaml` schema and loading; the Board home and each Board’s paths.                              |
-| [`integrations/`](../src/integrations/)         | Sign-ins, model providers, and outgoing MCP clients.                                                     |
-| [`board/`](../src/board/)                       | The runtime: `openBoard` composes everything below it.                                                   |
-| `board/tasks.ts`, `board/pages.ts`              | Commitments and shared pages, in Board’s own SQLite. The coding agent writes tasks; page writes can also be granted by role.                  |
-| [`board/rooms/`](../src/board/rooms/)           | Rooms, worker sessions, reporters, closing, and what counts as an answer or a page of history.           |
-| [`board/extensions/`](../src/board/extensions/) | What the manager and each worker role can do: read-only task and page tools, worker tools, role prompts. |
-| [`board/sandbox/`](../src/board/sandbox/)       | Clones and VMs, the execution environment inside them, and Git transfers.                                |
-| [`mcp/`](../src/mcp/)                           | The tools coding agents call, one module per capability.                                                 |
-| [`server/`](../src/server/)                     | The process: lock, HTTP, token and origin checks, private streams.                                       |
-| [`cli/`](../src/cli/)                           | Registration and process control.                                                                        |
-| [`tui/`](../src/tui/)                           | The read-only terminal. It reads [`shared/`](../src/shared/) and the streams, never the runtime.         |
+| Folder                                          | Owns                                                                                             |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| [`config/`](../src/config/)                     | The `board.yaml` schema and loading; the Board home and each Board’s paths.                      |
+| [`integrations/`](../src/integrations/)         | Sign-ins, model providers, and outgoing MCP clients.                                             |
+| [`board/`](../src/board/)                       | The runtime: `openBoard` composes everything below it.                                           |
+| `board/tasks.ts`, `board/pages.ts`              | Commitments and shared pages in Board’s SQLite. Page writes can be granted by role.              |
+| [`board/rooms/`](../src/board/rooms/)           | Rooms, worker sessions, reporters, closing, and what counts as an answer or a page of history.   |
+| [`board/extensions/`](../src/board/extensions/) | Role prompts and tools: read-only tasks, scoped pages, and manager-only worker tools.            |
+| [`board/sandbox/`](../src/board/sandbox/)       | Clones and VMs, the execution environment inside them, and Git transfers.                        |
+| [`mcp/`](../src/mcp/)                           | The tools coding agents call, one module per capability.                                         |
+| [`server/`](../src/server/)                     | The process: lock, HTTP, token and origin checks, private streams.                               |
+| [`cli/`](../src/cli/)                           | Registration and process control.                                                                |
+| [`tui/`](../src/tui/)                           | The read-only terminal. It reads [`shared/`](../src/shared/) and the streams, never the runtime. |
 
 ## From a brief to an answer
 

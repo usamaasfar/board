@@ -57,7 +57,7 @@ Supply a `manager` and a `workers` mapping. Worker keys are role names the manag
 | `instructions` | Inline string, or an ordered list of page paths read on each request. Defaults to an empty string.              |
 | `skills`       | Names of pages under `skills/` that the participant can load. Defaults to `[]`.                                 |
 | `mcp`          | Names of outgoing MCP servers available to this participant. Defaults to `[]`.                                  |
-| `pages`        | Optional mapping from page paths to `read` or `write`. Omit to read all pages and write none.                  |
+| `pages`        | Optional mapping from page paths to `read` or `write`. Omit to read all pages and write none.                   |
 
 ### Page access
 
@@ -125,13 +125,13 @@ Each status can have a `description` (default empty) and a `kind`: `backlog`, `t
 
 Run `board reload acme`. Sign in to new providers or services first. A failed reload leaves the running configuration in place.
 
-| Change                                         | Takes effect                                     |
-| ---------------------------------------------- | ------------------------------------------------ |
-| Task statuses and outgoing service connections | On successful reload                             |
-| Roles, instructions, skills, page and service access    | Next request, including existing sessions        |
-| Model and thinking level                       | New rooms for managers, new sessions for workers |
-| Removed worker definition                      | No new sessions; existing ones keep running      |
-| Sandbox settings                               | Next VM; an existing clone does not rerun setup  |
+| Change                                               | Takes effect                                     |
+| ---------------------------------------------------- | ------------------------------------------------ |
+| Task statuses and outgoing service connections       | On successful reload                             |
+| Roles, instructions, skills, page and service access | Next request, including existing sessions        |
+| Model and thinking level                             | New rooms for managers, new sessions for workers |
+| Removed worker definition                            | No new sessions; existing ones lose page access  |
+| Sandbox settings                                     | Next VM; an existing clone does not rerun setup  |
 
 If a room's sandbox failed to start, fix the configuration, reload, then send the room a normal message to retry; Board does not retry automatically.
 
