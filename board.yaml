@@ -3,7 +3,7 @@ cwd: . # the repo workers work on, relative to this file
 
 # The team that builds board. A coding agent opens rooms over MCP; each room's manager runs this team.
 manager:
-  model: vercel-ai-gateway/deepseek/deepseek-v4.1-flash
+  model: vercel-ai-gateway/moonshotai/kimi-k3
   thinking: high
   mcp: [context7]
   instructions: [skills/ask-before-adding-tests, instructions/manager-research]

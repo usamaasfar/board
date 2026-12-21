@@ -90,6 +90,7 @@ function stepsOf(content: AssistantMessage["content"], answered: boolean, stateO
 
 /**
  * A run's activity: while it works, its newest steps; once done, one line, unless `expanded` shows them all.
+ * Expanded, each thought shows its full text, wrapped with line breaks kept; calls and interim text stay compact.
  * Design: steps sit dim between the message a run answers and its answer, so the conversation still reads first.
  */
 export function activityLines(activity: Activity, width: number, expanded: boolean): string[] {
@@ -108,7 +109,7 @@ export function activityLines(activity: Activity, width: number, expanded: boole
   return [
     ...(live ? [] : [`  ${theme.dim(`▾ ${count}`)}`]),
     ...(hidden ? [`  ${theme.dim(`▸ ${plural(hidden, "earlier step")}`)}`] : []),
-    ...shown.flatMap((step, i) => stepLines(step, width, live && i === shown.length - 1)),
+    ...shown.flatMap((step, i) => stepLines(step, width, live && i === shown.length - 1, expanded)),
   ];
 }
 
@@ -137,9 +138,18 @@ const MARKS: Record<CallState, () => string> = {
   stopped: () => theme.dim("·"),
 };
 
-/** A call as one line; thinking and text as a few wrapped lines: the newest of one still streaming, else its start. */
-function stepLines(step: Step, width: number, streaming: boolean): string[] {
+/** A call as one line; thinking and text as wrapped lines: expanded thoughts in full, else streaming lines or the start. */
+function stepLines(step: Step, width: number, streaming: boolean, expanded: boolean): string[] {
   if (step.kind === "call") return [truncateToWidth(`  ${MARKS[step.state]()} ${theme.muted(step.line)}`, width, "…")];
+  if (expanded && step.kind === "thinking") {
+    return step.text
+      .trim()
+      .split(/\r\n|\r|\n/)
+      .flatMap((physical) => {
+        if (!physical.trim()) return [""];
+        return wrapTextWithAnsi(physical, width - 4).map((line) => `    ${thinking(line)}`);
+      });
+  }
   const lines = wrapTextWithAnsi(step.text.replace(/\s+/g, " ").trim(), width - 4);
   const kept = streaming ? lines.slice(-3) : lines.slice(0, 2);
   if (!streaming && lines.length > kept.length) kept[kept.length - 1] = `${kept.at(-1)}…`;
