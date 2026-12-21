@@ -43,6 +43,7 @@ describe("workers over MCP", () => {
   setDefaultTimeout(30_000);
 
   test("a hung worker command times out briefly and the worker continues", async () => {
+    // Arrange
     const WORKER_ANSWER = "Worker: the command timed out after 0.25 seconds, then I continued.";
     const MANAGER_ANSWER = "Manager received the worker's timeout report.";
     let observedToolResults: ReturnType<typeof toolResults> = [];
@@ -89,13 +90,13 @@ describe("workers over MCP", () => {
     });
     const board = await fixture.open();
 
-    // the worker runs a command that hangs, then another command after the timeout.
+    // Act: the worker runs a command that hangs, then another command after the timeout.
     await board.call("room_create", { message: "Exercise a hung worker command" });
     await untilMcp(board.board, "manager's report after the worker continued", async () =>
       (await board.call("room_read", { room: 1 })).text.includes(MANAGER_ANSWER),
     );
 
-    // the timeout and continuation are visible in the worker's tool results.
+    // Assert: the timeout and continuation are visible in the worker's tool results.
     expect(observedToolResults).toHaveLength(3);
     expect(observedToolResults[0]).toMatchObject({ name: "bash", isError: false });
     expect(observedToolResults[0]?.text).toContain("warm");
@@ -104,7 +105,7 @@ describe("workers over MCP", () => {
     expect(observedToolResults[2]).toMatchObject({ name: "bash", isError: false });
     expect(observedToolResults[2]?.text).toContain("continued-after-timeout");
 
-    // the worker answered, its manager received the report once, and the room is idle with the worker visible.
+    // Assert: the worker answered, its manager received the report once, and the room is idle with the worker visible.
     const room = await board.call("room_read", { room: 1 });
     expect(room.text).toContain(MANAGER_ANSWER);
     expect(room.text).toContain("(open, idle)");
@@ -117,6 +118,7 @@ describe("workers over MCP", () => {
   });
 
   test("restart while a worker reply is pending delivers its answer once", async () => {
+    // Arrange
     const WORKER_ANSWER = "Worker report after restart.";
     const MANAGER_ANSWER = "Manager received the worker report after restart.";
     const WAITING_ANSWER = "Waiting for the engineer.";
@@ -165,7 +167,7 @@ describe("workers over MCP", () => {
     });
     const first = await fixture.open();
 
-    // start the worker and close the Board while its reply is still pending.
+    // Act: start the worker and close the Board while its reply is still pending.
     await first.call("room_create", { message: "Delegate across a restart" });
     await untilMcp(first.board, "manager waiting while the worker reply is pending", async () =>
       (await first.call("room_read", { room: 1 })).text.includes(WAITING_ANSWER),
@@ -182,14 +184,14 @@ describe("workers over MCP", () => {
     await fixture.wait(first.close(), "Board close while the worker reply is pending");
     expect(firstAttemptAborted).toBe(true);
 
-    // reopen the same Board storage; the pending worker reply completes and reports to the manager.
+    // Act: reopen the same Board storage; the pending worker reply completes and reports to the manager.
     const second = await fixture.open();
     await untilMcp(second.board, "manager answer after the worker reply is delivered once", async () => {
       const room = await second.call("room_read", { room: 1 });
       return room.text.includes(MANAGER_ANSWER) && room.text.includes("(open, idle)");
     });
 
-    // the worker's answer was retried after restart and reached the manager exactly once.
+    // Assert: the worker's answer was retried after restart and reached the manager exactly once.
     expect(workerAttempts).toBe(2);
     expect(managerReportsSeen).toEqual([0, 0, 1]);
     const room = await second.call("room_read", { room: 1 });
@@ -204,6 +206,7 @@ describe("workers over MCP", () => {
   });
 
   test("a worker follow-up queues on the worker alone while its first reply is held", async () => {
+    // Arrange
     const BRIEF = "Initial worker brief.";
     const FOLLOW_UP = "Worker follow-up";
     const FIRST_ANSWER = "Worker first answer.";
@@ -256,7 +259,7 @@ describe("workers over MCP", () => {
     });
     const board = await fixture.open();
 
-    // create the worker and hold its first model request, then have the manager send a follow-up.
+    // Act: create the worker and hold its first model request, then have the manager send a follow-up.
     await board.call("room_create", { message: "Delegate and follow up" });
     await fixture.wait(workerEntered.promise, "the worker's first model request");
     await untilMcp(board.board, "worker follow-up queued in the worker's room_read", async () => {
@@ -267,7 +270,7 @@ describe("workers over MCP", () => {
       );
     });
 
-    // only the worker's current read shows its queue; the manager's default read does not.
+    // Assert: only the worker's current read shows its queue; the manager's default read does not.
     const queuedWorker = (await board.call("room_read", { room: 1, worker: "1-engineer", limit: 20 })).text;
     expect(queuedWorker).toContain(`Queue:\n  [steer] manager: ${FOLLOW_UP}`);
     expect(queuedWorker).toContain(`input: ${BRIEF}`);
@@ -276,7 +279,7 @@ describe("workers over MCP", () => {
     expect(managerDefault).not.toContain("Queue:");
     expect(managerDefault).not.toContain(FOLLOW_UP);
 
-    // release the worker and let both worker runs and the manager's reports settle.
+    // Act: release the worker and let both worker runs and the manager's reports settle.
     workerRelease.resolve();
     await untilMcp(board.board, "worker follow-up answered and reported once, room idle", async () => {
       const room = await board.call("room_read", { room: 1 });
@@ -290,7 +293,7 @@ describe("workers over MCP", () => {
       );
     });
 
-    // the follow-up was delivered once, nothing remains queued, and no message duplicated.
+    // Assert: the follow-up was delivered once, nothing remains queued, and no message duplicated.
     const workerHistory = (await board.call("room_read", { room: 1, worker: "1-engineer", limit: 50 })).text;
     expect(workerHistory).toBe(
       [`manager: ${FOLLOW_UP_ANSWER}`, `input: ${FOLLOW_UP}`, `manager: ${FIRST_ANSWER}`, `input: ${BRIEF}`].join(

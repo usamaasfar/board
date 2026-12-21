@@ -2,7 +2,7 @@ import { describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { ANSWER, createFixture, type FakeModelReply, untilMcp } from "./support.ts";
+import { ANSWER, createFixture, type FakeModelReply, untilMcp, waitForAnswer } from "./support.ts";
 
 const b64 = (value: string | Uint8Array) => Buffer.from(value).toString("base64");
 const answer: FakeModelReply = () => fauxAssistantMessage(ANSWER);
@@ -11,28 +11,21 @@ const png = Buffer.from(
   "base64",
 );
 
-type Fixture = Awaited<ReturnType<typeof createFixture>>;
-type Opened = Awaited<ReturnType<Fixture["open"]>>;
-
-async function waitForAnswer(board: Opened) {
-  await untilMcp(board.board, "initial answer", async () =>
-    (await board.call("room_read", { room: 1 })).text.includes(ANSWER),
-  );
-}
-
 describe("rooms over MCP", () => {
   setDefaultTimeout(30_000);
 
   test("new manager work makes its first model request only after sandbox readiness", async () => {
+    // Arrange
     await using fixture = await createFixture();
     const start = fixture.pauseStart();
     const board = await fixture.open();
     const message = "Investigate startup latency";
 
+    // Act
     await board.call("room_create", { message });
     await fixture.wait(start.entered.promise, "sandbox start request");
 
-    // the brief waits in the queue instead of being admitted to the manager.
+    // Assert: the brief waits in the queue instead of being admitted to the manager.
     expect((await board.call("room_read", { room: 1, limit: 20 })).text).toBe(
       `Queue:\n  [steer] coding agent: ${message} (waiting for sandbox startup)\n\nNothing yet.`,
     );
@@ -47,6 +40,7 @@ describe("rooms over MCP", () => {
   });
 
   test("startup failure is visible through MCP, makes zero model requests, and a retry delivers the original first", async () => {
+    // Arrange
     await using fixture = await createFixture();
     const failure = "image pull failed: registry timeout";
     const original = "Trace startup delay";
@@ -56,10 +50,10 @@ describe("rooms over MCP", () => {
     });
     const board = await fixture.open();
 
-    // create a room whose sandbox cannot start.
+    // Act: create a room whose sandbox cannot start.
     await board.call("room_create", { message: original });
 
-    // the failure is visible through MCP, no input was admitted and no model ran.
+    // Assert: the failure is visible through MCP, no input was admitted and no model ran.
     await untilMcp(board.board, "sandbox failure visible through room_read", async () =>
       (await board.call("room_read", { room: 1 })).text.includes("sandbox failed"),
     );
@@ -70,7 +64,7 @@ describe("rooms over MCP", () => {
     );
     expect(fixture.model.calls).toBe(0);
 
-    // fix the cause and explicitly retry with a message, still gated on readiness.
+    // Act: fix the cause and explicitly retry with a message, still gated on readiness.
     await board.call("room_send", { room: 1, message: retry });
     await fixture.wait(retryStart.entered.promise, "retry sandbox start");
     expect((await board.call("room_read", { room: 1, limit: 20 })).text).toBe(
@@ -89,17 +83,18 @@ describe("rooms over MCP", () => {
       (await board.call("room_read", { room: 1 })).text.includes(ANSWER),
     );
 
-    // the original message is delivered first, not merely the retry acknowledgement.
+    // Assert: the original message is delivered first, not merely the retry acknowledgement.
     expect(fixture.model.requests[0]?.[0]).toContain(original);
   });
 
   test("stopping and starting Board with pre-admission work pending delivers the original once after readiness", async () => {
+    // Arrange
     await using fixture = await createFixture();
     const original = "Draft the release notes";
     const firstStart = fixture.pauseStart();
     const first = await fixture.open();
 
-    // leave work pending before admission, then close the Board cleanly.
+    // Act: leave work pending before admission, then close the Board cleanly.
     await first.call("room_create", { message: original });
     await fixture.wait(firstStart.entered.promise, "first Board's sandbox start");
     const pendingQueue = `Queue:\n  [steer] coding agent: ${original} (waiting for sandbox startup)\n\nNothing yet.`;
@@ -116,7 +111,7 @@ describe("rooms over MCP", () => {
     await fixture.wait(closing, "Board close after pending start");
     expect(fixture.model.calls).toBe(0);
 
-    // start a new Board on the same durable storage and repository, gated on readiness.
+    // Act: start a new Board on the same durable storage and repository, gated on readiness.
     const secondStart = fixture.pauseStart();
     const second = await fixture.open();
     await fixture.wait(secondStart.entered.promise, "resumed sandbox start after restart");
@@ -124,7 +119,7 @@ describe("rooms over MCP", () => {
     expect(fixture.model.calls).toBe(0);
     secondStart.release.resolve();
 
-    // exactly one original input reaches the provider exactly once after an MCP-visible answer and idle.
+    // Assert: exactly one original input reaches the provider exactly once after an MCP-visible answer and idle.
     await untilMcp(second.board, "MCP-visible final answer and idle room", async () => {
       const room = await second.call("room_read", { room: 1 });
       return room.text.includes(ANSWER) && room.text.includes("(open, idle)");
@@ -134,6 +129,7 @@ describe("rooms over MCP", () => {
   });
 
   test("a stale explicit sandbox read during close and reopen cannot stop the newly reopened sandbox", async () => {
+    // Arrange
     await using fixture = await createFixture();
     const stopSeen = fixture.gate();
     fixture.vm.handlers.onStart = (call) => {
@@ -147,7 +143,7 @@ describe("rooms over MCP", () => {
     );
     await writeFile(join(fixture.vm.clone, "marker.txt"), "first marker\n");
 
-    // arm a one-shot gate after the next VM run's result is captured, then start an explicit read.
+    // Act: arm a one-shot gate after the next VM run's result is captured, then start an explicit read.
     const readEntered = fixture.gate();
     const oldRead = fixture.gate();
     fixture.vm.handlers.onRun = async () => {
@@ -158,7 +154,7 @@ describe("rooms over MCP", () => {
     const staleRead = board.call("sandbox_diff", { room: 1 });
     await fixture.wait(readEntered.promise, "first sandbox_diff VM read");
 
-    // close and reopen while that read is in flight, then read again from the reopened sandbox.
+    // Act: close and reopen while that read is in flight, then read again from the reopened sandbox.
     await board.call("room_close", { room: 1 });
     await fixture.wait(stopSeen.promise, "close task's sandbox stop");
     await board.call("room_reopen", { room: 1 });
@@ -169,7 +165,7 @@ describe("rooms over MCP", () => {
     oldRead.resolve();
     expect((await fixture.wait(staleRead, "stale sandbox_diff settling")).isError).toBe(true);
 
-    // a fresh read after the stale read settles sees a marker added later, without a third sandbox.
+    // Assert: a fresh read after the stale read settles sees a marker added later, without a third sandbox.
     await writeFile(join(fixture.vm.clone, "second.txt"), "fresh after stale\n");
     const finalRead = await board.call("sandbox_diff", { room: 1 });
     expect(finalRead.isError).toBe(false);
@@ -178,6 +174,7 @@ describe("rooms over MCP", () => {
   });
 
   test("a later steer is placed before an earlier follow-up and both appear in history once", async () => {
+    // Arrange
     const BRIEF = "Investigate the startup path";
     const FOLLOW_UP = "Follow-up A";
     const STEER = "Steer B";
@@ -223,11 +220,11 @@ describe("rooms over MCP", () => {
     await board.call("room_create", { message: BRIEF });
     await fixture.wait(firstCalled.promise, "the first model request");
 
-    // queue a follow-up and then a steer while the first request is held.
+    // Act: queue a follow-up and then a steer while the first request is held.
     await board.call("room_send", { room: 1, message: FOLLOW_UP, followUp: true });
     await board.call("room_send", { room: 1, message: STEER });
 
-    // both are listed in stored order with the mixed-mode note, neither admitted yet.
+    // Assert: both are listed in stored order with the mixed-mode note, neither admitted yet.
     const mixedQueue = [
       "Queue:",
       `  [followUp] coding agent: ${FOLLOW_UP}`,
@@ -245,14 +242,14 @@ describe("rooms over MCP", () => {
     expect(currentRead).not.toContain(`input: ${STEER}`);
     expect(fixture.model.calls).toBe(1);
 
-    // release the first response as a tool call to force the post-tools boundary, then hold the next request.
+    // Act: release the first response as a tool call to force the post-tools boundary, then hold the next request.
     firstRelease.resolve();
     await fixture.wait(secondCalled.promise, "the second model request after the tool boundary");
     await untilMcp(board.board, "steer B admitted at the post-tools boundary", async () =>
       (await board.call("room_read", { room: 1, limit: 50 })).text.includes(`input: ${STEER}`),
     );
 
-    // only the follow-up remains queued; steer B appears once and follow-up A is not admitted yet.
+    // Assert: only the follow-up remains queued; steer B appears once and follow-up A is not admitted yet.
     const afterSteer = (await board.call("room_read", { room: 1, limit: 50 })).text;
     expect(afterSteer).toBe(
       ["Queue:", `  [followUp] coding agent: ${FOLLOW_UP}`, "", `input: ${STEER}`, "", `input: ${BRIEF}`].join("\n"),
@@ -261,7 +258,7 @@ describe("rooms over MCP", () => {
     expect(afterSteer.split(`input: ${STEER}`)).toHaveLength(2);
     expect(afterSteer).not.toContain(`input: ${FOLLOW_UP}`);
 
-    // answer the steer run, which places the follow-up and starts the next run held on its request.
+    // Act: answer the steer run, which places the follow-up and starts the next run held on its request.
     secondRelease.resolve();
     await fixture.wait(thirdCalled.promise, "the third model request for the follow-up");
     await untilMcp(board.board, "follow-up A placed with an empty queue", async () => {
@@ -269,14 +266,14 @@ describe("rooms over MCP", () => {
       return room.text.includes(`input: ${FOLLOW_UP}`) && !room.text.includes("Queue:");
     });
 
-    // follow-up A appears once, nothing is queued, and the latest answer is still the hold's answer.
+    // Assert: follow-up A appears once, nothing is queued, and the latest answer is still the hold's answer.
     const afterFollowUp = (await board.call("room_read", { room: 1, limit: 50 })).text;
     expect(afterFollowUp).not.toContain("Queue:");
     expect(afterFollowUp).not.toContain("Note:");
     expect(afterFollowUp.split(`input: ${FOLLOW_UP}`)).toHaveLength(2);
     expect((await board.call("room_read", { room: 1 })).text).toContain("Answer after steer.");
 
-    // release the final answer and wait for the room to settle.
+    // Act: release the final answer and wait for the room to settle.
     thirdRelease.resolve();
     await untilMcp(board.board, "final answer and idle room after follow-up A", async () => {
       const room = await board.call("room_read", { room: 1 });
@@ -285,7 +282,7 @@ describe("rooms over MCP", () => {
       );
     });
 
-    // full history order has each message once, and the default read is clean with the latest answer.
+    // Assert: full history order has each message once, and the default read is clean with the latest answer.
     const expectedHistory = [
       "manager: Final answer to A.",
       `input: ${FOLLOW_UP}`,
@@ -300,7 +297,7 @@ describe("rooms over MCP", () => {
     expect(finalRoom).not.toContain("Note:");
     expect(finalRoom).not.toContain("Answer after steer.");
 
-    // paged reads have no queue/note and reconstruct the same history newest first.
+    // Assert: paged reads have no queue/note and reconstruct the same history newest first.
     const paged: string[] = [];
     let cursor: string | undefined;
     for (let page = 0; page < 20; page++) {
@@ -320,11 +317,13 @@ describe("rooms over MCP", () => {
   });
 
   test("room_send uploads files to the room file area and lists their sandbox paths in the message", async () => {
+    // Arrange
     await using fixture = await createFixture({ reply: answer });
     const board = await fixture.open();
     await board.call("room_create", { message: "Review the files" });
     await waitForAnswer(board);
 
+    // Act
     const sent = await board.call("room_send", {
       room: 1,
       message: "See the screenshot and log",
@@ -334,7 +333,7 @@ describe("rooms over MCP", () => {
       ],
     });
 
-    // the result names the final sandbox paths and the message carries their sizes.
+    // Assert: the result names the final sandbox paths and the message carries their sizes.
     expect(sent.isError).toBe(false);
     expect(sent.text).toBe("Sent to #1. Files: /var/lib/board/screenshot.png, /var/lib/board/notes.txt");
     await untilMcp(board.board, "file message delivered and answered", async () => {
@@ -351,12 +350,13 @@ describe("rooms over MCP", () => {
   });
 
   test("files: [] is a plain send and colliding names take the first free name-2.ext", async () => {
+    // Arrange
     await using fixture = await createFixture({ reply: answer });
     const board = await fixture.open();
     await board.call("room_create", { message: "Start" });
     await waitForAnswer(board);
 
-    // an empty files array keeps the plain send's result and leaves the message text untouched.
+    // Act: an empty files array keeps the plain send's result and leaves the message text untouched.
     const plain = await board.call("room_send", { room: 1, message: "Plain with empty files", files: [] });
     expect(plain.isError).toBe(false);
     expect(plain.text).toBe("Sent to #1.");
@@ -367,7 +367,7 @@ describe("rooms over MCP", () => {
     expect(exchange.text).toContain("input: Plain with empty files");
     expect(exchange.text).not.toContain("Files (sandbox paths):");
 
-    // two files with the same name in one send collide and rename the second.
+    // Act: two files with the same name in one send collide and rename the second.
     const collided = await board.call("room_send", {
       room: 1,
       message: "Two notes",
@@ -377,7 +377,7 @@ describe("rooms over MCP", () => {
       ],
     });
 
-    // the second is notes-2.md and both paths are reported.
+    // Assert: the second is notes-2.md and both paths are reported.
     expect(collided.isError).toBe(false);
     expect(collided.text).toBe("Sent to #1. Files: /var/lib/board/notes.md, /var/lib/board/notes-2.md");
     expect((await board.call("sandbox_read", { room: 1, path: "/var/lib/board/notes.md" })).text).toBe("one");
@@ -385,6 +385,7 @@ describe("rooms over MCP", () => {
   });
 
   test("room_send rejects invalid files without touching the room", async () => {
+    // Arrange
     await using fixture = await createFixture({ reply: answer });
     const board = await fixture.open();
     await board.call("room_create", { message: "Start" });
@@ -418,13 +419,13 @@ describe("rooms over MCP", () => {
       expect(result.text).toContain(error);
     }
 
-    // the room's history, queue, activity and model calls are untouched.
     expect(fixture.model.calls).toBe(calls);
     expect((await board.call("room_read", { room: 1, limit: 50 })).text).toBe(historyBefore);
     expect((await board.call("room_read", { room: 1 })).text).not.toContain("Queue:");
   });
 
   test("a failed upload admits nothing and leaves no history", async () => {
+    // Arrange
     await using fixture = await createFixture({ reply: answer });
     const board = await fixture.open();
     await board.call("room_create", { message: "Start" });
@@ -434,6 +435,7 @@ describe("rooms over MCP", () => {
       throw new Error("placement failed: disk full");
     };
 
+    // Act
     const result = await board.call("room_send", {
       room: 1,
       message: "Never delivered",
@@ -441,7 +443,7 @@ describe("rooms over MCP", () => {
     });
     fixture.vm.handlers.onRun = undefined;
 
-    // the tool errors, nothing is queued or recorded, and no work starts.
+    // Assert: the tool errors, nothing is queued or recorded, and no work starts.
     expect(result.isError).toBe(true);
     expect(result.text).toContain("placement failed: disk full");
     expect(fixture.model.calls).toBe(calls);
@@ -451,6 +453,7 @@ describe("rooms over MCP", () => {
   });
 
   test("a room_stop during an upload admits nothing, starts no work, and a fresh send afterwards works", async () => {
+    // Arrange
     await using fixture = await createFixture({ reply: answer });
     const board = await fixture.open();
     await board.call("room_create", { message: "Start" });
@@ -488,7 +491,7 @@ describe("rooms over MCP", () => {
     expect((await board.call("room_read", { room: 1, limit: 50 })).text).not.toContain("Race stop upload");
     expect((await board.call("room_read", { room: 1 })).text).not.toContain("Queue:");
 
-    // a fresh explicit send after the stop behaves normally.
+    // Act/Assert: a fresh explicit send after the stop behaves normally.
     const fresh = await board.call("room_send", { room: 1, message: "Fresh after stop" });
     expect(fresh.isError).toBe(false);
     expect(fresh.text).toBe("Sent to #1.");
@@ -501,6 +504,7 @@ describe("rooms over MCP", () => {
   });
 
   test("a room_close during an upload admits nothing, does not reopen, and a fresh send afterwards reopens", async () => {
+    // Arrange
     await using fixture = await createFixture({ reply: answer });
     const board = await fixture.open();
     await board.call("room_create", { message: "Start" });
@@ -520,7 +524,7 @@ describe("rooms over MCP", () => {
     });
     await fixture.wait(entered.promise, "file placement before close");
 
-    // close while the upload is paused, wait for the close task, then let the upload finish.
+    // Act: close while the upload is paused, wait for the close task, then let the upload finish.
     await board.call("room_close", { room: 1 });
     await untilMcp(board.board, "room close task finished", async () => {
       const state = await board.board.rooms.state(1);
@@ -529,7 +533,7 @@ describe("rooms over MCP", () => {
     release.resolve();
     const result = await fixture.wait(pending, "closed file send result");
 
-    // not admitted, no model run, not reopened, and the error names the close.
+    // Assert: not admitted, no model run, not reopened, and the error names the close.
     expect(result.isError).toBe(true);
     expect(result.text).toContain("closed");
     expect(result.text).toContain("nothing was sent");
@@ -538,7 +542,7 @@ describe("rooms over MCP", () => {
     expect((await board.call("room_read", { room: 1, limit: 50 })).text).not.toContain("Race close upload");
     expect((await board.call("room_read", { room: 1 })).text).not.toContain("Queue:");
 
-    // a fresh explicit send after the close reopens and delivers normally.
+    // Act/Assert: a fresh explicit send after the close reopens and delivers normally.
     const fresh = await board.call("room_send", { room: 1, message: "Fresh after close" });
     expect(fresh.isError).toBe(false);
     expect(fresh.text).toBe("Sent to #1.");
@@ -556,7 +560,7 @@ describe("rooms over MCP", () => {
     expect(reopened.state).toBe("open");
     expect(reopened.stopCount).toBe(1);
 
-    // a second paused upload spans a stop after reopen; the close→reopen→stop sequence advanced the token again.
+    // Act: a second paused upload spans a stop after reopen; the close→reopen→stop sequence advanced the token again.
     const enteredStop = fixture.gate();
     const releaseStop = fixture.gate();
     fixture.vm.handlers.onRun = async () => {
@@ -575,7 +579,7 @@ describe("rooms over MCP", () => {
     releaseStop.resolve();
     const secondResult = await fixture.wait(secondPending, "second stopped file send result");
 
-    // the second send is rejected too, with nothing admitted or run.
+    // Assert: the second send is rejected too, with nothing admitted or run.
     expect(secondResult.isError).toBe(true);
     expect(secondResult.text).toContain("was stopped");
     expect(secondResult.text).toContain("nothing was sent");

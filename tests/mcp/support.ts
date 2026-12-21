@@ -322,6 +322,14 @@ export async function untilMcp(board: Board, description: string, check: () => P
   throw new Error(`${timedOut ? "Timed out" : "Board watch ended"} waiting for ${description}. Last view: ${lastView}`);
 }
 
+type OpenedBoard = Awaited<ReturnType<Awaited<ReturnType<typeof createFixture>>["open"]>>;
+
+export async function waitForAnswer(opened: OpenedBoard) {
+  await untilMcp(opened.board, "initial manager answer through room_read", async () =>
+    (await opened.call("room_read", { room: 1 })).text.includes(ANSWER),
+  );
+}
+
 const defaultConfig = (repo: string) =>
   `name: room-test\ncwd: ${JSON.stringify(repo)}\nmanager:\n  model: test-model/fake-1\n  thinking: off\nworkers: {}\nsandbox:\n  image: node:24\n`;
 
