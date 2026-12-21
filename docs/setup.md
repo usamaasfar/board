@@ -25,7 +25,7 @@ export PATH="$HOME/.board/bin:$PATH"
 board version
 ```
 
-The installer puts `board` in `~/.board/bin` and adds it to the shell's profile; the `export` covers the current shell.
+The installer puts the version, `board` with its matching `runtime/`, under `~/.board/versions/`, removes the others, links `~/.board/bin/board` to it, and adds `~/.board/bin` to the shell's profile; the `export` covers the current shell. Microsandbox is installed with Board: an update reuses the installed runtime when the release pins the same version and platform, and downloads it otherwise, so you never install it separately.
 
 ## 3. Learn the project
 

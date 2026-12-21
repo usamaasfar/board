@@ -80,6 +80,6 @@ Start and reload reject unknown model IDs and unsupported thinking levels and te
 
 - `board login [name]` signs a Board in to a provider or external MCP service. `board logout [name]` removes a sign-in. Omit the name to choose a Board. It need not be running.
 - `board version` prints the version. `board --help` lists commands.
-- `board update [version]` installs a published release and restarts running Boards. For a source checkout, update the checkout and [rebuild](../CONTRIBUTING.md#build-from-source) instead.
+- `board update [version]` installs a published release and restarts running Boards. It reuses the installed Microsandbox runtime when the release pins the same version and platform, and downloads it otherwise. `board update <version>` also rolls back to an earlier release. For a source checkout, update the checkout and [rebuild](../CONTRIBUTING.md#build-from-source) instead.
 
 Board uses `~/.board` by default. Set `BOARD_HOME` to use a separate home. Use the same absolute path across invocations or you’ll see a different set of Boards.

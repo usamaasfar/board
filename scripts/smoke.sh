@@ -109,6 +109,11 @@ trap '"$board" stop smoke >/dev/null 2>&1 || true; rm -rf "$scratch"' EXIT
 
 # The daemon a room's VM runs its tools with: pi-env looks for it beside the binary, not in a package.
 ls "$(dirname "$board")"/runtime/pi-env/bin/pi-env-linux-*/pi-env >/dev/null || { echo "No pi-env daemon in runtime/"; exit 1; }
+# Microsandbox's runtime: the native addon, msb and firmware beside the binary.
+runtime=$(dirname "$board")/runtime
+test -x "$runtime/bin/msb" || { echo "No msb in runtime/"; exit 1; }
+ls "$runtime"/microsandbox.*.node >/dev/null 2>&1 || { echo "No microsandbox addon in runtime/"; exit 1; }
+ls "$runtime"/lib/libkrunfw* >/dev/null 2>&1 || { echo "No libkrunfw in runtime/"; exit 1; }
 
 mkdir "$scratch/repo"
 cd "$scratch/repo"
