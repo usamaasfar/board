@@ -1,48 +1,46 @@
 import { defineExtension, section } from "@earendil-works/pi-durable";
 import type { Worker } from "../../config/schema.ts";
-import { skillPath } from "../../shared/pages.ts";
+import { invalidSkill, pageMeta, skillPath } from "../../shared/pages.ts";
 import type { Pages } from "../pages.ts";
 import { roleExtensionName } from "./selection.ts";
+import { pageTools } from "./workspace.ts";
 
-/** Configured page paths a participant names: instructions in order, then skills, without duplicates. */
-function configuredPages(participant: Worker): string[] {
-  const instructions = Array.isArray(participant.instructions) ? participant.instructions : [];
-  return [...new Set([...instructions, ...participant.skills.map(skillPath)])];
-}
-
-/** Configured pages this participant names that aren't in `paths` yet. */
-function missingPages(participant: Worker, paths: readonly string[]): string[] {
-  const existing = new Set(paths);
-  return configuredPages(participant).filter((path) => !existing.has(path));
-}
-
-/** One warning for each participant whose configured pages don't exist yet: its role, and the missing paths. */
-export function missingPageWarnings(participants: readonly Worker[], paths: readonly string[]): string[] {
-  return participants.flatMap((participant) => {
-    const missing = missingPages(participant, paths);
-    if (!missing.length) return [];
-    const label = missing.length === 1 ? "page" : "pages";
-    return [`${participant.name}: missing configured ${label} ${missing.join(", ")}`];
-  });
-}
-
-/**
- * What a participant's `board.yaml` adds to its prompt: its instructions, each page read again on every request so
- * its latest text applies, the skills it can load, and a note for configured pages that don't exist yet.
- */
-export function briefing(participant: Worker, pages: Pages): string[] {
+/** Resolve only the configured paths the role can read. Keep readable misses for diagnostics. */
+function configuredPages(participant: Worker, pages: Pages) {
   const { instructions, skills } = participant;
-  const paths = pages.list().map(({ path }) => path);
+  const skillPaths = skills.map(skillPath);
+  const scoped = pages.forRole(() => participant);
+  const missing = new Set<string>();
+  const lookup = (path: string) => {
+    const page = scoped.find(path);
+    if (!page && scoped.canRead(path)) missing.add(path);
+    return page ?? [];
+  };
   const written = Array.isArray(instructions)
-    ? instructions.filter((path) => paths.includes(path)).map((path) => pages.read(path).content)
+    ? instructions.flatMap(lookup).map(({ content }) => content)
     : [instructions];
-  const loadable = skills.map(skillPath).filter((path) => paths.includes(path));
-  const missing = missingPages(participant, paths);
-  const note = missing.length > 0 ? `Missing configured pages: ${missing.join(", ")}.` : "";
+  return { written, skills: skillPaths.flatMap(lookup), missing: [...missing] };
+}
+
+/** Startup/reload diagnostics for the same configured pages the participant can see. */
+export function pageWarnings(participant: Worker, pages: Pages): string[] {
+  const { skills, missing } = configuredPages(participant, pages);
+  const label = missing.length === 1 ? "page" : "pages";
+  const warnings = missing.length ? [`${participant.name}: missing configured ${label} ${missing.join(", ")}`] : [];
+  for (const { path, content } of skills) {
+    const why = invalidSkill({ path, ...pageMeta(path, content) });
+    if (why) warnings.push(`${participant.name}: ${path} ${why}.`);
+  }
+  return warnings;
+}
+
+/** Instructions and available skills, resolved again on every request. */
+export function briefing(participant: Worker, pages: Pages): string[] {
+  const { written, skills, missing } = configuredPages(participant, pages);
   return [
     ...written,
-    loadable.length > 0 ? `Skills you can load with page_read: ${loadable.join(", ")}.` : "",
-    note,
+    skills.length > 0 ? `Skills you can load with page_read: ${skills.map(({ path }) => path).join(", ")}.` : "",
+    missing.length > 0 ? `Missing configured pages: ${missing.join(", ")}.` : "",
   ].filter(Boolean);
 }
 
@@ -80,17 +78,21 @@ commands and results behind it, what you saw and what you only read, and
 what you couldn't check.`;
 
 /** For each role, what its workers run with: its instructions, and the skills it can load. */
-export function createRoleExtensions(roles: readonly Worker[], pages: Pages) {
+export function createRoleExtensions(roles: readonly Worker[], pages: Pages, currentRoles: () => readonly Worker[]) {
   return roles.map((role) =>
     defineExtension({
       name: roleExtensionName(role),
+      tools: pageTools(pages, () => currentRoles().find(({ name }) => name === role.name)),
       sections: [
         // Built on every request, so a page's latest text applies.
-        section("worker", () =>
-          [`You are this room's ${role.name}. ${role.role}`, BOARD_WORKER_INSTRUCTION, ...briefing(role, pages)].join(
-            "\n\n",
-          ),
-        ),
+        section("worker", () => {
+          const current = currentRoles().find(({ name }) => name === role.name);
+          return [
+            `You are this room's ${role.name}. ${current?.role ?? ""}`,
+            BOARD_WORKER_INSTRUCTION,
+            ...(current ? briefing(current, pages) : []),
+          ].join("\n\n");
+        }),
       ],
     }),
   );

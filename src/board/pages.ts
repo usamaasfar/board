@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
+import type { Worker } from "../config/schema.ts";
 import { PAGE_PATH, type PageContent, type PageView, pageMeta } from "../shared/pages.ts";
 import { Changes } from "./changes.ts";
 import { observe } from "./observation.ts";
@@ -14,22 +15,73 @@ const entry = ({ path, content }: Pick<Page, "path" | "content">): PageView => (
 
 const fields = "path, content, token, created_at AS createdAt, updated_at AS updatedAt";
 
+/** Role grants are additive; a removed role fails closed. */
+function canPage(role: Worker | undefined, path: string, access: "read" | "write"): boolean {
+  if (!role) return false;
+  if (role.pages === undefined) return access === "read";
+  return Object.entries(role.pages).some(
+    ([prefix, grant]) => (path === prefix || path.startsWith(`${prefix}/`)) && (access === "read" || grant === "write"),
+  );
+}
+
+function requirePage(path: string, page: Page | null): Page {
+  if (!page) throw new Error(`No page "${path}". page_list shows the pages.`);
+  return page;
+}
+
+class RolePages {
+  constructor(
+    private readonly pages: Pages,
+    private readonly current: () => Worker | undefined,
+  ) {}
+
+  canRead(path: string): boolean {
+    return canPage(this.current(), path, "read");
+  }
+  canWrite(path: string): boolean {
+    return canPage(this.current(), path, "write");
+  }
+  list(): PageView[] {
+    return this.pages.list((path) => this.canRead(path));
+  }
+  search(query: string): PageView[] {
+    return this.pages.search(query, (path) => this.canRead(path));
+  }
+  find(path: string): Page | null {
+    return this.canRead(path) ? this.pages.find(path) : null;
+  }
+  read(path: string): Page {
+    return requirePage(path, this.find(path));
+  }
+  write(path: string, content: string, token?: string): Page {
+    if (!this.canWrite(path)) throw new Error(`Cannot write page "${path}".`);
+    return this.pages.write(path, content, token);
+  }
+}
+
 export class Pages {
   readonly changes = new Changes();
 
   constructor(private readonly db: Database) {}
 
-  list(): PageView[] {
+  forRole(current: () => Worker | undefined): RolePages {
+    return new RolePages(this, current);
+  }
+
+  list(allow: (path: string) => boolean = () => true): PageView[] {
     return this.db
       .query<Pick<Page, "path" | "content">, []>("SELECT path, content FROM pages ORDER BY path")
       .all()
+      .filter(({ path }) => allow(path))
       .map(entry);
   }
 
+  find(path: string): Page | null {
+    return this.db.query<Page, [string]>(`SELECT ${fields} FROM pages WHERE path = ?`).get(path);
+  }
+
   read(path: string): Page {
-    const page = this.db.query<Page, [string]>(`SELECT ${fields} FROM pages WHERE path = ?`).get(path);
-    if (!page) throw new Error(`No page "${path}". page_list shows the pages.`);
-    return page;
+    return requirePage(path, this.find(path));
   }
 
   /** Writes the page. With `token`, only if the page is still as it was when that token was read. */
@@ -60,10 +112,10 @@ export class Pages {
     this.changes.notify();
   }
 
-  /** A page's text, and who wrote it and when: only the coding agent writes pages. */
+  /** A page's text and last edit time; authors are not stored. */
   content(path: string): PageContent | null {
-    const page = this.db.query<Page, [string]>(`SELECT ${fields} FROM pages WHERE path = ?`).get(path);
-    return page && { text: page.content, by: "coding agent", at: page.updatedAt };
+    const page = this.find(path);
+    return page && { text: page.content, at: page.updatedAt };
   }
 
   /** A page now, then after each change of any page; null once it's deleted. */
@@ -71,13 +123,14 @@ export class Pages {
     return observe([(changed) => this.changes.watch(changed)], () => this.content(path), signal);
   }
 
-  search(query: string): PageView[] {
+  search(query: string, allow: (path: string) => boolean = () => true): PageView[] {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    if (!words.length) return this.list();
+    if (!words.length) return this.list(allow);
     return this.db
       .query<Pick<Page, "path" | "content">, []>("SELECT path, content FROM pages ORDER BY path")
       .all()
       .filter(({ path, content }) => {
+        if (!allow(path)) return false;
         const haystack = `${path}\n${content}`.toLowerCase();
         return words.every((word) => haystack.includes(word));
       })

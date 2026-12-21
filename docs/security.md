@@ -22,7 +22,7 @@ Isolation is not a guarantee that project code is safe or that a VM is offline. 
 
 The Board process handles model calls, external MCP connections, and their sign-ins outside the VM. Code, screenshots, tool results, and instructions can be sent to configured providers. External tools can have effects outside the sandbox. Grant only the services a role needs.
 
-Pages are readable across the Board. Only your coding agent writes them. A page used as instructions or a skill can shape future requests, so review what you write there.
+Pages are shared across the Board. [Role grants](configuration.md#page-access) restrict direct access to pages; they do not prevent a participant from passing information to others through messages, files, or external tools. Reload does not erase information already seen. A role that can write a page used as instructions or a skill can influence other roles that load it; only grant that access to roles you trust to direct those readers.
 
 Model calls can continue after you quit the viewer or leave a chat. Board does not enforce a spending limit. Use provider-side controls where available. Stop the room to cancel its work, or stop the Board process to suspend progress.
 

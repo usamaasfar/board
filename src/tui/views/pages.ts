@@ -95,9 +95,9 @@ function skillLine(page: PageView, width: number): string[] {
   return ["", ...wrapTextWithAnsi(theme.dim(line), width)];
 }
 
-/** `edited 5m by #2 engineer` on the left, and the page's path on the right: what `/` and `page_read` take. */
-function meta({ at, by }: PageContent, path: string, width: number): string {
-  const line = `${theme.dim("edited")} ${theme.muted(ago(at))} ${theme.dim("by")} ${theme.text(by)}`;
+/** Edit time on the left, and the page path on the right. */
+function meta({ at }: PageContent, path: string, width: number): string {
+  const line = `${theme.dim("edited")} ${theme.muted(ago(at))}`;
   if (visibleWidth(line) + 2 + visibleWidth(path) > width) return truncateToWidth(line, width, "…");
   return spread(line, theme.dim(path), width);
 }

@@ -1,5 +1,6 @@
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { obj, opt, str } from "@earendil-works/pi-schema";
+import type { Worker } from "../../config/schema.ts";
 import type { PageView } from "../../shared/pages.ts";
 import type { Pages } from "../pages.ts";
 import type { Task, Tasks } from "../tasks.ts";
@@ -11,8 +12,45 @@ const taskLines = (tasks: Task[]) =>
 
 const pageLines = (pages: PageView[]) => pages.map(({ path, title }) => `${path}  ${title}`).join("\n") || "No pages.";
 
-/** What every manager and worker can read of the Board's tasks and pages. Writing them is the coding agent's. */
-export function createWorkspaceExtension(tasks: Tasks, pages: Pages) {
+/** Page tools are installed on role extensions, never on the shared default. */
+export function pageTools(pages: Pages, current: () => Worker | undefined) {
+  const scoped = pages.forRole(current);
+  return [
+    defineTool({
+      name: "page_list",
+      description: "Accessible pages: their paths and titles.",
+      parameters: obj({}),
+      execute: async () => text(pageLines(scoped.list())),
+    }),
+    defineTool({
+      name: "page_search",
+      description: "Accessible pages whose path or text contain every word of the query.",
+      parameters: obj({ query: str() }),
+      execute: async ({ query }) => text(pageLines(scoped.search(query))),
+    }),
+    defineTool({
+      name: "page_read",
+      description: "Read an accessible page, with its edit token when writable.",
+      parameters: obj({ path: str() }),
+      execute: async ({ path }) => {
+        const page = scoped.read(path);
+        return text(scoped.canWrite(path) ? `token: ${page.token}\n\n${page.content}` : page.content);
+      },
+    }),
+    defineTool({
+      name: "page_write",
+      description: "Create or replace a writable page, optionally checking its edit token.",
+      parameters: obj({ path: str(), content: str(), token: opt(str()) }),
+      execute: async ({ path, content, token }) => {
+        const page = scoped.write(path, content, token);
+        return text(`Wrote ${page.path}. Edit token: ${page.token}`);
+      },
+    }),
+  ];
+}
+
+/** Tasks are available to every manager and worker, including removed roles. */
+export function createWorkspaceExtension(tasks: Tasks) {
   return defineExtension({
     name: "board-workspace",
     tools: [
@@ -36,24 +74,6 @@ export function createWorkspaceExtension(tasks: Tasks, pages: Pages) {
           const task = tasks.read(id);
           return text(`${task.id}  ${task.status}  ${task.title}\n\n${task.description}`.trimEnd());
         },
-      }),
-      defineTool({
-        name: "page_list",
-        description: "Every page: its path and title.",
-        parameters: obj({}),
-        execute: async () => text(pageLines(pages.list())),
-      }),
-      defineTool({
-        name: "page_search",
-        description: "The pages whose path or text contain every word of the query.",
-        parameters: obj({ query: str() }),
-        execute: async ({ query }) => text(pageLines(pages.search(query))),
-      }),
-      defineTool({
-        name: "page_read",
-        description: "A page's text, by path.",
-        parameters: obj({ path: str() }),
-        execute: async ({ path }) => text(pages.read(path).content),
       }),
     ],
   });

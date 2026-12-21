@@ -88,12 +88,15 @@ export async function activity(
   reader: Pick<Harness, "snapshot" | "conversation" | "getTask">,
   conversation: ConversationId,
   context: Context,
+  hidePageArguments = false,
 ): Promise<{ doing: string; since?: number }> {
   const live = await reader.snapshot(LiveDoc, conversation, context);
   const running = live?.tools?.find((slot) => slot.status !== "done");
   const taskId = running?.taskId ?? live?.run?.taskId;
   const since = taskId === undefined ? undefined : (await reader.getTask(taskId, context))?.startedAt;
   if (!running) return { doing: "thinking…", ...(since !== undefined && { since }) };
+  if (hidePageArguments && ["page_list", "page_search", "page_read", "page_write"].includes(running.name))
+    return { doing: running.name, ...(since !== undefined && { since }) };
   // Its call is in the answer before the round's results.
   const { items } = (await (await reader.conversation(conversation, context))?.entries({}, 20, undefined, context)) ?? {
     items: [],

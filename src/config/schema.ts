@@ -17,6 +17,8 @@ export type Worker = {
   skills: string[];
   /** MCP servers it gets the tools of, by name. */
   mcp: string[];
+  /** Omitted: read all; otherwise additive path grants. */
+  pages?: Record<string, "read" | "write">;
 };
 
 /** The sandbox every room gets, from `board.yaml`. Sizes in MiB. */
@@ -71,6 +73,7 @@ const Hire = z.strictObject({
   instructions: z.union([z.string(), z.array(z.string().regex(PAGE_PATH, PAGE_PATH_HINT))]).default(""),
   mcp: z.array(Name).default([]),
   skills: z.array(Name).default([]),
+  pages: z.record(z.string().regex(PAGE_PATH, PAGE_PATH_HINT), z.enum(["read", "write"])).optional(),
 });
 
 export const File = z.strictObject({

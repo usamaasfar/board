@@ -57,7 +57,7 @@ Task ids are strings: `"t-3"`. Only the coding agent changes tasks.
 
 ## Pages
 
-Paths are lowercase segments joined by `/`: `design/product`. Everyone reads pages; only the coding agent writes and deletes them.
+Paths are lowercase segments joined by `/`: `design/product`. These MCP tools give the coding agent full page access. Manager and worker page access is [configured separately](configuration.md#page-access).
 
 | Tool                                | Result                                                                                                                |
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
