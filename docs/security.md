@@ -28,6 +28,6 @@ Model calls can continue after you quit the viewer or leave a chat. Board does n
 
 ## Retention
 
-A closed room’s sandbox expires after 32 days. Its conversation remains readable. Pages retain only current text, but deletion is not secure erasure: legacy page entries, storage remnants, backups, conversations and provider records may retain information. If a credential is exposed, revoke it at its source.
+Cleanup removes a closed room’s sandbox once its last close is more than 7 days old. Its conversation remains readable. Pages retain only current text, but deletion is not secure erasure: legacy page entries, storage remnants, backups, conversations and provider records may retain information. If a credential is exposed, revoke it at its source.
 
 [Report a security concern](../SECURITY.md)

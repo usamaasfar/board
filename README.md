@@ -37,6 +37,8 @@ Add the printed URL to your coding agent as an HTTP MCP server, along with the [
 - **Tasks** are your Board's own short list of what you've committed to. A room doesn't need a task, and a task doesn't need a room. Mention a task's id when you brief a room.
 - **Pages** are what your agents should know: decisions, how-tos, instructions. Everyone reads them; only your coding agent writes them.
 
+Cleanup removes a closed room's sandbox once its last close is more than 7 days old; export work you want to keep before then. Its history remains readable, but it cannot reopen after expiry. See [sandbox retention](docs/guides/2-sandboxes.md).
+
 Tasks and pages aren't a replacement for your issue tracker or wiki. They're the Board's memory, kept for the agents doing the work.
 
 ## Make it yours

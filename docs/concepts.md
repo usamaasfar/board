@@ -28,7 +28,7 @@ Rooms and tasks are independent. A brief mentions a task's id when the room work
 | Your chat                 | Yours. Board doesn't see it.                                                                                                                                                           |
 | Room history              | Always readable.                                                                                                                                                                       |
 | Open room and its sandbox | Until you close it.                                                                                                                                                                    |
-| Closed room's sandbox     | 32 days after its last close, then removed.                                                                                                                                            |
+| Closed room's sandbox     | Removed by cleanup once its last close is more than 7 days old.                                                                                                                        |
 | A room's VM               | Stops after five idle minutes, and when the room closes. An open room explicitly viewed in the terminal holds its VM while selected, then normal idle policy resumes. The clone stays. |
 | Tasks and pages           | Until your coding agent deletes them. Pages keep only their current text.                                                                                                              |
 

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { ChangesState } from "../../src/shared/sandbox.ts";
 import { sameFileChange } from "../../src/shared/sandbox.ts";
+import { sandboxesList } from "../../src/tui/views/sandbox.ts";
 import { ANSWER, createFixture, shell, untilMcp } from "./support.ts";
 
 const b64 = (value: string | Uint8Array) => Buffer.from(value).toString("base64");
@@ -434,21 +435,55 @@ describe("sandboxes over MCP", () => {
       const state = await board.board.rooms.state(1);
       return state.state === "closed" && !state.closing;
     });
-    const now = Date.now();
-    const spy = spyOn(Date, "now").mockReturnValue(now + 33 * 24 * 60 * 60 * 1000);
+    const watch = board.board.watch(new AbortController().signal);
+    const overview = await watch.next();
+    await watch.return(undefined);
+    if (overview.done) throw new Error("overview ended");
+    const room = overview.value.rooms.find((entry) => entry.id === 1);
+    if (!room?.closedAt) throw new Error("closed room missing from overview");
+    const day = 24 * 60 * 60 * 1000;
+    expect(room.removeAt).toBe(room.closedAt + 7 * day);
+    const render = () => {
+      const column = sandboxesList([room], 0, false);
+      return ("fill" in column ? column.fill(100, 10, () => {}) : column.render(100)).join("\n");
+    };
+    expect(render()).toContain("in 7 days");
+
+    await board.call("room_create", { message: "Keep this room open" });
+    await untilMcp(board.board, "second room ready", async () =>
+      (await board.call("room_read", { room: 2 })).text.includes(ANSWER),
+    );
+    const openRoot = fixture.vm.root;
+
+    // The existing strict cutoff retains the sandbox at exactly seven days.
+    const spy = spyOn(Date, "now").mockReturnValue(room.closedAt + 7 * day - 1);
     try {
       await board.board.rooms.expire();
+      expect((await board.board.rooms.state(1)).state).toBe("closed");
+      spy.mockReturnValue(room.closedAt + 7 * day);
+      expect(render()).toContain("soon");
+      await board.board.rooms.expire();
+      expect((await board.board.rooms.state(1)).state).toBe("closed");
+      expect(existsSync(join(root, "board", "notes.txt"))).toBe(true);
+
+      // Reopen the same store just past the cutoff: normal startup performs cleanup.
+      await fixture.wait(board.close(), "Board close before startup cleanup");
+      spy.mockReturnValue(room.closedAt + 7 * day + 1);
+      const restarted = await fixture.open();
+      expect((await restarted.call("room_read", { room: 1, limit: 50 })).text).toContain("Keep this");
+      expect((await restarted.call("room_read", { room: 1 })).text).toContain("(expired)");
+      expect(existsSync(join(root, "board", "notes.txt"))).toBe(false);
+      expect(restarted.board.sandboxes.state(1).sandbox).toBe("none");
+      expect((await restarted.board.rooms.state(2)).state).toBe("open");
+      expect(restarted.board.sandboxes.state(2).sandbox).not.toBe("none");
+      expect(existsSync(openRoot)).toBe(true);
+      const expiredRead = await restarted.call("sandbox_read", { room: 1, path: "/var/lib/board/notes.txt" });
+      expect(expiredRead.isError).toBe(true);
+      expect(expiredRead.text).toContain("is over");
+      expect((await restarted.call("room_reopen", { room: 1 })).isError).toBe(true);
     } finally {
       spy.mockRestore();
     }
-
-    // Assert: expiry removes the sandbox and its file area, and reads cannot recreate it.
-    expect((await board.call("room_read", { room: 1 })).text).toContain("(expired)");
-    expect(existsSync(join(root, "board", "notes.txt"))).toBe(false);
-    expect(board.board.sandboxes.state(1).sandbox).toBe("none");
-    const expiredRead = await board.call("sandbox_read", { room: 1, path: "/var/lib/board/notes.txt" });
-    expect(expiredRead.isError).toBe(true);
-    expect(expiredRead.text).toContain("is over");
   });
 
   test("closed room uploads wake the retained sandbox without reopening, and a missing sandbox is refused", async () => {

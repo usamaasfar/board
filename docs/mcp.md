@@ -26,7 +26,7 @@ A new room starts from the current commit of the local default branch, whatever 
 
 Creating and sending return once the room has the message, not when the sandbox is ready or the manager answers. Sending with `files` is the exception: it waits for the upload and delivery; see [Room files](#room-files). When a room starts work, its sandbox comes up first; the manager starts only once it's ready. If startup fails, no model request runs: the room stays open and readable, `view` and `room_read` show `sandbox failed` with the error, and nothing retries automatically. Fix the cause, reload the Board's configuration, and send a normal message to try again. Messages sent while the sandbox is starting are kept and delivered once it's ready, in order.
 
-A closed room can be reopened for 32 days after its last close. After that its sandbox is removed and it can't open again; its history stays readable.
+A closed room can be reopened until cleanup removes its sandbox, once its last close is more than 7 days old. It can't open again after removal; its history stays readable.
 
 ### History
 

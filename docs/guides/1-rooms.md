@@ -34,6 +34,6 @@ Give unrelated work its own room. Each has its own [sandbox](2-sandboxes.md), so
 
 Close your terminal whenever you like. The rooms keep going. In a new session, ask your coding agent where you left off: it reads the Board and tells you.
 
-When a room's work is done, or you drop it, ask your coding agent to close it. You can reopen it for 32 days.
+When a room's work is done, or you drop it, ask your coding agent to close it. You can reopen it until cleanup removes its sandbox, once its last close is more than 7 days old.
 
 [Next: Sandboxes](2-sandboxes.md)

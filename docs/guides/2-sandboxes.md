@@ -32,6 +32,6 @@ A room starts from your local default branch. To give it another branch, or catc
 
 Closing stops the room and its VM, and writes nothing to your repository. Export first whatever you want to keep.
 
-The sandbox stays for 32 days after the room closes, so you can reopen the room or export from it. After that it's removed. The room's history stays readable.
+The sandbox stays for 7 days after the room's last close, so you can reopen the room or export from it. Cleanup removes it once the close is older than 7 days; cleanup runs on Board startup and hourly, including for rooms closed before an upgrade. The room's history stays readable, but it cannot reopen after expiry. Open rooms keep their sandboxes.
 
 [Next: Tasks](3-tasks.md)
