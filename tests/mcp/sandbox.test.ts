@@ -33,7 +33,6 @@ describe("sandboxes over MCP", () => {
   setDefaultTimeout(30_000);
 
   test("passive reads leave an idle VM stopped while an explicit diff starts it", async () => {
-    // Arrange
     await using fixture = await createFixture();
     const first = await fixture.open();
     await first.call("room_create", { message: "Review the changes" });
@@ -42,22 +41,22 @@ describe("sandboxes over MCP", () => {
     const board = await fixture.open();
     const starts = fixture.vm.counts.starts;
 
-    // Act: reads that only report room state and history must not start the stopped VM.
+    // reads that only report room state and history must not start the stopped VM.
     const view = await board.call("view");
     const room = await board.call("room_read", { room: 1 });
     const history = await board.call("room_read", { room: 1, limit: 20 });
 
-    // Assert: the VM stays stopped and the room is still readable.
+    // the VM stays stopped and the room is still readable.
     expect(fixture.vm.counts.starts).toBe(starts);
     expect(view.text).toContain("sandbox idle");
     expect(room.text).toContain("sandbox idle");
     expect(room.text).toContain(ANSWER);
     expect(history.text).toContain("input: Review the changes");
 
-    // Act: an explicit diff asks the VM directly and starts it.
+    // an explicit diff asks the VM directly and starts it.
     const diff = await board.call("sandbox_diff", { room: 1 });
 
-    // Assert: only the diff started the VM, and it returned the room's clean changes.
+    // only the diff started the VM, and it returned the room's clean changes.
     expect(fixture.vm.counts.starts).toBe(starts + 1);
     expect(diff.isError).toBe(false);
     expect(diff.text).toContain("No changes.");
@@ -65,7 +64,6 @@ describe("sandboxes over MCP", () => {
   });
 
   test("a fresh diff stays pinned to the base and includes committed and uncommitted work", async () => {
-    // Arrange
     await using fixture = await createFixture();
     const board = await fixture.open();
     await board.call("room_create", { message: "Review my work" });
@@ -90,11 +88,10 @@ describe("sandboxes over MCP", () => {
     await writeFile(join(clone, "README.md"), "# Fixture\nuncommitted line\n");
     await writeFile(join(clone, "draft.md"), "fresh uncommitted file\n");
 
-    // Act
     const diff = await board.call("sandbox_diff", { room: 1 });
     const patch = await board.call("sandbox_diff", { room: 1, path: "README.md" });
 
-    // Assert: committed, uncommitted and new files are all measured against the pinned base.
+    // committed, uncommitted and new files are all measured against the pinned base.
     expect(diff.isError).toBe(false);
     expect(diff.text).toContain(`#1 · base ${base}`);
     expect(diff.text).toContain("Changes  +3 −0");
@@ -105,12 +102,12 @@ describe("sandboxes over MCP", () => {
     expect(patch.isError).toBe(false);
     expect(patch.text).toContain("+uncommitted line");
 
-    // Act: change the room again and read again; nothing is cached.
+    // change the room again and read again; nothing is cached.
     await writeFile(join(clone, "README.md"), "# Fixture\nuncommitted line\nlater line\n");
     const fresh = await board.call("sandbox_diff", { room: 1 });
     const freshPatch = await board.call("sandbox_diff", { room: 1, path: "README.md" });
 
-    // Assert: the fresh diff includes the later work as well.
+    // the fresh diff includes the later work as well.
     expect(fresh.isError).toBe(false);
     expect(fresh.text).toContain(`#1 · base ${base}`);
     expect(fresh.text).toContain("Changes  +4 −0");
@@ -118,45 +115,43 @@ describe("sandboxes over MCP", () => {
   });
 
   test("a clean read is not an error while a failed VM read is reported and can recover", async () => {
-    // Arrange
     await using fixture = await createFixture();
     const board = await fixture.open();
     await board.call("room_create", { message: "Inspect an empty change set" });
     await waitForAnswer(board);
 
-    // Act: read a clean sandbox.
+    // read a clean sandbox.
     const clean = await board.call("sandbox_diff", { room: 1 });
 
-    // Assert: a clean sandbox is a successful read with no changes, and an absent path is named.
+    // a clean sandbox is a successful read with no changes, and an absent path is named.
     expect(clean.isError).toBe(false);
     expect(clean.text).toMatch(/#1 · base [0-9a-f]{7}\nNo changes\.$/);
     const missing = await board.call("sandbox_diff", { room: 1, path: "missing.txt" });
     expect(missing.isError).toBe(false);
     expect(missing.text).toContain('Path "missing.txt" is not in #1\'s changes.');
 
-    // Act: fail the VM read.
+    // fail the VM read.
     fixture.vm.handlers.onRun = () => {
       throw new Error("sandbox read failed: git is unavailable");
     };
     const failed = await board.call("sandbox_diff", { room: 1 });
 
-    // Assert: the failure is an error, not an empty/clean result, and the room stays readable.
+    // the failure is an error, not an empty/clean result, and the room stays readable.
     expect(failed.isError).toBe(true);
     expect(failed.text).toContain("sandbox read failed: git is unavailable");
     expect(failed.text).not.toContain("No changes.");
     expect((await board.call("room_read", { room: 1 })).text).toContain("(open, idle)");
 
-    // Act: clear the failure and read again.
+    // clear the failure and read again.
     fixture.vm.handlers.onRun = undefined;
     const recovered = await board.call("sandbox_diff", { room: 1 });
 
-    // Assert: the next read succeeds cleanly.
+    // the next read succeeds cleanly.
     expect(recovered.isError).toBe(false);
     expect(recovered.text).toContain("No changes.");
   });
 
   test("export refuses a checked-out repository branch with room work already committed without changing either side", async () => {
-    // Arrange
     await using fixture = await createFixture();
     const board = await fixture.open();
     await board.call("room_create", { message: "Land the room change" });
@@ -173,12 +168,12 @@ describe("sandboxes over MCP", () => {
     const roomHead = shell(clone, "git rev-parse HEAD", clone);
     const roomStatus = shell(clone, "git status --porcelain", clone);
 
-    // Act: export onto main, which is checked out in the repository.
+    // export onto main, which is checked out in the repository.
     const queued = await board.call("sandbox_export", { room: 1, branch: "main" });
     expect(queued.isError).toBe(false);
     expect(queued.text).toContain("Exporting #1's work to main.");
 
-    // Assert: the repository and the room are both unchanged, and the manager sees Git's refusal.
+    // the repository and the room are both unchanged, and the manager sees Git's refusal.
     const report = await waitForTransferReport(board, "refusing to fetch into branch", "checked-out export refusal");
     expect(report.text).toContain("[sandbox] push failed:");
     expect(report.text).toContain("refs/heads/main");
@@ -193,7 +188,6 @@ describe("sandboxes over MCP", () => {
   });
 
   test("export refuses a diverged repository branch with room work already committed without changing either side", async () => {
-    // Arrange
     await using fixture = await createFixture();
     const board = await fixture.open();
     await board.call("room_create", { message: "Land the room change" });
@@ -216,12 +210,11 @@ describe("sandboxes over MCP", () => {
     const roomHead = shell(clone, "git rev-parse HEAD", clone);
     const roomStatus = shell(clone, "git status --porcelain", clone);
 
-    // Act
     const queued = await board.call("sandbox_export", { room: 1, branch: "review/diverged" });
     expect(queued.isError).toBe(false);
     expect(queued.text).toContain("Exporting #1's work to review/diverged.");
 
-    // Assert: Git's non-fast-forward refusal is reported and neither branch moved.
+    // Git's non-fast-forward refusal is reported and neither branch moved.
     const report = await waitForTransferReport(board, "non-fast-forward", "diverged export refusal");
     expect(report.text).toContain("[sandbox] push failed:");
     expect(report.text).toContain("review/diverged");
@@ -238,7 +231,6 @@ describe("sandboxes over MCP", () => {
   });
 
   test("a conflicting import reports the conflict and preserves the room's edits", async () => {
-    // Arrange
     await using fixture = await createFixture();
     const board = await fixture.open();
     await board.call("room_create", { message: "Bring in the branch" });
@@ -260,17 +252,16 @@ describe("sandboxes over MCP", () => {
     const roomHead = shell(clone, "git rev-parse HEAD", clone);
     const roomStatus = shell(clone, "git status --porcelain", clone);
 
-    // Act
     const queued = await board.call("sandbox_import", { room: 1, branch: "feature/conflict" });
     expect(queued.isError).toBe(false);
     expect(queued.text).toContain("Importing feature/conflict into #1.");
 
-    // Assert: the conflict itself is reported to the manager through the room's history.
+    // the conflict itself is reported to the manager through the room's history.
     const report = await waitForTransferReport(board, "CONFLICT", "conflicting import report");
     expect(report.text).toContain("input: [sandbox]");
     expect(report.text).toContain("Automatic merge failed");
 
-    // Assert: Git's abort left both the repository and the room's committed and uncommitted work untouched.
+    // Git's abort left both the repository and the room's committed and uncommitted work untouched.
     expect(shell(fixture.repo, "git rev-parse feature/conflict", fixture.repo)).toBe(branchHead);
     expect(shell(fixture.repo, "git rev-parse HEAD", fixture.repo)).toBe(mainHead);
     expect(shell(fixture.repo, "git status --porcelain", fixture.repo)).toBe(repoStatus);
@@ -286,7 +277,6 @@ describe("sandboxes over MCP", () => {
   });
 
   test("uploaded room files read back as text and image and stay out of exports", async () => {
-    // Arrange
     await using fixture = await createFixture({ reply: () => fauxAssistantMessage(ANSWER) });
     const board = await fixture.open();
     await board.call("room_create", { message: "Share files" });
@@ -295,7 +285,7 @@ describe("sandboxes over MCP", () => {
     const png = Buffer.from(PNG_BASE64, "base64");
     const jpeg = Buffer.from("\xff\xd8\xff\xd9", "latin1");
 
-    // Act: send a log, a small PNG and a .jpg over the real MCP handler.
+    // send a log, a small PNG and a .jpg over the real MCP handler.
     const sent = await board.call("room_send", {
       room: 1,
       message: "Artifacts attached",
@@ -306,7 +296,7 @@ describe("sandboxes over MCP", () => {
       ],
     });
 
-    // Assert: the result names the final sandbox paths, and all files read back exactly.
+    // the result names the final sandbox paths, and all files read back exactly.
     expect(sent.isError).toBe(false);
     expect(sent.text).toBe(
       "Sent to #1. Files: /var/lib/board/build.log, /var/lib/board/shot.png, /var/lib/board/photo.jpg",
@@ -330,7 +320,7 @@ describe("sandboxes over MCP", () => {
     expect(photoBlock?.data).toBe(jpeg.toString("base64"));
     expect(Buffer.from(photoBlock?.data ?? "", "base64").equals(jpeg)).toBe(true);
 
-    // Act: export the room after the file message's run settles.
+    // export the room after the file message's run settles.
     await untilMcp(board.board, "file message answered", async () => {
       const room = await board.call("room_read", { room: 1 });
       const exchange = await board.call("room_read", { room: 1, limit: 50 });
@@ -340,7 +330,7 @@ describe("sandboxes over MCP", () => {
     expect(queued.isError).toBe(false);
     const report = await waitForTransferReport(board, "review/files", "files export report");
 
-    // Assert: Git never sees the uploaded files, and the room's clone stays clean.
+    // Git never sees the uploaded files, and the room's clone stays clean.
     expect(report.text).toContain("[sandbox] Room #1's work is on review/files.");
     const tree = shell(fixture.repo, "git ls-tree -r --name-only review/files", fixture.repo);
     expect(tree).toContain("README.md");
@@ -352,7 +342,6 @@ describe("sandboxes over MCP", () => {
   });
 
   test("sandbox_read refuses missing, directory, symlink, outside, binary, oversize and other paths", async () => {
-    // Arrange
     await using fixture = await createFixture();
     const board = await fixture.open();
     await board.call("room_create", { message: "Inspect files" });
@@ -370,12 +359,12 @@ describe("sandboxes over MCP", () => {
     await mkdir(boardRoot, { recursive: true });
     await writeFile(join(boardRoot, "big.png"), Buffer.alloc(2 * 1024 * 1024 + 1, 0));
 
-    // Assert: a /work text file is readable and reads leave conversations alone.
+    // a /work text file is readable and reads leave conversations alone.
     const inside = await board.call("sandbox_read", { room: 1, path: "/work/folder/inside.txt" });
     expect(inside.isError).toBe(false);
     expect(inside.text).toBe("inside\n");
 
-    // Act/Assert: every rejection is a tool error naming the reason.
+    // every rejection is a tool error naming the reason.
     const reject = async (path: string, expected: string | RegExp) => {
       const result = await board.call("sandbox_read", { room: 1, path });
       expect(result.isError).toBe(true);
@@ -399,7 +388,6 @@ describe("sandboxes over MCP", () => {
   });
 
   test("uploaded files survive an idle stop and start and are removed when the room expires", async () => {
-    // Arrange
     await using fixture = await createFixture({ reply: () => fauxAssistantMessage(ANSWER) });
     const board = await fixture.open();
     await board.call("room_create", { message: "Keep the file" });
@@ -419,17 +407,17 @@ describe("sandboxes over MCP", () => {
     const root = fixture.vm.root;
     const starts = fixture.vm.counts.starts;
 
-    // Act: stop the VM, then read the file again; the read starts a VM with the same file area.
+    // stop the VM, then read the file again; the read starts a VM with the same file area.
     await board.board.sandboxes.stop(1);
     expect(existsSync(join(root, "board", "notes.txt"))).toBe(true);
     const afterStart = await board.call("sandbox_read", { room: 1, path: "/var/lib/board/notes.txt" });
 
-    // Assert: the same bytes come back from the restarted sandbox.
+    // the same bytes come back from the restarted sandbox.
     expect(afterStart.isError).toBe(false);
     expect(afterStart.text).toBe(content);
     expect(fixture.vm.counts.starts).toBe(starts + 1);
 
-    // Act: close the room and expire it.
+    // close the room and expire it.
     await board.call("room_close", { room: 1 });
     await untilMcp(board.board, "room closed", async () => {
       const state = await board.board.rooms.state(1);
@@ -487,7 +475,6 @@ describe("sandboxes over MCP", () => {
   });
 
   test("closed room uploads wake the retained sandbox without reopening, and a missing sandbox is refused", async () => {
-    // Arrange
     await using fixture = await createFixture({ reply: () => fauxAssistantMessage(ANSWER) });
     const board = await fixture.open();
     await board.call("room_create", { message: "Close and attach" });
@@ -499,7 +486,7 @@ describe("sandboxes over MCP", () => {
     });
     const calls = fixture.model.calls;
 
-    // Act: pause the retained sandbox's start during an upload; the room must stay closed and a failure admit nothing.
+    // pause the retained sandbox's start during an upload; the room must stay closed and a failure admit nothing.
     const start = fixture.pauseStart();
     const failed = board.call("room_send", {
       room: 1,
@@ -512,21 +499,21 @@ describe("sandboxes over MCP", () => {
     const startError = await fixture.wait(failed, "failed closed upload");
     fixture.vm.handlers.onStart = undefined;
 
-    // Assert: the failure left the room closed, its history untouched, and no model run.
+    // the failure left the room closed, its history untouched, and no model run.
     expect(startError.isError).toBe(true);
     expect(startError.text).toContain("start failed");
     expect(fixture.model.calls).toBe(calls);
     expect((await board.board.rooms.state(1)).state).toBe("closed");
     expect((await board.call("room_read", { room: 1, limit: 50 })).text).not.toContain("Closed attach fails");
 
-    // Act: a successful explicit file send to the closed retained room reopens through the normal send path.
+    // a successful explicit file send to the closed retained room reopens through the normal send path.
     const sent = await board.call("room_send", {
       room: 1,
       message: "Closed attach works",
       files: [{ filename: "closed.txt", data: b64("closed body") }],
     });
 
-    // Assert: the send reports the final path and reopens the room.
+    // the send reports the final path and reopens the room.
     expect(sent.isError).toBe(false);
     expect(sent.text).toBe("Sent to #1. Files: /var/lib/board/closed.txt");
     await untilMcp(board.board, "closed room file send delivered", async () => {
@@ -539,7 +526,7 @@ describe("sandboxes over MCP", () => {
       );
     });
 
-    // Act: a closed room whose sandbox is gone refuses file sends with the next action named.
+    // a closed room whose sandbox is gone refuses file sends with the next action named.
     await board.call("room_close", { room: 1 });
     await untilMcp(board.board, "room closed again", async () => {
       const state = await board.board.rooms.state(1);
@@ -558,7 +545,6 @@ describe("sandboxes over MCP", () => {
   });
 
   test("an upload refuses a room file area that resolves into the checkout", async () => {
-    // Arrange
     await using fixture = await createFixture();
     const board = await fixture.open();
     await board.call("room_create", { message: "Guard the area" });
@@ -568,14 +554,13 @@ describe("sandboxes over MCP", () => {
     await symlink(join(clone, "linked-area"), join(fixture.vm.root, "board"));
     const calls = fixture.model.calls;
 
-    // Act
     const result = await board.call("room_send", {
       room: 1,
       message: "Should be refused",
       files: [{ filename: "evil.txt", data: b64("evil") }],
     });
 
-    // Assert: nothing lands in the checkout and the message is not admitted.
+    // nothing lands in the checkout and the message is not admitted.
     expect(result.isError).toBe(true);
     expect(result.text).toContain("not the room-owned directory");
     expect(existsSync(join(clone, "linked-area", "evil.txt"))).toBe(false);
@@ -659,7 +644,6 @@ describe("live room changes and lazy patches", () => {
   setDefaultTimeout(30_000);
 
   test("live changes track edits, commits, resets and same-count edits with fresh revisions", async () => {
-    // Arrange
     await using fixture = await createFixture();
     const board = await fixture.open();
     await board.call("room_create", { message: "Watch the changes" });
@@ -668,7 +652,7 @@ describe("live room changes and lazy patches", () => {
     const abort = new AbortController();
     const watch = board.board.sandboxes.watchChanges(1, abort.signal);
 
-    // Act/Assert: the initial fresh state is empty.
+    // the initial fresh state is empty.
     const initial = await nextState(watch, "initial changes state");
     expect(initial.base).toMatch(/^[0-9a-f]{7,}$/);
     expect(initial.diff.files).toHaveLength(0);

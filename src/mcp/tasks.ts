@@ -1,34 +1,48 @@
-import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
-import { taskCard, taskLines } from "./format.ts";
-import type { Answer } from "./server.ts";
+import type { Task } from "../board/tasks.ts";
+import type { Register } from "./server.ts";
+
+/** `3m ago`, `2h ago`. */
+function ago(time: number): string {
+  const seconds = Math.max(0, (Date.now() - time) / 1000);
+  if (seconds < 60) return "just now";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
+  return `${Math.floor(seconds / 86400)}d ago`;
+}
+
+export const taskLines = (tasks: Pick<Task, "id" | "status" | "title">[]) =>
+  tasks.map(({ id, status, title }) => `${id}  ${status}  ${title}`).join("\n") || "No tasks.";
+
+const taskCard = ({ id, status, title, description, createdAt, updatedAt }: Task) =>
+  `${id}  ${status}  ${title}\n\n${description || "(no description)"}\n\nCreated ${ago(createdAt)}, updated ${ago(updatedAt)}.`;
 
 const task = z.string().describe("A task's id: t-3.");
 
 /** The coding agent's commitments: only it creates, edits, moves and deletes them. */
-export function taskTools(server: McpServer, answer: Answer) {
-  server.registerTool(
+export function taskTools(register: Register) {
+  register(
     "task_list",
     {
       description: "The Board's tasks, newest first, optionally filtered by status.",
       inputSchema: z.object({ status: z.string().optional() }),
     },
-    ({ status }) => answer(({ tasks }) => taskLines(tasks.list(status))),
+    ({ tasks }, { status }) => taskLines(tasks.list(status)),
   );
-  server.registerTool(
+  register(
     "task_search",
     {
       description: "Tasks whose id, title or description contain every word of the query.",
       inputSchema: z.object({ query: z.string() }),
     },
-    ({ query }) => answer(({ tasks }) => taskLines(tasks.search(query))),
+    ({ tasks }, { query }) => taskLines(tasks.search(query)),
   );
-  server.registerTool(
+  register(
     "task_read",
     { description: "A task in full.", inputSchema: z.object({ task }) },
-    ({ task: id }) => answer(({ tasks }) => taskCard(tasks.read(id))),
+    ({ tasks }, { task: id }) => taskCard(tasks.read(id)),
   );
-  server.registerTool(
+  register(
     "task_create",
     {
       description:
@@ -39,10 +53,10 @@ export function taskTools(server: McpServer, answer: Answer) {
         status: z.string().optional(),
       }),
     },
-    ({ title, description, status }) =>
-      answer(({ tasks }) => taskCard(tasks.create(title, status ?? tasks.firstStatus(), description))),
+    ({ tasks }, { title, description, status }) =>
+      taskCard(tasks.create(title, status ?? tasks.firstStatus(), description)),
   );
-  server.registerTool(
+  register(
     "task_update",
     {
       description: "Change a task's title, description or status.",
@@ -53,11 +67,11 @@ export function taskTools(server: McpServer, answer: Answer) {
         status: z.string().optional(),
       }),
     },
-    ({ task: id, ...change }) => answer(({ tasks }) => taskCard(tasks.update(id, change))),
+    ({ tasks }, { task: id, ...change }) => taskCard(tasks.update(id, change)),
   );
-  server.registerTool(
+  register(
     "task_delete",
     { description: "Delete a task.", inputSchema: z.object({ task }) },
-    ({ task: id }) => answer(({ tasks }) => `Deleted ${tasks.delete(id).id}.`),
+    ({ tasks }, { task: id }) => `Deleted ${tasks.delete(id).id}.`,
   );
 }

@@ -1,4 +1,5 @@
 import { type CallToolResult, createMcpHandler, McpServer } from "@modelcontextprotocol/server";
+import type * as z from "zod";
 import type { Board } from "../board/board.ts";
 import { pageTools } from "./pages.ts";
 import { roomTools } from "./rooms.ts";
@@ -13,10 +14,29 @@ up any room where the last one left it: start with view. Tasks track commitments
 knowledge; only you write them. Move Git work explicitly with sandbox_export and sandbox_import: nothing else writes to your
 repository. Cleanup removes a closed room's sandbox once its last close is more than 7 days old; it cannot reopen after removal.`;
 
-/** Runs a tool's work on the open Board and returns its text or its own result, or its refusal as the tool's error. */
-export type Answer = (
-  run: (board: Board) => Promise<string | CallToolResult> | string | CallToolResult,
-) => Promise<CallToolResult>;
+type ToolResult = string | CallToolResult;
+
+/** Register a tool whose implementation runs against the current Board. */
+function tools(server: McpServer, board: () => Board | undefined) {
+  return function register<Input>(
+    name: string,
+    config: { description: string; inputSchema: z.ZodType<Input> },
+    run: (board: Board, input: Input) => ToolResult | Promise<ToolResult>,
+  ) {
+    server.registerTool(name, config, async (input) => {
+      const open = board();
+      if (!open) return reply("The Board is starting or stopping. Try again in a moment.", true);
+      try {
+        const result = await run(open, input);
+        return typeof result === "string" ? reply(result) : result;
+      } catch (error) {
+        return reply(error instanceof Error ? error.message : String(error), true);
+      }
+    });
+  };
+}
+
+export type Register = ReturnType<typeof tools>;
 
 const reply = (text: string, isError = false): CallToolResult => ({ content: [{ type: "text", text }], isError });
 
@@ -24,21 +44,12 @@ const reply = (text: string, isError = false): CallToolResult => ({ content: [{ 
 export function mcpHandler(board: () => Board | undefined) {
   return createMcpHandler(() => {
     const server = new McpServer({ name: "board", version: "1" }, { instructions: INSTRUCTIONS });
-    const answer: Answer = async (run) => {
-      const open = board();
-      if (!open) return reply("The Board is starting or stopping. Try again in a moment.", true);
-      try {
-        const result = await run(open);
-        return typeof result === "string" ? reply(result) : result;
-      } catch (error) {
-        return reply(error instanceof Error ? error.message : String(error), true);
-      }
-    };
-    viewTool(server, answer);
-    roomTools(server, answer);
-    sandboxTools(server, answer);
-    taskTools(server, answer);
-    pageTools(server, answer);
+    const register = tools(server, board);
+    viewTool(register);
+    roomTools(register);
+    sandboxTools(register);
+    taskTools(register);
+    pageTools(register);
     return server;
   });
 }
