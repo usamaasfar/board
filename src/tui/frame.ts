@@ -123,6 +123,8 @@ export function scrollBy(scroll: Scroll, step: number): void {
 export interface Detail {
   head: string[];
   body: (width: number) => string[];
+  /** Remove width-dependent decoration from a plain body line when anchoring reflow. */
+  anchorLine?: (line: string) => string;
   foot?: string[] | ((rows: number) => { lines: string[]; wheel: (step: number) => void });
 }
 
@@ -133,13 +135,13 @@ export function detailColumn(scroll: Scroll, focused: boolean, detail: (width: n
     fill: (width, rows, registerWheel) => {
       const shown = detail(width);
       if (!shown) return [];
-      const { head, body, foot } = shown;
+      const { head, body, foot, anchorLine } = shown;
       const pane = typeof foot === "function" ? foot(rows - head.length) : undefined;
       const footer = pane?.lines ?? (Array.isArray(foot) ? foot : []);
       const footStart = rows - footer.length;
       if (pane) registerWheel(footStart, footer.length, pane.wheel);
       registerWheel(0, pane ? footStart : rows, (step) => scrollBy(scroll, step));
-      return [...head, ...scrollArea(body, width, footStart - head.length, scroll, focused), ...footer];
+      return [...head, ...scrollArea(body, width, footStart - head.length, scroll, focused, anchorLine), ...footer];
     },
   };
 }
@@ -148,11 +150,14 @@ export function detailColumn(scroll: Scroll, focused: boolean, detail: (width: n
 // Weak keys keep this rendering-only cache out of navigation history and snapshots.
 const reflow = new WeakMap<Scroll, { width: number; lines: string[]; anchor?: number }>();
 
-function anchorReflow(scroll: Scroll, width: number, lines: string[]): void {
+function anchorReflow(scroll: Scroll, width: number, lines: string[], normalize?: (line: string) => string): void {
   const previous = reflow.get(scroll);
   let anchor = previous?.anchor;
   if (previous && previous.width !== width && scroll.offset !== "end") {
-    const size = (line: string) => stripAnsi(line).replace(/\s/g, "").length;
+    const size = (line: string) => {
+      const plain = stripAnsi(line);
+      return (normalize ? normalize(plain) : plain).replace(/\s/g, "").length;
+    };
     anchor ??= previous.lines.slice(0, scroll.offset).reduce((n, line) => n + size(line), 0);
     let count = 0;
     let index = 0;
@@ -175,6 +180,7 @@ function scrollArea(
   rows: number,
   scroll: Scroll,
   focused: boolean,
+  normalize?: (line: string) => string,
 ): string[] {
   if (rows <= 0) {
     scroll.max = 0;
@@ -182,7 +188,7 @@ function scrollArea(
   }
   const all = render(width);
   if (all.length <= rows) {
-    anchorReflow(scroll, width, all);
+    anchorReflow(scroll, width, all, normalize);
     scroll.max = 0;
     return [...all, ...Array<string>(rows - all.length).fill("")];
   }
@@ -192,7 +198,7 @@ function scrollArea(
     return all.slice(0, rows);
   }
   const lines = render(width - 2);
-  anchorReflow(scroll, width - 2, lines);
+  anchorReflow(scroll, width - 2, lines, normalize);
   const max = Math.max(0, lines.length - rows);
   scroll.max = max;
   const start = scroll.offset === "end" ? max : Math.min(scroll.offset, max);

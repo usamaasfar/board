@@ -224,6 +224,7 @@ export function roomDetail({
           ...(unavailable ? ["", theme.dim("Room disconnected. Reselect it to retry.")] : []),
         ];
       },
+      anchorLine: transcriptAnchorLine,
       foot: (rows) => ({
         lines: workerList(room.sessions.slice(1), selected, width, rows, workers),
         wheel: workers.wheel,
@@ -321,6 +322,7 @@ export function sessionDetail(
           ...(unavailable ? ["", theme.dim("Session disconnected. Reselect it to retry.")] : []),
         ];
       },
+      anchorLine: transcriptAnchorLine,
     };
   });
 }
@@ -406,6 +408,11 @@ function conversation(
     prev = item;
   }
   return lines;
+}
+
+/** The user-message bar repeats on each wrapped line; date rules stretch with the column. */
+function transcriptAnchorLine(line: string): string {
+  return line.replace(/^┃ /, "").replace(/^─+(.*?)─+$/, "$1");
 }
 
 function dayDivider(time: number, width: number): string {
