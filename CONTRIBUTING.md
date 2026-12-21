@@ -44,6 +44,21 @@ bun board stop board-dev
 
 Use the URL from the development Board for MCP work. Reload applies configuration changes. Restart the development Board after changing server code. Quitting the viewer doesn’t stop it.
 
+## Capture the terminal for review
+
+On Linux with Bun 1.4.5 or later, install the pinned emulator outside the checkout and run the opt-in capture:
+
+```sh
+review_dir=$(mktemp -d)
+bun add --cwd "$review_dir" @xterm/headless@6.0.0
+BOARD_XTERM="$review_dir/node_modules/@xterm/headless" bun terminal:capture
+rm -rf "$review_dir"
+```
+
+The command starts a loopback fixture with an empty overview and a temporary Board home, then runs the actual `board open` viewer in a PTY. It waits for the Board footer, captures `before`, sends `?`, and captures `after` when the shorter help footer appears. It prints visible rows, including the footer; the old footer must not remain after the help footer. It times out rather than waiting indefinitely and closes the viewer and fixture. The fixture supplies deterministic private responses, not a running Board backend. To investigate another viewer state, edit the capture names, key writes, and text matchers in `scripts/terminal-capture.ts` in your scratch checkout.
+
+The capture waits for identifiable footer text and reads xterm's screen after the PTY writes received so far have applied; it does not establish that the viewer is globally idle. This is evidence about the bytes and this emulator, not a guarantee for real terminals, terminal extensions or input negotiation. Headless xterm's default Unicode widths can differ from Pi's (notably emoji); do not treat it as a universal cell-width oracle. For terminal-specific behavior, also inspect a real terminal.
+
 ## Make and verify a change
 
 - Change the capability that owns the behavior. Keep durable state changes atomic and presentation in the interface that displays it.

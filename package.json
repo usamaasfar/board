@@ -14,7 +14,8 @@
     "format": "biome check --write --files-ignore-unknown=true .",
     "format:check": "biome check --files-ignore-unknown=true .",
     "knip": "knip",
-    "build": "bun scripts/build.ts"
+    "build": "bun scripts/build.ts",
+    "terminal:capture": "bun scripts/terminal-capture.ts"
   },
   "dependencies": {
     "@earendil-works/chord": "1.10.0",
