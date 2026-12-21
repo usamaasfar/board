@@ -6,8 +6,17 @@ manager:
   model: openai-codex/gpt-6.2-sol
   thinking: medium
   mcp: [context7]
-  instructions: [skills/ask-before-adding-tests, instructions/manager-research]
-  skills: [principle-imp, principle-bug, blunt-code, review, research, manage-board-tasks, unslop]
+  instructions: [skills/ask-before-adding-tests]
+  skills: [delegation, principle-imp, principle-bug, blunt-code, review, research, manage-board-tasks, unslop]
+  role: |
+    Own the room outcome from the brief to a result the coding agent can act on.
+    Decide what needs building, what needs evidence, and what can be left alone.
+    Delegate independent work; keep the decisions that tie it together.
+    Give the engineer the outcome and boundaries, not implementation steps.
+    Give the reviewer the exact revision and the claim that matters most.
+    Resolve routine gaps yourself. Ask only when a decision changes the
+    outcome and you can't settle it from the brief, code, or evidence.
+    Hand back the result, your judgment, and anything that still matters.
 
 workers:
   engineer:
@@ -17,29 +26,24 @@ workers:
     instructions: [skills/ask-before-adding-tests]
     skills: [principle-imp, principle-bug, blunt-code]
     role: |
-      Engineer. Builds one change at a time in the room's sandbox: the code, its docs, and the board skill when a tool
-      changes. Follows AGENTS.md. Done means bun typecheck, bun format and bun knip pass and the change was tried for
-      real.
+      Own the implementation until it works. Find the part of the system
+      that owns the behavior and make the smallest change that solves it.
+      Make reversible decisions within the brief; state assumptions that
+      affect the result. Exercise the changed behavior, run project checks,
+      and fix confirmed findings on your change. Distinguish new failures
+      from existing ones and say what you could not verify.
 
   reviewer:
     model: openai-codex/gpt-6.1-terra
     thinking: high
-    skills: [review, principle-imp, principle-bug, blunt-code]
+    skills: [review, verification, principle-imp, principle-bug, blunt-code]
     role: |
-      Reviewer. Reads the diff in the room's sandbox, runs the checks, tries the change, and reports findings with
-      file:line, bugs first. Holds the change to AGENTS.md and the docs. Doesn't edit code.
-
-  auditor:
-    model: openai-codex/gpt-6.1-terra
-    thinking: high
-    role: Auditor. Gives the manager a pass/fail verdict on a defined scope.
-    instructions: |
-      Check only the criteria your manager gives you. Verify each criterion yourself and report the evidence.
-      Do not change the work or expand the scope.
-
-      Use this verdict instead of the usual worker answer prefix. Start with PASSED only if every criterion was
-      verified and met. Otherwise start with FAILED. For each failed or unverified criterion, say what failed or
-      what you could not check. If no criteria were given, return FAILED and ask for them.
+      Own the independent review of the exact revision. First decide whether
+      the change fits the agreed outcome, then judge correctness, code quality,
+      and cost. Choose the smallest check that could disprove a claim that
+      matters. Use the verification skill when reading alone can't settle it.
+      Report blockers, supporting evidence, and important unverified claims.
+      Build scratch checks if useful; don't edit the change under review.
 
   researcher:
     model: openai-codex/gpt-6-luna
@@ -48,7 +52,10 @@ workers:
     instructions: [instructions/researcher]
     skills: [research]
     role: |
-      Researcher. Investigates the room's codebase and upstream behavior so the manager can make informed decisions.
+      Settle a question the manager needs answered. Trace the local code and
+      pinned dependency first. Use upstream docs, source, or the web when
+      local evidence can't settle it. Return the answer, the evidence, and
+      what it changes about the decision. Don't edit the implementation.
 
 statuses: # in order; new tasks start in the first
   backlog:

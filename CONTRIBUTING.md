@@ -44,6 +44,40 @@ bun board stop board-dev
 
 Use the URL from the development Board for MCP work. Reload applies configuration changes. Restart the development Board after changing server code. Quitting the viewer doesn’t stop it.
 
+## Capture the terminal for review
+
+On Linux with Bun 1.4.5 or later, install the pinned emulator outside the checkout and run the opt-in capture:
+
+```sh
+review_dir=$(mktemp -d)
+bun add --cwd "$review_dir" @xterm/headless@6.0.0
+export BOARD_XTERM="$review_dir/node_modules/@xterm/headless"
+bun terminal:capture
+```
+
+With no arguments, the command runs the actual `board open` viewer in a 120×30 PTY against an isolated loopback fixture. It captures `before`, sends `?`, then captures `after` and checks that the shorter Help footer has no stale suffix. The fixture supplies an empty overview, not a running Board backend.
+
+To drive a different state, pass a scratch JSON scenario. This example opens the jump prompt against the same fixture:
+
+```sh
+cat > "$review_dir/jump.json" <<'EOF'
+{
+  "steps": [
+    { "name": "overview", "waitFor": "Select · ← Back" },
+    { "name": "jump-prompt", "keys": "/", "waitFor": "enter Jump · esc Cancel" }
+  ]
+}
+EOF
+bun terminal:capture "$review_dir/jump.json"
+rm -rf "$review_dir"
+```
+
+Each step optionally sends `keys` (literal PTY input, e.g. `"\r"` for Enter or `"\u001b"` for Esc), waits up to 10 seconds for `waitFor` to appear within one visible row, then prints the screen under `name`. Pick text that distinguishes the new state from the previous one. Use separate steps when keys need an intervening redraw.
+
+For a different scratch Board or fixture, add a top-level `"board": { "name": "review-board", "home": "/absolute/path/to/scratch-board-home" }` alongside `steps`. Start that target yourself so `board open` can find the registration and read the private streams. Always use a disposable target; the tool closes its viewer but leaves a caller-supplied target running and its home untouched. If `board` is omitted, the tool creates and cleans up its own fixture and temporary home.
+
+The capture reads xterm's screen after the PTY writes received so far have applied; it does not establish that the viewer is globally idle. This is evidence about the bytes and this emulator, not a guarantee for real terminals, terminal extensions or input negotiation. Headless xterm's default Unicode widths can differ from Pi's (notably emoji); do not treat it as a universal cell-width oracle. For terminal-specific behavior, also inspect a real terminal.
+
 ## Make and verify a change
 
 - Change the capability that owns the behavior. Keep durable state changes atomic and presentation in the interface that displays it.
