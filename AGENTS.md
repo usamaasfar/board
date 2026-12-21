@@ -112,7 +112,7 @@ host and origin.
 
 `board reload` applies a changed `board.yaml` without stopping work,
 or keeps the old configuration and says why; reloads apply one at a
-time. Worker roles, instructions, skills, MCP servers
+time. Worker roles, instructions, skills, page access, MCP servers
 and statuses apply at the next request, to existing managers and
 sessions too: a grant removed is gone. Models and thinking levels apply to new sessions and rooms.
 Sandbox settings apply to the next VM. A new MCP server or model
