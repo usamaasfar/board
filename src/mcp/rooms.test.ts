@@ -113,16 +113,20 @@ describe("room_read", () => {
 });
 
 describe("room_send", () => {
-  test("forwards plain, follow-up and empty files messages", async () => {
+  test("forwards a plain send", async () => {
     const send = mock(async (..._args: Parameters<Rooms["send"]>) => []);
     expect(await roomSend({ rooms: { send } }, { room: 3, message: "plain" })).toBe("Sent to #3.");
+    expect(send.mock.calls).toEqual([[3, "plain", { followUp: undefined }]]);
+  });
+  test("forwards a follow-up", async () => {
+    const send = mock(async (..._args: Parameters<Rooms["send"]>) => []);
     expect(await roomSend({ rooms: { send } }, { room: 3, message: "later", followUp: true })).toBe("Sent to #3.");
+    expect(send.mock.calls).toEqual([[3, "later", { followUp: true }]]);
+  });
+  test("treats an empty file list as a plain send", async () => {
+    const send = mock(async (..._args: Parameters<Rooms["send"]>) => []);
     expect(await roomSend({ rooms: { send } }, { room: 3, message: "empty", files: [] })).toBe("Sent to #3.");
-    expect(send.mock.calls).toEqual([
-      [3, "plain", { followUp: undefined }],
-      [3, "later", { followUp: true }],
-      [3, "empty", { followUp: undefined }],
-    ]);
+    expect(send.mock.calls).toEqual([[3, "empty", { followUp: undefined }]]);
   });
   test("decodes files and reports placed paths", async () => {
     const send = mock(async (..._args: Parameters<Rooms["send"]>) => ["/var/lib/board/a", "/var/lib/board/b"]);

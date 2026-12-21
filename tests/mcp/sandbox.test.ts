@@ -299,26 +299,24 @@ describe("sandboxes over MCP", () => {
     expect(inside.isError).toBe(false);
     expect(inside.text).toBe("inside\n");
 
-    // Act/Assert: every rejection is a tool error naming the reason.
-    const reject = async (path: string, expected: string | RegExp) => {
+    const refusals: [path: string, ...reasons: string[]][] = [
+      ["/work/missing.txt", "No file at"],
+      ["/work/folder", "is a directory"],
+      ["/work/link.txt", "symbolic link"],
+      ["/work/escape/etc/hosts", "resolves outside"],
+      ["/work/binary.dat", "binary, not supported"],
+      ["/work/big.txt", "1048577", "too large"],
+      ["/var/lib/board/big.png", "2097153", "too large"],
+      ["/etc/hosts", "must be absolute under /work/ or /var/lib/board/"],
+      ["README.md", "must be absolute under /work/ or /var/lib/board/"],
+      ["/work/a\u0000b", "control character"],
+      ["/work/", "must name a file"],
+    ];
+    for (const [path, ...reasons] of refusals) {
       const result = await board.call("sandbox_read", { room: 1, path });
       expect(result.isError).toBe(true);
-      if (typeof expected === "string") expect(result.text).toContain(expected);
-      else expect(result.text).toMatch(expected);
-    };
-    await reject("/work/missing.txt", "No file at");
-    await reject("/work/folder", "is a directory");
-    await reject("/work/link.txt", "symbolic link");
-    await reject("/work/escape/etc/hosts", "resolves outside");
-    await reject("/work/binary.dat", "binary, not supported");
-    await reject("/work/big.txt", "1048577");
-    await reject("/work/big.txt", "too large");
-    await reject("/var/lib/board/big.png", "2097153");
-    await reject("/var/lib/board/big.png", "too large");
-    await reject("/etc/hosts", "must be absolute under /work/ or /var/lib/board/");
-    await reject("README.md", "must be absolute under /work/ or /var/lib/board/");
-    await reject("/work/a\u0000b", "control character");
-    await reject("/work/", "must name a file");
+      for (const reason of reasons) expect(result.text).toContain(reason);
+    }
     expect(fixture.model.calls).toBe(calls);
   });
 

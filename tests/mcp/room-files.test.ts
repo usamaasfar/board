@@ -297,20 +297,10 @@ describe("room files over MCP", () => {
     expect(text.content).toEqual([{ type: "text", text: log }]);
     const image = await board.call("sandbox_read", { room: 1, path: "/var/lib/board/shot.png" });
     expect(image.isError).toBe(false);
-    expect(image.content).toHaveLength(1);
-    const block = image.content[0];
-    expect(block).toMatchObject({ type: "image", mimeType: "image/png" });
-    if (block?.type !== "image") throw new Error("Expected PNG image content.");
-    expect(block.data).toBe(png.toString("base64"));
-    expect(Buffer.from(block?.data ?? "", "base64").equals(png)).toBe(true);
+    expect(image.content).toEqual([{ type: "image", mimeType: "image/png", data: png.toString("base64") }]);
     const photo = await board.call("sandbox_read", { room: 1, path: "/var/lib/board/photo.jpg" });
     expect(photo.isError).toBe(false);
-    expect(photo.content).toHaveLength(1);
-    const photoBlock = photo.content[0];
-    expect(photoBlock).toMatchObject({ type: "image", mimeType: "image/jpeg" });
-    if (photoBlock?.type !== "image") throw new Error("Expected JPEG image content.");
-    expect(photoBlock.data).toBe(jpeg.toString("base64"));
-    expect(Buffer.from(photoBlock?.data ?? "", "base64").equals(jpeg)).toBe(true);
+    expect(photo.content).toEqual([{ type: "image", mimeType: "image/jpeg", data: jpeg.toString("base64") }]);
 
     // Act: export the room after the file message's run settles.
     await untilMcp(board.board, "file message answered", async () => {
@@ -340,7 +330,7 @@ describe("room files over MCP", () => {
     expect(existsSync(join(fixture.vm.root, "board", "build.log"))).toBe(true);
   });
 
-  test("closed room uploads wake the retained sandbox without reopening, and a missing sandbox is refused", async () => {
+  test("a closed room reopens only after upload succeeds and refuses a send without a retained sandbox", async () => {
     // Arrange
     await using fixture = await createFixture({ reply: () => fauxAssistantMessage(ANSWER) });
     const board = await fixture.open();
