@@ -14,14 +14,16 @@ up any room where the last one left it: start with view. Tasks track commitments
 knowledge; only you write them. Move Git work explicitly with sandbox_export and sandbox_import: nothing else writes to your
 repository. Cleanup removes a closed room's sandbox once its last close is more than 7 days old; it cannot reopen after removal.`;
 
+type McpBoard = Pick<Board, "pages" | "tasks" | "rooms" | "overview">;
+
 type ToolResult = string | CallToolResult;
 
 /** Register a tool whose implementation runs against the current Board. */
-function tools(server: McpServer, board: () => Board | undefined) {
+function tools(server: McpServer, board: () => McpBoard | undefined) {
   return function register<Input>(
     name: string,
     config: { description: string; inputSchema: z.ZodType<Input> },
-    run: (board: Board, input: Input) => ToolResult | Promise<ToolResult>,
+    run: (board: McpBoard, input: Input) => ToolResult | Promise<ToolResult>,
   ) {
     server.registerTool(name, config, async (input) => {
       const open = board();
@@ -41,7 +43,7 @@ export type Register = ReturnType<typeof tools>;
 const reply = (text: string, isError = false): CallToolResult => ({ content: [{ type: "text", text }], isError });
 
 /** The MCP endpoint coding agents use: stateless, one server per request, every tool on this Board. */
-export function mcpHandler(board: () => Board | undefined) {
+export function mcpHandler(board: () => McpBoard | undefined) {
   return createMcpHandler(() => {
     const server = new McpServer({ name: "board", version: "1" }, { instructions: INSTRUCTIONS });
     const register = tools(server, board);
