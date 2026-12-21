@@ -1,17 +1,34 @@
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import type { mcpHandler } from "../../../src/mcp/server.ts";
 
+/** Bound each request phase so a stalled handler or SSE response cannot hang a suite. */
+export async function bounded<T>(promise: Promise<T>, description: string, state: () => string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`Timed out waiting for ${description}. Last state: ${state()}`)), 5000);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Stateless JSON-RPC over the same Request interface as an MCP caller. */
 export function client(handler: ReturnType<typeof mcpHandler>) {
   async function rpc<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
-    const response = await handler.fetch(
-      new Request("http://127.0.0.1/mcp", {
-        method: "POST",
-        headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-      }),
+    const response = await bounded(
+      handler.fetch(
+        new Request("http://127.0.0.1/mcp", {
+          method: "POST",
+          headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+        }),
+      ),
+      `MCP ${method} request`,
+      () => "fetching",
     );
-    const raw = await response.text();
+    const raw = await bounded(response.text(), `MCP ${method} response`, () => "consuming SSE");
     if (!response.ok) throw new Error(`MCP ${method}: HTTP ${response.status}: ${raw}`);
     const line = raw.split("\n").find((item) => item.startsWith("data:"));
     if (!line) throw new Error(`MCP ${method}: no data: ${raw}`);

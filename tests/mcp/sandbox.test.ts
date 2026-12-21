@@ -6,7 +6,7 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { ChangesState } from "../../src/shared/sandbox.ts";
 import { sameFileChange } from "../../src/shared/sandbox.ts";
 import { sandboxesList } from "../../src/tui/views/sandbox.ts";
-import { ANSWER, createFixture, shell, untilMcp, waitForAnswer } from "./support.ts";
+import { ANSWER, createFixture, shell, untilMcp, waitForAnswer } from "../support/room-board.ts";
 
 const b64 = (value: string | Uint8Array) => Buffer.from(value).toString("base64");
 const PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nWQAAAAASUVORK5CYII=";
@@ -314,14 +314,16 @@ describe("sandboxes over MCP", () => {
     expect(image.content).toHaveLength(1);
     const block = image.content[0];
     expect(block).toMatchObject({ type: "image", mimeType: "image/png" });
-    expect(block?.data).toBe(png.toString("base64"));
+    if (block?.type !== "image") throw new Error("Expected PNG image content.");
+    expect(block.data).toBe(png.toString("base64"));
     expect(Buffer.from(block?.data ?? "", "base64").equals(png)).toBe(true);
     const photo = await board.call("sandbox_read", { room: 1, path: "/var/lib/board/photo.jpg" });
     expect(photo.isError).toBe(false);
     expect(photo.content).toHaveLength(1);
     const photoBlock = photo.content[0];
     expect(photoBlock).toMatchObject({ type: "image", mimeType: "image/jpeg" });
-    expect(photoBlock?.data).toBe(jpeg.toString("base64"));
+    if (photoBlock?.type !== "image") throw new Error("Expected JPEG image content.");
+    expect(photoBlock.data).toBe(jpeg.toString("base64"));
     expect(Buffer.from(photoBlock?.data ?? "", "base64").equals(jpeg)).toBe(true);
 
     // Act: export the room after the file message's run settles.

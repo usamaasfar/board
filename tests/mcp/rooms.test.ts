@@ -2,7 +2,7 @@ import { describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { ANSWER, createFixture, type FakeModelReply, untilMcp, waitForAnswer } from "./support.ts";
+import { ANSWER, createFixture, type FakeModelReply, untilMcp, waitForAnswer } from "../support/room-board.ts";
 
 const b64 = (value: string | Uint8Array) => Buffer.from(value).toString("base64");
 const answer: FakeModelReply = () => fauxAssistantMessage(ANSWER);

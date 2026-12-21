@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { mcpHandler } from "../../src/mcp/server.ts";
+import { createFixture } from "../support/room-board.ts";
 import { client } from "./support/client.ts";
 import { storedBoard } from "./support/stored-board.ts";
-import { createFixture } from "./support.ts";
 
 describe("MCP server", () => {
   test("initializes and exposes the ordered tool catalog", async () => {
