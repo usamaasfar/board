@@ -180,7 +180,9 @@ Pages are shared Markdown documents addressed by path; folders are
 implicit. Only current text is retained, with an opaque edit token
 for optional stale-write detection.
 
-Everyone reads them. Only the coding agent writes and deletes. A deleted page leaves listings
+Managers and workers read all pages by default; `board.yaml` can grant
+role-level read or write access to paths. Only the coding agent deletes.
+A deleted page leaves listings
 and search; writing the path again creates a new page. Instructions
 and skills can be pages.
 

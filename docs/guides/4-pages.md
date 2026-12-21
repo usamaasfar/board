@@ -2,7 +2,7 @@
 
 Pages are what your agents should know: decisions, how-tos, conventions. They're shared Markdown documents in the Board, addressed by path, such as `benchmarks/cold-start`. They're not a wiki; they're the Board's memory for the agents doing the work.
 
-Everyone reads them. Only your coding agent writes them.
+Managers and workers read pages by default. [Role grants](../configuration.md#page-access) can limit reads and let roles write specific paths. Only your coding agent can delete pages.
 
 ## Keep what another room will need
 
@@ -39,6 +39,6 @@ with its test name and the first error line.
 
 These skills are for the Board's team. The [Board skill](../../skills/board/SKILL.md) is for your own coding agent.
 
-A page used as instructions or a skill shapes every room that uses it, so review what goes in. Never put secrets in pages.
+A page used as instructions or a skill shapes every room that uses it, so grant write access to those paths only to roles you trust to direct the readers. Never put secrets in pages.
 
 [Configuration](../configuration.md#manager-and-workers) · [Back to docs](../README.md)

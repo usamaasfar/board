@@ -20,7 +20,7 @@ Dependencies point down: the runtime never imports the server, MCP, CLI or termi
 | [`config/`](../src/config/)                     | The `board.yaml` schema and loading; the Board home and each Board’s paths.                              |
 | [`integrations/`](../src/integrations/)         | Sign-ins, model providers, and outgoing MCP clients.                                                     |
 | [`board/`](../src/board/)                       | The runtime: `openBoard` composes everything below it.                                                   |
-| `board/tasks.ts`, `board/pages.ts`              | Commitments and shared pages, in Board’s own SQLite. Only the coding agent writes them.                  |
+| `board/tasks.ts`, `board/pages.ts`              | Commitments and shared pages, in Board’s own SQLite. The coding agent writes tasks; page writes can also be granted by role.                  |
 | [`board/rooms/`](../src/board/rooms/)           | Rooms, worker sessions, reporters, closing, and what counts as an answer or a page of history.           |
 | [`board/extensions/`](../src/board/extensions/) | What the manager and each worker role can do: read-only task and page tools, worker tools, role prompts. |
 | [`board/sandbox/`](../src/board/sandbox/)       | Clones and VMs, the execution environment inside them, and Git transfers.                                |

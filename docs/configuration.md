@@ -57,10 +57,34 @@ Supply a `manager` and a `workers` mapping. Worker keys are role names the manag
 | `instructions` | Inline string, or an ordered list of page paths read on each request. Defaults to an empty string.              |
 | `skills`       | Names of pages under `skills/` that the participant can load. Defaults to `[]`.                                 |
 | `mcp`          | Names of outgoing MCP servers available to this participant. Defaults to `[]`.                                  |
+| `pages`        | Optional mapping from page paths to `read` or `write`. Omit to read all pages and write none.                  |
 
-All participants can read every shared page; only your coding agent writes them. Unknown fields are errors.
+### Page access
 
-A string like `instructions: instructions/review` is literal text. Use `instructions: [instructions/review]` to read a page instead. Create the [pages](guides/4-pages.md) before referring to them. If a configured instruction or skill page doesn't exist, Board warns on start and reload with its path and the affected role, and names it in that participant's next request. Missing pages don't block start or reload; writing the page applies to the next request without a reload.
+Merge this example into your role definitions:
+
+```yaml
+manager:
+  pages:
+    skills: read
+    instructions: read
+    reports: write
+workers:
+  engineer:
+    pages:
+      skills: read
+      reports/engineering: write
+  isolated:
+    pages: {}
+```
+
+When `pages` is supplied, only matching paths are accessible. `{}` grants no access. Each grant matches its exact path and descendants separated by `/`: `reports` matches `reports/weekly`, not `reports-private`. Use canonical page paths (lowercase letters, digits, and dashes joined by `/`); aliases such as `./reports` and `reports/` are not accepted.
+
+Grants are additive and order doesn't matter: any matching `write` grants read, create, and update, using the same optional edit token as the coding agent. A more specific `read` grant cannot narrow a broader `write` grant. A more specific `write` grant can add write access under a broader `read` grant. There is no deny rule. Roles cannot delete pages. The coding agent retains full access, including delete. Pages are shared across rooms; the grants are per role, not per room.
+
+Page tools and prompt loading use the same read grants. Configuring an instruction or skill does not grant access to its page. Unreadable paths are omitted from listings, search, and prompt announcements. A string like `instructions: instructions/review` is literal text; use `instructions: [instructions/review]` to read a page instead. If a configured, readable instruction or skill page is absent, Board warns on start and reload and names it in the participant's next request. Missing pages don't block start or reload; writing the page applies to the next request without a reload.
+
+A writer can change what other roles receive as instructions or load as skills. Grant write access to those paths only to roles you trust to direct those readers. Prefer separate trees for reports and instructions. Grants restrict direct access to Board pages, not what participants can share with one another.
 
 ## External tools
 
@@ -104,12 +128,14 @@ Run `board reload acme`. Sign in to new providers or services first. A failed re
 | Change                                         | Takes effect                                     |
 | ---------------------------------------------- | ------------------------------------------------ |
 | Task statuses and outgoing service connections | On successful reload                             |
-| Roles, instructions, skills, service access    | Next request, including existing sessions        |
+| Roles, instructions, skills, page and service access    | Next request, including existing sessions        |
 | Model and thinking level                       | New rooms for managers, new sessions for workers |
 | Removed worker definition                      | No new sessions; existing ones keep running      |
 | Sandbox settings                               | Next VM; an existing clone does not rerun setup  |
 
 If a room's sandbox failed to start, fix the configuration, reload, then send the room a normal message to retry; Board does not retry automatically.
+
+Page access changes do not erase content already seen or recorded in conversation history.
 
 Reload does not change the model IDs of existing sessions. If a provider removes a model from your account, sessions that still use it may no longer be able to run.
 
