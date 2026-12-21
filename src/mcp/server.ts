@@ -11,7 +11,7 @@ with its own manager, who runs a team of workers in the room's sandbox, a clone 
 Talk to the manager with room_send; read its answers with room_read. Rooms keep their history, so a new session can pick
 up any room where the last one left it: start with view. Tasks track commitments across rooms and pages hold shared
 knowledge; only you write them. Move Git work explicitly with sandbox_export and sandbox_import: nothing else writes to your
-repository, and a closed room's sandbox is removed after 7 days.`;
+repository. Cleanup removes a closed room's sandbox once its last close is more than 7 days old; it cannot reopen after removal.`;
 
 /** Runs a tool's work on the open Board and returns its text or its own result, or its refusal as the tool's error. */
 export type Answer = (
