@@ -1,5 +1,4 @@
 import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import type { RoomView } from "../../shared/overview.ts";
 import type { FileChange, FileDiff } from "../../shared/sandbox.ts";
 import { type Column, detailColumn, type Scroll } from "../frame.ts";
 import { spread } from "../text.ts";
@@ -23,22 +22,15 @@ export type ChangeDetailState = {
  * the changes fold to `⋯ 84 unchanged lines`, or, `full`, show from the file's text.
  */
 export function changeDetail(
-  room: RoomView,
   change: FileChange,
   state: ChangeDetailState,
   scroll: Scroll,
   focused: boolean,
   full: boolean,
+  headerInFrame: boolean,
 ): Column {
   return detailColumn(scroll, focused, (width) => ({
-    head: [
-      spread(
-        `${theme.strong(`#${room.id}`)} ${theme.dim("› changes ›")} ${theme.text(change.path)}`,
-        changeCounts(change),
-        width,
-      ),
-      "",
-    ],
+    head: headerInFrame ? [] : [patchHeader(change, width), ""],
     body: (w) => {
       if (state.error) return wrapTextOnWidth(state.error, w);
       if (!state.file) {
@@ -52,6 +44,11 @@ export function changeDetail(
       return state.updating ? [theme.dim("Updating…"), ...lines] : lines;
     },
   }));
+}
+
+/** A file's name and its own counts, distinct from the shared room aggregate. */
+export function patchHeader(change: FileChange, width: number, inFrame = false): string {
+  return spread(`${inFrame ? theme.dim("Changes › ") : ""}${theme.text(change.path)}`, changeCounts(change), width);
 }
 
 function wrapTextOnWidth(text: string, width: number): string[] {
@@ -80,7 +77,7 @@ function diffLines({ patch, text }: FileDiff, full: boolean, width: number): str
       ];
     const color = row.sign === "+" ? theme.green : row.sign === "-" ? theme.red : theme.muted;
     const paint = whole && row.sign !== " " ? theme.text : color;
-    const [first = "", ...rest] = wrapTextWithAnsi(row.text.replace(/\t/g, "  "), width - gutter);
+    const [first = "", ...rest] = wrapTextWithAnsi(row.text.replace(/\t/g, "  "), Math.max(1, width - gutter));
     return [
       `${theme.dim(`${number(row.old)} ${number(row.new)}`)} ${color(row.sign)}  ${paint(first)}`,
       ...rest.map((line) => `${" ".repeat(gutter)}${paint(line)}`),

@@ -30,10 +30,10 @@ import { ListViewport } from "./list-viewport.ts";
 import { SPINNER_INTERVAL_MS } from "./style.ts";
 import { clamp, spread } from "./text.ts";
 import { theme } from "./theme.ts";
-import { type ChangeDetailState, changeDetail } from "./views/diff.ts";
+import { type ChangeDetailState, changeDetail, patchHeader } from "./views/diff.ts";
 import { pageDetail, pageList } from "./views/pages.ts";
 import { roomDetail, roomList, sessionDetail, sessionList } from "./views/rooms.ts";
-import { changesList, folderEntries, sandboxesList, sandboxFile, sandboxList } from "./views/sandbox.ts";
+import { changesHeader, changesList, folderEntries, sandboxesList, sandboxFile, sandboxList } from "./views/sandbox.ts";
 import {
   type Section,
   sandboxRooms,
@@ -324,15 +324,24 @@ export class App implements Component {
       return [truncateToWidth(`Disconnected from ${this.target.name}. Reconnecting… (q to quit)`, width)];
     if (!board || !section) return [];
     if (this.help) return this.renderHelp(board, width);
-    const [first, detail] = this.columns(board, section);
-    if (!first) return [];
-    const viewport = this.files ? this.filesViewport : this.listViewport;
-    const panel = "render" in first ? { ...first, viewport } : first;
-
     // Budget interiors, not screen-size categories. The navigation column goes first unless focused.
     const sidebarMin = 20;
     const listMin = 24;
     const detailMin = 30;
+    const fitsListAndDetail = width >= listMin + detailMin + 7;
+    const changes = this.files?.changes;
+    const changesRoom = changes !== undefined ? this.sandboxRoom() : undefined;
+    const summary = changesRoom && this.changesSummaryFor(changesRoom);
+    const change = changesRoom && this.selectedChange();
+    const narrowPatch = this.focus === "detail" && !fitsListAndDetail ? change : undefined;
+    const [first, detail] =
+      changesRoom && changes !== undefined
+        ? this.changeColumns(changesRoom, changes, summary, change, Boolean(narrowPatch))
+        : this.columns(board, section);
+    if (!first) return [];
+    const viewport = this.files ? this.filesViewport : this.listViewport;
+    const panel = "render" in first ? { ...first, viewport } : first;
+
     const sidebarWidth = Math.min(30, Math.max(sidebarMin, Math.floor(width / 4)));
     const listWidth = Math.min(40, Math.max(listMin, Math.floor(width / 3)));
     let showSidebar = false;
@@ -344,7 +353,7 @@ export class App implements Component {
       } else if (this.focus === "sidebar") {
         showSidebar = true;
         showPanel = width >= sidebarMin + detailMin + 7;
-      } else if (width >= listMin + detailMin + 7) {
+      } else if (fitsListAndDetail) {
         showPanel = showDetail = true;
       } else if (this.focus === "detail") showDetail = true;
       else showPanel = true;
@@ -383,6 +392,10 @@ export class App implements Component {
     }
     const frame = renderFrame(columns, width, this.tui.terminal.rows - 1, {
       title: `${theme.strong(`${board.name.charAt(0).toUpperCase()}${board.name.slice(1)}`)} ${theme.dim("·")} ${theme.muted(tilde(board.cwd))}`,
+      ...(changesRoom && {
+        header: (w) =>
+          changesHeader(changesRoom, summary, w, narrowPatch ? patchHeader(narrowPatch, w, true) : undefined),
+      }),
       dropFirst: false,
       registerWheel: (x, y, width, rows, wheel) => this.wheelRegions.push({ x, y, width, rows, wheel }),
     });
@@ -551,40 +564,10 @@ export class App implements Component {
    */
   private roomColumns(room: RoomView, followed: Followed | undefined, unavailable: boolean, focused: boolean) {
     if (this.files) {
-      const { open, dir, item, changes } = this.files;
+      const { open, dir, item } = this.files;
       const value = followed?.value;
       const error = followed?.error;
       const starting = this.starting(room, followed);
-      if (changes !== undefined) {
-        const diff = this.currentDiff(room.id);
-        const summary = this.changesSummaryFor(room);
-        const change = this.selectedChange();
-        const follow = this.connection.changesFollow();
-        const changesFollow = follow?.room === room.id ? follow : undefined;
-        const changesStarting = Boolean(changesFollow?.loading && !changesFollow.value && room.sandbox !== "running");
-        const placeholder = diff
-          ? "No changes"
-          : summary && summary.files === 0
-            ? "No changes"
-            : changesFollow?.error
-              ? changesFollow.error
-              : changesStarting
-                ? "Starting sandbox…"
-                : "Loading…";
-        const list = changesList(diff, summary, changes, this.focus === "files", placeholder);
-        if (!change) return [list];
-        return [
-          list,
-          changeDetail(
-            room,
-            change,
-            this.changeDetailState(room, change),
-            this.scroll,
-            focused,
-            this.files.full === true,
-          ),
-        ];
-      }
       const folder = value as SandboxPath | undefined;
       if (open) return [sandboxFile(room, open, folder, error, starting, this.scroll, focused)];
       return [sandboxList(room, dir, folder, error, starting, item, this.focus === "files", this.filesViewport)];
@@ -609,6 +592,36 @@ export class App implements Component {
         changes: this.changesSummaryFor(room),
       }),
     ];
+  }
+
+  /** Changes puts the list and its selected patch under one pinned frame header. */
+  private changeColumns(
+    room: RoomView,
+    selected: number,
+    summary: ChangesSummary | undefined,
+    change: FileChange | undefined,
+    patchInFrame: boolean,
+  ): Column[] {
+    const diff = this.currentDiff(room.id);
+    const follow = this.connection.changesFollow();
+    const state = follow?.room === room.id ? follow : undefined;
+    const starting = Boolean(state?.loading && !state.value && room.sandbox !== "running");
+    const placeholder =
+      diff || summary?.files === 0 ? "No changes" : (state?.error ?? (starting ? "Starting sandbox…" : "Loading…"));
+    const list = changesList(diff, selected, this.focus === "files", placeholder);
+    return change
+      ? [
+          list,
+          changeDetail(
+            change,
+            this.changeDetailState(room, change),
+            this.scroll,
+            this.focus === "detail",
+            this.files?.full === true,
+            patchInFrame,
+          ),
+        ]
+      : [list];
   }
 
   /** Only the keys that work where the focus is, keeping whole hints and always keeping Quit. */
