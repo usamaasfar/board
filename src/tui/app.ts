@@ -486,7 +486,7 @@ export class App implements Component {
 
   // ── columns ────────────────────────────────────────────────────────────────
 
-  /** The list and detail columns for the selected sidebar entry. */
+  /** The panels for the selected sidebar entry outside of Changes. */
   private columns(board: BoardView, section: Section): Column[] {
     const listFocused = this.focus === "list";
     const focused = this.focus === "detail";
@@ -559,7 +559,7 @@ export class App implements Component {
 
   /**
    * A room as its manager's conversation with its Workers list, or as the session opened from that list; or its
-   * sandbox: a folder or file, or its changes beside the selected one's diff.
+   * sandbox folder or file.
    */
   private roomColumns(room: RoomView, followed: Followed | undefined, unavailable: boolean, focused: boolean) {
     if (this.files) {
@@ -654,16 +654,16 @@ export class App implements Component {
         if (change) add("→", "Read");
         if (change) add("e", this.files?.full ? "Collapse" : "Expand", 55);
       } else if (this.fileRows()[this.files?.item ?? 0]) add("→", "Open");
-      if (this.currentRoom()) add("d", changes ? "Files" : "Changes");
+      if (this.currentRoom()) add("d", changes ? "Files" : "Changes", 35);
       add("ctrl+r", "Refresh", 70);
       add("←", changes ? "Files" : this.files?.up.length ? "Up" : "Back");
-      if (this.currentRoom()) add("s", this.current()?.kind === "sandboxes" ? "List" : "Conversation");
+      if (this.currentRoom()) add("s", this.current()?.kind === "sandboxes" ? "List" : "Conversation", 45);
     } else {
       add("↑↓", "Scroll");
       if (this.hasSiblings()) add("[ ]", "Cycle", 45);
       if (this.roomWorkers().length && !this.opened && !this.files) add("tab", "Workers", 80);
-      if (this.currentRoom() && !this.files) add("s", "Sandbox");
-      if (this.currentRoom() && !this.files) add("d", "Changes");
+      if (this.currentRoom() && !this.files) add("s", "Sandbox", 35);
+      if (this.currentRoom() && !this.files) add("d", "Changes", 40);
       if (this.showsConversation()) add("a", "Activity", 60);
       if (this.showsConversation() && this.queuedCount() > 0)
         add("e", this.queueExpanded ? "Collapse queue" : "Expand queue", 55);

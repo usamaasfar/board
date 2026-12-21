@@ -96,14 +96,14 @@ export function sandboxList(
     width: 0,
     fill: (width, height, registerWheel) => {
       const where = dir ? `sandbox › ${dir}` : "sandbox";
-      const head = [
-        spread(
-          `${theme.strong(`#${room.id} ${room.title}`)} ${theme.dim(`› ${where}`)}`,
-          room.sandbox === "none" ? "" : `${dot(room)} ${lifetime(room)}`,
-          width,
-        ),
-        "",
-      ];
+      const title = theme.strong(`#${room.id} ${room.title}`);
+      const breadcrumb = theme.dim(`› ${where}`);
+      const state = room.sandbox === "none" ? "" : `${dot(room)} ${lifetime(room)}`;
+      const left = `${title} ${breadcrumb}`;
+      const head =
+        visibleWidth(left) + (state ? 2 + visibleWidth(state) : 0) <= width
+          ? [spread(left, state, width), ""]
+          : [truncateToWidth(title, width, "…"), spread(breadcrumb, state, width), ""];
       const lines: string[] = [];
       let at = 0;
       entries.forEach((entry, i) => {
