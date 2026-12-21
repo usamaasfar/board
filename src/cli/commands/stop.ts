@@ -1,4 +1,7 @@
+import { stat } from "node:fs/promises";
 import { defineCommand } from "citty";
+import { boardPaths } from "../../config/paths.ts";
+import { lockBoard } from "../../server/lock.ts";
 import { each, health, post, type Registration } from "../boards.ts";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -10,13 +13,25 @@ export const target = {
 
 /** Asks the Board to stop, and waits until it has. False when it wasn't running. */
 export async function halt(reg: Registration): Promise<boolean> {
-  if (!(await health(reg))) return false;
-  await post(reg, "/board/stop");
-  for (let waited = 0; await health(reg); waited += 100) {
-    if (waited > 30_000) throw new Error("didn't stop.");
+  const running = !!(await health(reg));
+  if (running) await post(reg, "/board/stop");
+  const file = boardPaths(reg.name).lock;
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    try {
+      await stat(file);
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") return running;
+      throw error;
+    }
+    const lock = lockBoard(file, false);
+    if (lock) {
+      lock.close();
+      return running;
+    }
+    if (Date.now() >= deadline) throw new Error("didn't release its workspace lock within 30 seconds.");
     await sleep(100);
   }
-  return true;
 }
 
 export default defineCommand({

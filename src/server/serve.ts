@@ -1,4 +1,3 @@
-import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import {
@@ -13,7 +12,8 @@ import { boardPaths } from "../config/paths.ts";
 import { Auth } from "../integrations/auth.ts";
 import { mcpHandler } from "../mcp/server.ts";
 import { type Author, authorNote } from "../shared/author.ts";
-import { detail, ndjson } from "./streams.ts";
+import { lockBoard } from "./lock.ts";
+import { detail, ObservationStreams } from "./streams.ts";
 
 /** What `GET /board` answers: who this process is, so a caller knows it reached the Board it meant. */
 /** `author`: who rooms' commits are by, and whether that's the developer's Git identity; known once the Board is ready. */
@@ -28,22 +28,6 @@ export type Health = {
   settings?: ReturnType<Board["modelSettings"]>;
   warnings?: string[];
 };
-
-/**
- * Takes the Board's lock for as long as this process lives, or says another process has it. The lock is an exclusive
- * SQLite transaction on `file`: the system releases it when the process ends, however it ends.
- */
-function lockBoard(file: string): Database | undefined {
-  const lock = new Database(file);
-  try {
-    lock.run("PRAGMA locking_mode = EXCLUSIVE");
-    lock.run("BEGIN EXCLUSIVE");
-    return lock;
-  } catch {
-    lock.close();
-    return undefined;
-  }
-}
 
 /**
  * Runs one Board in this process until it is told to stop: its MCP endpoint (`/mcp`) and the private endpoints of the
@@ -65,6 +49,8 @@ export async function serve(path: string, port: number): Promise<void> {
   const token = randomUUID();
   let board: Board | undefined;
   let stopping = false;
+  const streams = new ObservationStreams();
+  let opening: Promise<void> | undefined;
   const mcp = mcpHandler(() => (stopping ? undefined : board));
   const health = (): Health => ({
     name: config.name,
@@ -104,11 +90,11 @@ export async function serve(path: string, port: number): Promise<void> {
           return Response.json({ stopping: true });
         case "GET /board/overview":
           return ready
-            ? ndjson((signal) => ready.watch(signal))
+            ? streams.ndjson((signal) => ready.watch(signal))
             : new Response("The Board isn't ready.", { status: 503 });
         case "GET /board/detail":
           return ready
-            ? ndjson((signal) => detail(ready, url.searchParams, signal))
+            ? streams.ndjson((signal) => detail(ready, url.searchParams, signal))
             : new Response("The Board isn't ready.", { status: 503 });
         case "POST /board/reload": {
           if (!board || stopping) return new Response("The Board isn't ready.", { status: 503 });
@@ -127,7 +113,10 @@ export async function serve(path: string, port: number): Promise<void> {
   async function shutdown(code = 0): Promise<void> {
     if (stopping) return;
     stopping = true;
-    await http.stop();
+    const draining = http.stop();
+    await streams.close();
+    await draining;
+    await opening?.catch(() => {});
     await board?.close();
     await Promise.all([paths.token, paths.pid].map((file) => rm(file, { force: true })));
     lock?.close();
@@ -136,15 +125,18 @@ export async function serve(path: string, port: number): Promise<void> {
   process.on("SIGINT", () => void shutdown());
   process.on("SIGTERM", () => void shutdown());
 
-  await writeFile(paths.token, token, { mode: 0o600 });
-  await writeFile(paths.pid, String(process.pid));
-
-  const auth = new Auth(paths.auth);
-  try {
+  opening = (async () => {
+    await writeFile(paths.token, token, { mode: 0o600 });
+    await writeFile(paths.pid, String(process.pid));
+    const auth = new Auth(paths.auth);
     board = await openBoard(config, paths, auth);
     if (!board.author.fromGit) console.error(`Room commits: ${authorNote(board.author, config.cwd)}`);
+  })();
+  try {
+    await opening;
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
+    opening = undefined;
     await shutdown(1);
   }
 }

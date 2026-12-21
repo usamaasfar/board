@@ -54,6 +54,8 @@ The Rooms list shows each room’s cost, including its manager and workers; a wo
 | `board stop <name>`    | Shut down the process. Pending work can resume on the next start.                    |
 | `board restart <name>` | Stop and start from the registered configuration, keeping the URL.                   |
 
+Stop ends open observation streams and waits for the Board to release its workspace lock; ordinary HTTP requests drain, and pending durable work is not aborted. Restart waits for that release before starting the replacement, up to a bounded timeout. If shutdown cannot complete, the command reports an error instead of starting a second process.
+
 Replace the name with `--all` to target every running Board. To cancel a particular room’s work instead, use `room_stop` through MCP.
 
 ## Find models

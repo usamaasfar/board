@@ -5,35 +5,61 @@ import type { Board } from "../board/board.ts";
  * made as the client reads, so a slow client gets the newest value instead of a backlog. A failure is the last line,
  * `{"error": ...}`. Closing the connection stops the watch, and only the watch.
  */
-export function ndjson(watch: (signal: AbortSignal) => AsyncGenerator<unknown>): Response {
-  const controller = new AbortController();
-  const values = watch(controller.signal);
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream<Uint8Array>(
-    {
-      async pull(sink) {
-        try {
-          const next = await values.next();
-          // The client went away while the value was made: the stream is cancelled, and nobody reads it.
-          if (controller.signal.aborted) return;
-          if (next.done) sink.close();
-          else sink.enqueue(encoder.encode(`${JSON.stringify(next.value)}\n`));
-        } catch (error) {
-          if (controller.signal.aborted) return;
-          sink.enqueue(
-            encoder.encode(`${JSON.stringify({ error: error instanceof Error ? error.message : String(error) })}\n`),
-          );
-          sink.close();
-        }
+export class ObservationStreams {
+  private readonly stops = new Set<() => Promise<void>>();
+
+  async close(): Promise<void> {
+    await Promise.all([...this.stops].map((stop) => stop()));
+  }
+
+  ndjson(watch: (signal: AbortSignal) => AsyncGenerator<unknown>): Response {
+    const controller = new AbortController();
+    const values = watch(controller.signal);
+    const encoder = new TextEncoder();
+    let sink: ReadableStreamDefaultController<Uint8Array>;
+    let ending: Promise<void> | undefined;
+    const finish = (close: boolean) => {
+      if (ending) return ending;
+      controller.abort();
+      if (close) sink.close();
+      ending = values
+        .return(undefined)
+        .then(() => {})
+        .finally(() => this.stops.delete(stop));
+      return ending;
+    };
+    const stop = () => finish(true);
+    this.stops.add(stop);
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        start(current) {
+          sink = current;
+        },
+        async pull(current) {
+          try {
+            const next = await values.next();
+            if (controller.signal.aborted) return;
+            if (next.done) {
+              current.close();
+              await finish(false);
+            } else current.enqueue(encoder.encode(`${JSON.stringify(next.value)}\n`));
+          } catch (error) {
+            if (controller.signal.aborted) return;
+            current.enqueue(
+              encoder.encode(`${JSON.stringify({ error: error instanceof Error ? error.message : String(error) })}\n`),
+            );
+            current.close();
+            await finish(false);
+          }
+        },
+        async cancel() {
+          await finish(false);
+        },
       },
-      async cancel() {
-        controller.abort();
-        await values.return(undefined);
-      },
-    },
-    { highWaterMark: 0 },
-  );
-  return new Response(stream, { headers: { "content-type": "application/x-ndjson", "cache-control": "no-store" } });
+      { highWaterMark: 0 },
+    );
+    return new Response(stream, { headers: { "content-type": "application/x-ndjson", "cache-control": "no-store" } });
+  }
 }
 
 /**

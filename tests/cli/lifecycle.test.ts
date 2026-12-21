@@ -319,15 +319,25 @@ workers: {}
       expect(stillRunning.ready).toBe(true);
       expect(stillRunning.pid).toBe(firstPid);
 
-      const stop = await run([process.execPath, MAIN, "stop", name], { cwd: REPO_ROOT, env });
-      expect(stop.exitCode).toBe(0);
-      expect(stop.stdout).toContain(`${name} stopped.`);
-      await waitForExit(firstPid);
-      leftoverPid = undefined;
+      // Keep a real overview and page subscription open throughout restart, as the TUI does.
+      const headers = { authorization: `Bearer ${token}` };
+      const overview = await fetch(`${base}/board/overview`, { headers });
+      const page = await fetch(`${base}/board/detail?kind=page&path=restart-probe`, { headers });
+      expect(overview.ok).toBe(true);
+      expect(page.ok).toBe(true);
+      const overviewReader = overview.body?.getReader();
+      const pageReader = page.body?.getReader();
+      if (!overviewReader || !pageReader) throw new Error("Observation response has no body.");
+      expect((await overviewReader.read()).done).toBe(false);
+      expect((await pageReader.read()).done).toBe(false);
 
-      const restart = await run([process.execPath, MAIN, "restart", name], { cwd: REPO_ROOT, env });
+      const restarting = run([process.execPath, MAIN, "restart", name], { cwd: REPO_ROOT, env });
+      const [overviewEnd, pageEnd, restart] = await Promise.all([overviewReader.read(), pageReader.read(), restarting]);
+      expect(overviewEnd.done).toBe(true);
+      expect(pageEnd.done).toBe(true);
       expect(restart.exitCode).toBe(0);
       expect(restart.stdout).toContain(`${name} restarted.`);
+      await waitForExit(firstPid);
       const restartedPid = Number((await readFile(join(workspace, "pid"), "utf8")).trim());
       leftoverPid = restartedPid;
       const restartedToken = (await readFile(join(workspace, "token"), "utf8")).trim();
