@@ -79,7 +79,7 @@ statuses: # in order; new tasks start in the first
 
 sandbox: # every room gets one: a clone of the repo on board/room-<n>
   image: node:24
-  setup: npm i -g bun@1.4.5 && bun install --frozen-lockfile
+  setup: npm i -g bun@1.5.0 && bun install --frozen-lockfile
   resources:
     cpus: 4
     memory: 4GiB
