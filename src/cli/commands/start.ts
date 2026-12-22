@@ -3,7 +3,7 @@ import { defineCommand } from "citty";
 import { loadConfig } from "../../config/load.ts";
 import { boardPaths, mcpUrlOf, tilde } from "../../config/paths.ts";
 import { authorNote } from "../../shared/author.ts";
-import { freePort, health, type Registration, register, registration } from "../boards.ts";
+import { freePort, health, register, type Registration, registration } from "../boards.ts";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 

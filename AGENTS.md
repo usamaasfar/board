@@ -370,6 +370,7 @@ Before finishing, run:
 
 ```sh
 bun format:check
+bun lint
 bun typecheck
 bun knip
 ```

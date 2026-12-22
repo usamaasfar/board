@@ -3,10 +3,10 @@ import {
   decodePrintableKey,
   type KeyId,
   matchesKey,
+  truncateToWidth,
   type TUI,
   type TuiMouseEvent,
   type TuiMouseEventResult,
-  truncateToWidth,
   visibleWidth,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
@@ -18,8 +18,8 @@ import {
   type ChangesSummary,
   type Diff,
   type FileChange,
-  type SandboxPath,
   sameFileChange,
+  type SandboxPath,
   summarizeChanges,
 } from "../shared/sandbox.ts";
 import type { Task } from "../shared/tasks.ts";
@@ -30,13 +30,13 @@ import { ListViewport } from "./list-viewport.ts";
 import { SPINNER_INTERVAL_MS } from "./style.ts";
 import { clamp, spread } from "./text.ts";
 import { theme } from "./theme.ts";
-import { type ChangeDetailState, changeDetail, patchHeader } from "./views/diff.ts";
+import { changeDetail, type ChangeDetailState, patchHeader } from "./views/diff.ts";
 import { pageDetail, pageList } from "./views/pages.ts";
 import { roomDetail, roomList, sessionDetail, sessionList } from "./views/rooms.ts";
 import { changesHeader, changesList, folderEntries, sandboxesList, sandboxFile, sandboxList } from "./views/sandbox.ts";
 import {
-  type Section,
   sandboxRooms,
+  type Section,
   sections,
   sidebarColumn,
   type WorkerSession,

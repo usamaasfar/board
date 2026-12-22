@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import {
-  ExecutionError,
   err,
+  ExecutionError,
   type FileChange,
   type Result,
   type ShellExecOptions,

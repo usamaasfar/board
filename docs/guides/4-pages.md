@@ -28,7 +28,6 @@ A skill page starts with a short description:
 
 ```markdown
 ---
-
 name: testing
 description: Run the test suite and report failures.
 ---

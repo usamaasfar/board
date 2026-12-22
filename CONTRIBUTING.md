@@ -10,7 +10,7 @@ For a larger change, start with the workflow you want to improve. Explain what t
 
 ## Build from source
 
-For development or to try an unreleased version, use [Bun](https://bun.sh) 1.4.5 or later:
+For development or to try an unreleased version, use [Bun](https://bun.sh) 1.5.0:
 
 ```sh
 git clone https://github.com/usamaasfar/board.git
@@ -46,7 +46,7 @@ Use the URL from the development Board for MCP work. Reload applies configuratio
 
 ## Capture the terminal for review
 
-On Linux with Bun 1.4.5 or later, install the pinned emulator outside the checkout and run the opt-in capture:
+On Linux with Bun 1.5.0, install the pinned emulator outside the checkout and run the opt-in capture:
 
 ```sh
 review_dir=$(mktemp -d)
@@ -88,11 +88,12 @@ Before opening a pull request:
 
 ```sh
 bun format:check
+bun lint
 bun typecheck
 bun knip
 git diff --check
 ```
 
-Use `bun format` to apply formatting. For build or packaging changes, run `bun run build` as well. Leave the package version at `0.0.0`; releases are versioned by tag.
+Use `bun format` to apply formatting and `bun lint` to run the native linter. The pre-commit hook checks staged content without writing or staging fixes; run `bun format`, review, and stage fixes yourself if it fails. Bun reads formatter and linter configuration from the working tree. Bun lint does not check JSON duplicate keys, and its default rule set and diagnostic severities do not exactly match Biome’s recommended preset. For build or packaging changes, run `bun run build` as well. Leave the package version at `0.0.0`; releases are versioned by tag.
 
 Describe the problem, the change, how you verified it, and what remains untested. Include a screenshot for visible changes when it helps reviewers.
