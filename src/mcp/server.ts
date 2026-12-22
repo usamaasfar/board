@@ -19,17 +19,26 @@ type McpBoard = Pick<Board, "pages" | "tasks" | "rooms" | "overview">;
 type ToolResult = string | CallToolResult;
 
 /** Register a tool whose implementation runs against the current Board. */
-function tools(server: McpServer, board: () => McpBoard | undefined) {
+function tools(
+  server: McpServer,
+  board: () => McpBoard | undefined,
+  shutdown: AbortSignal | undefined,
+  request: AbortSignal | undefined,
+) {
   return function register<Input>(
     name: string,
     config: { description: string; inputSchema: z.ZodType<Input> },
-    run: (board: McpBoard, input: Input) => ToolResult | Promise<ToolResult>,
+    run: (board: McpBoard, input: Input, signal: AbortSignal) => ToolResult | Promise<ToolResult>,
   ) {
-    server.registerTool(name, config, async (input) => {
+    server.registerTool(name, config, async (input, context) => {
       const open = board();
       if (!open) return reply("The Board is starting or stopping. Try again in a moment.", true);
+      const signals = [context.mcpReq.signal];
+      if (shutdown) signals.push(shutdown);
+      if (request) signals.push(request);
+      const signal = signals.length === 1 ? context.mcpReq.signal : AbortSignal.any(signals);
       try {
-        const result = await run(open, input);
+        const result = await run(open, input, signal);
         return typeof result === "string" ? reply(result) : result;
       } catch (error) {
         return reply(error instanceof Error ? error.message : String(error), true);
@@ -43,10 +52,10 @@ export type Register = ReturnType<typeof tools>;
 const reply = (text: string, isError = false): CallToolResult => ({ content: [{ type: "text", text }], isError });
 
 /** The MCP endpoint coding agents use: stateless, one server per request, every tool on this Board. */
-export function mcpHandler(board: () => McpBoard | undefined) {
-  return createMcpHandler(() => {
+export function mcpHandler(board: () => McpBoard | undefined, shutdown?: AbortSignal) {
+  return createMcpHandler((context) => {
     const server = new McpServer({ name: "board", version: "1" }, { instructions: INSTRUCTIONS });
-    const register = tools(server, board);
+    const register = tools(server, board, shutdown, context.requestInfo?.signal);
     viewTool(register);
     roomTools(register);
     sandboxTools(register);

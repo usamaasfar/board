@@ -50,8 +50,9 @@ export async function serve(path: string, port: number): Promise<void> {
   let board: Board | undefined;
   let stopping = false;
   const streams = new ObservationStreams();
+  const shutdownSignal = new AbortController();
   let opening: Promise<void> | undefined;
-  const mcp = mcpHandler(() => (stopping ? undefined : board));
+  const mcp = mcpHandler(() => (stopping ? undefined : board), shutdownSignal.signal);
   const health = (): Health => ({
     name: config.name,
     file: config.file,
@@ -114,6 +115,7 @@ export async function serve(path: string, port: number): Promise<void> {
     if (stopping) return;
     stopping = true;
     const draining = http.stop();
+    shutdownSignal.abort();
     await streams.close();
     await draining;
     await opening?.catch(() => {});

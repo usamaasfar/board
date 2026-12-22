@@ -98,7 +98,7 @@ Add the URL to the coding agent as an HTTP MCP server. Use the steps for your cl
 pi mcp add board --local --url <url>
 ```
 
-Then `/reload` in the session.
+Pi's per-server timeout is `mcpServers.board.timeout` in seconds (default 60). `pi mcp add` has no `--timeout` flag, so edit the entry in Pi's MCP config (the trusted project file `.pi/mcp.json` with a full server entry, or `~/.pi/agent/mcp.json`) and set `timeout` above any `room_wait` you will use — for example 910 or 930 for Board's 900 s maximum. Then `/reload` in the session.
 
 **Claude Code**
 

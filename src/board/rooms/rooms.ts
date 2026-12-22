@@ -10,12 +10,15 @@ import {
   InboxDoc,
   LiveDoc,
   ROOT_CONVERSATION_ID,
+  type TaskGraph,
   type TaskId,
   type TaskRuntime,
   type Tx,
+  type WatchHandle,
 } from "@earendil-works/pi-durable";
 import type { SandboxStatus } from "../../shared/overview.ts";
 import { queuedInputs } from "../../shared/transcript.ts";
+import { observe } from "../observation.ts";
 import { ABORTED, COMPLETED } from "../outcomes.ts";
 import { assignSandbox } from "../sandbox/env.ts";
 import type { Repository, RoomBase } from "../sandbox/repository.ts";
@@ -54,6 +57,58 @@ type Room = {
   /** The last sandbox startup failure, shown until a later attempt starts. */
   sandboxError?: { message: string; at: number };
 };
+
+/** One room's read-only wait observation: pending, or settled with a manager answer or why there is none. */
+export type RoomWait =
+  | {
+      id: number;
+      title: string;
+      status: "pending";
+      pending: "working" | "startup" | "report";
+    }
+  | {
+      id: number;
+      title: string;
+      status: "settled";
+      outcome: "answer";
+      answer: string;
+    }
+  | {
+      id: number;
+      title: string;
+      status: "settled";
+      outcome: "closed";
+      state: "closed" | "expired";
+      answer?: string;
+    }
+  | {
+      id: number;
+      title: string;
+      status: "settled";
+      outcome: "stopped";
+      detail?: string;
+    }
+  | {
+      id: number;
+      title: string;
+      status: "settled";
+      outcome: "failed";
+      reason: string;
+      detail?: string;
+    }
+  | {
+      id: number;
+      title: string;
+      status: "settled";
+      outcome: "sandbox-failed";
+      error: string;
+    }
+  | {
+      id: number;
+      title: string;
+      status: "settled";
+      outcome: "no-answer";
+    };
 
 const Rooms = defineDoc<{ rooms: Room[] }>({
   kind: "board.rooms",
@@ -377,6 +432,85 @@ export function createRooms(
     });
   }
 
+  /** One room's current wait state, from Board snapshots only: never starts a VM or writes. */
+  async function readWaitState(id: number, graph: TaskGraph): Promise<RoomWait> {
+    const room = await find(id);
+    const sum = await summary(room);
+    const reporter = Object.values(graph.tasks).some(
+      (task) => task.kind === "board.reporter" && task.conversationId === room.conversationId,
+    );
+    if (room.state !== "open") {
+      const live = await harness.snapshot(LiveDoc, room.conversationId, context);
+      const answer = await latestAnswer(await manager(room), context);
+      const active = sum.activity === "working" || room.startup !== undefined || sum.sandbox === "starting" || reporter;
+      const failure = live?.runFailure;
+      const stale =
+        failure !== undefined && (answer === null || (failure.first !== undefined && answer.entry < failure.first));
+      const holds = answer !== null && !active && !stale;
+      return {
+        id: room.id,
+        title: room.title,
+        status: "settled",
+        outcome: "closed",
+        state: room.state,
+        ...(holds && { answer: answer.text }),
+      };
+    }
+    if (sum.sandbox === "failed" || room.sandboxError) {
+      const error =
+        (room.sandboxError?.message ?? "Sandbox startup failed.").replace(/\s+/g, " ").trim() ||
+        "Sandbox startup failed.";
+      return { id: room.id, title: room.title, status: "settled", outcome: "sandbox-failed", error };
+    }
+    if (room.startup !== undefined || sum.sandbox === "starting")
+      return { id: room.id, title: room.title, status: "pending", pending: "startup" };
+    if (sum.activity === "working") return { id: room.id, title: room.title, status: "pending", pending: "working" };
+    if (reporter) return { id: room.id, title: room.title, status: "pending", pending: "report" };
+
+    const live = await harness.snapshot(LiveDoc, room.conversationId, context);
+    const answer = await latestAnswer(await manager(room), context);
+    const failure = live?.runFailure;
+    const failureCurrent =
+      failure !== undefined && (answer === null || (failure.first !== undefined && answer.entry < failure.first));
+    if (failure && failureCurrent) {
+      const detail = typeof failure.detail === "string" ? failure.detail : undefined;
+      if (failure.reason === "aborted")
+        return { id: room.id, title: room.title, status: "settled", outcome: "stopped", ...(detail && { detail }) };
+      return {
+        id: room.id,
+        title: room.title,
+        status: "settled",
+        outcome: "failed",
+        reason: failure.reason,
+        ...(detail && { detail }),
+      };
+    }
+    if (answer) return { id: room.id, title: room.title, status: "settled", outcome: "answer", answer: answer.text };
+    if ((room.stopCount ?? 0) > 0) return { id: room.id, title: room.title, status: "settled", outcome: "stopped" };
+    return { id: room.id, title: room.title, status: "settled", outcome: "no-answer" };
+  }
+
+  const readWaitStates = (ids: readonly number[], graph: TaskGraph): Promise<RoomWait[]> =>
+    Promise.all(ids.map((id) => readWaitState(id, graph)));
+
+  /** Watches Rooms and the task graph before the first read, so no change between setup and read is missed. */
+  async function* watchWait(unresolved: ReadonlySet<number>, signal: AbortSignal): AsyncGenerator<RoomWait[]> {
+    const roomWatch = await harness.watchDoc(Rooms, context);
+    if (!roomWatch) throw new Error("The Board has no rooms document.");
+    let graph: Awaited<ReturnType<Harness["watchTaskGraph"]>>;
+    try {
+      graph = await harness.watchTaskGraph(context);
+    } catch (error) {
+      await roomWatch.stop();
+      throw error;
+    }
+    yield* observe(
+      [roomWatch, graph as WatchHandle<unknown>],
+      () => readWaitStates([...unresolved], graph.value),
+      signal,
+    );
+  }
+
   return {
     async create({ title, brief }: { title: string; brief: string }): Promise<{ id: number }> {
       const base = await repository.defaultBase();
@@ -418,8 +552,66 @@ export function createRooms(
       return {
         ...(await summary(room)),
         base: room.base,
-        latestAnswer: await latestAnswer(await manager(room), context),
+        latestAnswer: (await latestAnswer(await manager(room), context))?.text ?? null,
       };
+    },
+
+    /**
+     * Waits read-only for all listed rooms to settle or `timeoutMs` to pass. Retains each settled result, returns
+     * immediately when all settle, and returns pending rooms when the timeout wins. Aborting releases the watches and
+     * changes nothing.
+     */
+    async wait(ids: number[], timeoutMs: number, signal: AbortSignal): Promise<RoomWait[]> {
+      const unique = [...new Set(ids)];
+      if (!unique.length) throw new Error("Name at least one room.");
+      for (const id of unique) await find(id);
+      const cancelled = () => (signal.reason instanceof Error ? signal.reason : new Error("Wait cancelled."));
+      if (signal.aborted) throw cancelled();
+
+      const results = new Map<number, RoomWait>();
+      const unresolved = new Set(unique);
+      const deadline = performance.now() + timeoutMs;
+      const controller = new AbortController();
+      let timedOut = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const startTimer = () => {
+        if (timer !== undefined) return;
+        const remaining = deadline - performance.now();
+        if (remaining <= 0) {
+          timedOut = true;
+          controller.abort();
+          return;
+        }
+        timer = setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, remaining);
+      };
+      const cancel = () => controller.abort(signal.reason);
+      signal.addEventListener("abort", cancel, { once: true });
+      try {
+        for await (const views of watchWait(unresolved, controller.signal)) {
+          for (const view of views) {
+            if (!unresolved.has(view.id)) continue;
+            results.set(view.id, view);
+            if (view.status === "settled") unresolved.delete(view.id);
+          }
+          if (!unresolved.size) break;
+          startTimer();
+        }
+      } catch (error) {
+        if (!timedOut && !signal.aborted) throw error;
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+        signal.removeEventListener("abort", cancel);
+      }
+      if (signal.aborted) throw cancelled();
+      if (unresolved.size && !timedOut) throw new Error("Room observation ended before every room settled.");
+      return unique.map((id) => {
+        const result = results.get(id);
+        if (!result) throw new Error(`No room #${id}.`);
+        return result;
+      });
     },
 
     /** What to seed the room's clone from, if pinned when the room was created. */

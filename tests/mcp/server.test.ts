@@ -19,6 +19,7 @@ describe("MCP server", () => {
       "view",
       "room_create",
       "room_read",
+      "room_wait",
       "room_send",
       "room_rename",
       "room_stop",

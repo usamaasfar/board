@@ -310,4 +310,62 @@ describe("workers over MCP", () => {
     const managerHistory = (await board.call("room_read", { room: 1, limit: 50 })).text;
     expect(managerHistory.split(`input: ${FOLLOW_UP_ANSWER}`)).toHaveLength(2);
   });
+
+  test("room_wait waits past the manager's interim answer and returns only the manager's final answer", async () => {
+    const WORKER_ANSWER = "Worker conclusion that is not the room answer.";
+    const MANAGER_INTERIM = "Waiting for the engineer.";
+    const MANAGER_FINAL = "Manager final answer after the worker report.";
+    const workerEntered = Promise.withResolvers<void>();
+    const releaseWorker = Promise.withResolvers<void>();
+    let workerCalls = 0;
+    let createdWorker = false;
+    await using fixture = await createFixture({
+      config: workerConfig,
+      reply: async (context, options) => {
+        if (isWorker(context)) {
+          workerCalls++;
+          if (workerCalls === 1) {
+            workerEntered.resolve();
+            await new Promise<void>((resolve, reject) => {
+              const signal = options?.signal;
+              const abort = () => reject(new Error("aborted"));
+              if (signal?.aborted) return abort();
+              signal?.addEventListener("abort", abort, { once: true });
+              releaseWorker.promise.then(() => {
+                signal?.removeEventListener("abort", abort);
+                resolve();
+              }, reject);
+            });
+          }
+          return fauxAssistantMessage(WORKER_ANSWER);
+        }
+        const users = context.messages.flatMap((message) =>
+          message.role === "user" && typeof message.content === "string" ? [message.content] : [],
+        );
+        if (users.some((text) => text.includes(WORKER_ANSWER))) return fauxAssistantMessage(MANAGER_FINAL);
+        if (!createdWorker) {
+          createdWorker = true;
+          return fauxAssistantMessage(
+            [fauxToolCall("worker_create", { worker: "engineer", brief: "Investigate and report." })],
+            { stopReason: "toolUse" },
+          );
+        }
+        return fauxAssistantMessage(MANAGER_INTERIM);
+      },
+    });
+    const board = await fixture.open();
+    await board.call("room_create", { message: "Delegate the wait" });
+    await fixture.wait(workerEntered.promise, "held worker request");
+    await untilMcp(board.board, "manager interim answer", async () =>
+      (await board.call("room_read", { room: 1 })).text.includes(MANAGER_INTERIM),
+    );
+
+    const waiting = board.call("room_wait", { rooms: [1], timeout: 4 });
+    await Bun.sleep(25);
+    releaseWorker.resolve();
+    const result = await fixture.wait(waiting, "room_wait after worker report");
+    expect(result.text).toBe(`#1  Delegate the wait  settled: answer\n${MANAGER_FINAL}`);
+    expect(result.text).not.toContain(WORKER_ANSWER);
+    expect(result.text).not.toContain(MANAGER_INTERIM);
+  });
 });
