@@ -22,6 +22,9 @@ describe("rooms over MCP", () => {
     expect((await board.call("room_read", { room: 1, limit: 20 })).text).toBe(
       `Queue:\n  [steer] coding agent: ${message} (waiting for sandbox startup)\n\nNothing yet.`,
     );
+    expect((await board.call("room_wait", { rooms: [1], timeout: 0.05 })).text).toBe(
+      `#1  ${message}  pending: waiting for sandbox startup`,
+    );
     expect(fixture.model.calls).toBe(0);
 
     start.release.resolve();
@@ -51,6 +54,9 @@ describe("rooms over MCP", () => {
       (await board.call("room_read", { room: 1 })).text.includes("sandbox failed"),
     );
     expect((await board.call("room_read", { room: 1 })).text).toContain(`sandbox failed: ${failure}`);
+    expect((await board.call("room_wait", { rooms: [1], timeout: 1 })).text).toBe(
+      `#1  ${original}  settled: sandbox failed: ${failure}`,
+    );
     expect((await board.call("view")).text).toContain(`sandbox failed: ${failure}`);
     expect((await board.call("room_read", { room: 1, limit: 20 })).text).toBe(
       `Queue:\n  [steer] coding agent: ${original} (waiting for sandbox retry)\n\nNothing yet.`,
@@ -333,5 +339,133 @@ describe("rooms over MCP", () => {
       if (cursor === undefined) break;
     }
     expect(paged).toEqual(expectedHistory);
+  });
+
+  test("room_wait returns partial results at timeout and both answers once all rooms settle", async () => {
+    const SECOND_ANSWER = "Second answer.";
+    const firstAnswer = "[decision]\nKeep the public API unchanged.";
+    const secondEntered = Promise.withResolvers<void>();
+    const secondRelease = Promise.withResolvers<void>();
+    await using fixture = await createFixture({
+      reply: async (context, options) => {
+        const users = context.messages.flatMap((message) =>
+          message.role === "user" && typeof message.content === "string" ? [message.content] : [],
+        );
+        if (users.some((text) => text.includes("Second brief"))) {
+          secondEntered.resolve();
+          await new Promise<void>((resolve, reject) => {
+            const signal = options?.signal;
+            const abort = () => reject(new Error("aborted"));
+            if (signal?.aborted) return abort();
+            signal?.addEventListener("abort", abort, { once: true });
+            secondRelease.promise.then(() => {
+              signal?.removeEventListener("abort", abort);
+              resolve();
+            }, reject);
+          });
+          return fauxAssistantMessage(SECOND_ANSWER);
+        }
+        return fauxAssistantMessage(firstAnswer);
+      },
+    });
+    const board = await fixture.open();
+    await board.call("room_create", { message: "First brief" });
+    await untilMcp(board.board, "first room's answer", async () =>
+      (await board.call("room_read", { room: 1 })).text.includes(firstAnswer),
+    );
+    await board.call("room_create", { message: "Second brief" });
+    await fixture.wait(secondEntered.promise, "second room's held model request");
+
+    const waiting = board.call("room_wait", { rooms: [1, 2], timeout: 900 });
+    const partial = await board.call("room_wait", { rooms: [1, 2], timeout: 0.05 });
+    expect(partial.isError).toBe(false);
+    expect(partial.text).toBe(
+      [`#1  First brief  settled: answer`, firstAnswer, ``, `#2  Second brief  pending: working`].join("\n"),
+    );
+
+    secondRelease.resolve();
+    const all = await waiting;
+    expect(all.text).toBe(
+      [`#1  First brief  settled: answer`, firstAnswer, ``, `#2  Second brief  settled: answer`, SECOND_ANSWER].join(
+        "\n",
+      ),
+    );
+
+    const immediate = await board.call("room_wait", { rooms: [1, 2], timeout: 900 });
+    expect(immediate.text).toBe(all.text);
+
+    await board.call("room_close", { room: 1 });
+    const closed = await board.call("room_wait", { rooms: [1], timeout: 1 });
+    expect(closed.text).toBe([`#1  First brief  settled: closed`, firstAnswer].join("\n"));
+  });
+
+  test.each([
+    ["room_stop", "stopped"],
+    ["room_close", "closed"],
+  ])("room_wait observes %s without returning the previous answer as current", async (action, outcome) => {
+    const previousAnswer = "Old answer.";
+    const entered = Promise.withResolvers<void>();
+    await using fixture = await createFixture({
+      reply: async (context, options) => {
+        const followUp = context.messages.some(
+          (message) =>
+            message.role === "user" && typeof message.content === "string" && message.content.includes("Second task"),
+        );
+        if (!followUp) return fauxAssistantMessage(previousAnswer);
+        entered.resolve();
+        return await new Promise((_resolve, reject) => {
+          const signal = options?.signal;
+          const abort = () => reject(new Error("aborted"));
+          if (signal?.aborted) return abort();
+          signal?.addEventListener("abort", abort, { once: true });
+        });
+      },
+    });
+    const board = await fixture.open();
+    await board.call("room_create", { message: "First task" });
+    await untilMcp(board.board, "first answer", async () =>
+      (await board.call("room_read", { room: 1 })).text.includes(previousAnswer),
+    );
+    await board.call("room_send", { room: 1, message: "Second task" });
+    await fixture.wait(entered.promise, "second run's held model request");
+
+    const waiting = board.call("room_wait", { rooms: [1], timeout: 900 });
+    await board.call(action, { room: 1 });
+    expect((await fixture.wait(waiting, `room_wait settling on ${action}`)).text).toBe(
+      `#1  First task  settled: ${outcome}, no answer`,
+    );
+    expect((await board.call("room_read", { room: 1, limit: 20 })).text).toContain(`manager: ${previousAnswer}`);
+  });
+
+  test("room_wait does not fall back to an older answer after an empty final answer", async () => {
+    const OLD = "Old final.";
+    await using fixture = await createFixture({
+      reply: (context) => {
+        const users = context.messages.flatMap((message) =>
+          message.role === "user" && typeof message.content === "string" ? [message.content] : [],
+        );
+        return fauxAssistantMessage(users.some((text) => text.includes("Second run")) ? "" : OLD);
+      },
+    });
+    const board = await fixture.open();
+    await board.call("room_create", { message: "First run" });
+    await untilMcp(board.board, "first room's answer", async () =>
+      (await board.call("room_read", { room: 1 })).text.includes(OLD),
+    );
+    await board.call("room_send", { room: 1, message: "Second run" });
+    await untilMcp(board.board, "empty final answer settled idle", async () => {
+      const room = await board.call("room_read", { room: 1 });
+      return (
+        fixture.model.calls >= 2 &&
+        room.text.includes("(open, idle)") &&
+        room.text.includes("No answer yet.") &&
+        !room.text.includes(OLD)
+      );
+    });
+
+    const result = await board.call("room_wait", { rooms: [1], timeout: 1 });
+    expect(result.text).toBe("#1  First run  settled: no answer yet");
+    expect(result.text).not.toContain(OLD);
+    expect((await board.call("room_read", { room: 1, limit: 20 })).text).toContain(`manager: ${OLD}`);
   });
 });

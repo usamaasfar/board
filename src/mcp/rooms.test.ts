@@ -1,6 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
 import type { Board } from "../board/board.ts";
-import { roomClose, roomCreate, roomRead, roomRename, roomReopen, roomSend, roomStop } from "./rooms.ts";
+import { roomClose, roomCreate, roomRead, roomRename, roomReopen, roomSend, roomStop, roomWait } from "./rooms.ts";
 
 type Rooms = Board["rooms"];
 
@@ -25,6 +25,37 @@ const queueText = `Queue:
   [steer] agent: First (waiting for sandbox startup)
   [followUp] agent: Next
 Note: queued in listed order; mixed steer/follow-up delivery order can differ.`;
+
+describe("room_wait", () => {
+  test("passes all rooms, the timeout in milliseconds, and the request signal to Rooms", async () => {
+    const ids = [46, 47];
+    const signal = new AbortController().signal;
+    const answer = "[decision]\nKeep the API unchanged.\n";
+    const wait = mock(async (..._args: Parameters<Rooms["wait"]>): ReturnType<Rooms["wait"]> => [
+      { id: 46, title: "Done", status: "settled", outcome: "answer", answer },
+      { id: 47, title: "Next", status: "pending", pending: "startup" },
+    ]);
+    expect(await roomWait({ rooms: { wait } }, { rooms: ids, timeout: 900 }, signal)).toBe(
+      `#46  Done  settled: answer\n${answer}\n\n#47  Next  pending: waiting for sandbox startup`,
+    );
+    expect(wait).toHaveBeenCalledTimes(1);
+    const [receivedIds, receivedTimeout, receivedSignal] = wait.mock.calls[0] ?? [];
+    expect(receivedIds).toEqual(ids);
+    expect(receivedTimeout).toBe(900_000);
+    expect(receivedSignal).toBe(signal);
+  });
+
+  test("propagates a cancelled wait instead of fabricating a room result", async () => {
+    const cancelled = new Error("Wait cancelled.");
+    const wait = mock(async () => {
+      throw cancelled;
+    });
+    await expect(
+      roomWait({ rooms: { wait } }, { rooms: [47], timeout: 900 }, AbortSignal.abort(cancelled)),
+    ).rejects.toBe(cancelled);
+    expect(wait).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("room_create", () => {
   test("uses an explicit title and sends the whole brief", async () => {

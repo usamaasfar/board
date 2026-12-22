@@ -1,6 +1,7 @@
 import * as z from "zod";
 import type { Board } from "../board/board.ts";
 import type { Said } from "../board/rooms/history.ts";
+import type { RoomWait } from "../board/rooms/rooms.ts";
 import { hasControl, MAX_SEND_BYTES, MAX_SEND_FILES } from "../board/sandbox/files.ts";
 import type { Register } from "./server.ts";
 
@@ -104,6 +105,46 @@ export async function roomRead(
   return `${baseLine}${queue ? `\n${queue}` : ""}\n\n${latestAnswer ?? "No answer yet."}`;
 }
 
+function formatWait(room: RoomWait): string {
+  const head = `#${room.id}  ${room.title}`;
+  if (room.status === "pending") {
+    const why =
+      room.pending === "startup"
+        ? "waiting for sandbox startup"
+        : room.pending === "report"
+          ? "waiting for worker report"
+          : "working";
+    return `${head}  pending: ${why}`;
+  }
+  switch (room.outcome) {
+    case "answer":
+      return `${head}  settled: answer\n${room.answer}`;
+    case "closed": {
+      const state = room.state === "expired" ? "expired" : "closed";
+      return room.answer === undefined
+        ? `${head}  settled: ${state}, no answer`
+        : `${head}  settled: ${state}\n${room.answer}`;
+    }
+    case "stopped":
+      return `${head}  settled: stopped, no answer${room.detail === undefined ? "" : `: ${room.detail}`}`;
+    case "failed":
+      return `${head}  settled: failed: ${room.reason}${room.detail === undefined ? "" : `: ${room.detail}`}`;
+    case "sandbox-failed":
+      return `${head}  settled: sandbox failed: ${room.error}`;
+    case "no-answer":
+      return `${head}  settled: no answer yet`;
+  }
+}
+
+export async function roomWait(
+  { rooms }: { rooms: Pick<Board["rooms"], "wait"> },
+  { rooms: ids, timeout }: { rooms: number[]; timeout: number },
+  signal: AbortSignal,
+) {
+  const results = await rooms.wait(ids, timeout * 1000, signal);
+  return results.map(formatWait).join("\n\n");
+}
+
 export async function roomSend(
   { rooms }: { rooms: Pick<Board["rooms"], "send"> },
   {
@@ -167,6 +208,18 @@ export function roomTools(register: Register) {
       }),
     },
     roomRead,
+  );
+  register(
+    "room_wait",
+    {
+      description:
+        "Wait read-only for all listed rooms to settle, or timeout seconds pass (at most 900). Returns each settled manager final answer verbatim, or stopped/failed/closed/no-answer status, and names rooms still pending and why at timeout. Never starts a VM or changes rooms. Set the client request timeout above timeout (for 900 s, configure 910–930 s on the MCP server).",
+      inputSchema: z.object({
+        rooms: z.array(room).min(1),
+        timeout: z.number().positive().max(900).describe("Seconds to wait, at most 900."),
+      }),
+    },
+    roomWait,
   );
   /*
    * The MCP HTTP handler caps the whole JSON body at 4 MiB, and base64 inflates bytes by about 4/3; the message,

@@ -18,14 +18,15 @@ import { observe } from "../observation.ts";
 import { PendingInputs } from "./inputs.ts";
 
 type Part = { type: string; text?: string };
-type Message = { role: string; content: string | readonly Part[] };
+type Message = { role: string; content: string | readonly Part[]; stopReason?: string };
+type EntryLike = { id: EntryId; model?: readonly Message[] };
 type Entries = {
   entries(
     options: { order: "descending" },
     limit: number,
     cursor: Cursor | undefined,
     context: Context,
-  ): Promise<{ items: readonly { model?: readonly Message[] }[]; next?: Cursor }>;
+  ): Promise<{ items: readonly EntryLike[]; next?: Cursor }>;
 };
 
 /** What a reader sees of a conversation: what came in (`input`), and what its manager said when it stopped for good. */
@@ -34,28 +35,54 @@ export type Said = { from: "input" | "manager"; text: string };
 /** A page of the exchange, newest first, and the `page` that reads the one before it. */
 export type Exchange = { messages: Said[]; next?: string };
 
-/** The message as a reader sees it: an input, or an answer that calls no tool. Anything else is working. */
-function said(message: Message | undefined): Said | undefined {
-  if (message?.role !== "user" && message?.role !== "assistant") return undefined;
+/** A final manager answer and the entry that holds it. */
+type Answer = { text: string; entry: EntryId };
+
+/** A final manager answer's text (possibly empty), or undefined when the message is not a final answer. */
+function finalText(message: Message | undefined): string | undefined {
+  if (message?.role !== "assistant") return undefined;
+  if (
+    message.stopReason === "error" ||
+    message.stopReason === "aborted" ||
+    message.stopReason === "pending" ||
+    message.stopReason === "deferred"
+  )
+    return undefined;
   const parts = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content;
   if (parts.some((part) => part.type === "toolCall")) return undefined;
+  return parts.map((part) => (part.type === "text" ? (part.text ?? "") : "")).join("");
+}
+
+/**
+ * The message as a reader sees it: an input, or a manager's final answer that calls no tool. Error and aborted
+ * assistant messages (including an interrupted partial) and empty answers are omitted. Anything else is working.
+ */
+function said(message: Message | undefined): Said | undefined {
+  if (message?.role === "assistant") {
+    const text = finalText(message);
+    return text ? { from: "manager", text } : undefined;
+  }
+  if (message?.role !== "user") return undefined;
+  const parts = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content;
   // An input reads as what was said: its `[from]` line is who said it.
   const text = parts
     .map((part) => (part.type === "text" ? (part.text ?? "") : ""))
     .join("")
     .replace(/^\[[^\]]+\]\n/, "");
-  return text ? { from: message.role === "user" ? "input" : "manager", text } : undefined;
+  return text ? { from: "input", text } : undefined;
 }
 
-/** Walks a conversation's entries newest first, a page at a time. A page holds the messages of `limit` entries. */
+/** Walks a conversation's entries newest first, a page at a time. A page holds `limit` entries. */
 async function* pages(conversation: Entries, limit: number, from: Cursor | undefined, context: Context) {
   let cursor = from;
   do {
     const page = await conversation.entries({ order: "descending" }, limit, cursor, context);
-    yield { messages: page.items.flatMap(({ model }) => said(model?.[0]) ?? []), next: page.next };
+    yield { entries: page.items, next: page.next };
     cursor = page.next;
   } while (cursor);
 }
+
+const messagesOf = (entries: readonly EntryLike[]): Said[] => entries.flatMap((entry) => said(entry.model?.[0]) ?? []);
 
 const encode = (cursor: Cursor) => Buffer.from(JSON.stringify(cursor)).toString("base64url");
 const decode = (page: string): Cursor => JSON.parse(Buffer.from(page, "base64url").toString());
@@ -67,17 +94,20 @@ export async function readExchange(
   context: Context,
 ): Promise<Exchange> {
   const empty: Exchange = { messages: [] };
-  for await (const { messages, next } of pages(conversation, limit, page ? decode(page) : undefined, context)) {
+  for await (const { entries, next } of pages(conversation, limit, page ? decode(page) : undefined, context)) {
+    const messages = messagesOf(entries);
     if (messages.length > 0 || !next) return { messages, next: next && encode(next) };
   }
   return empty;
 }
 
-/** The manager's latest final answer, or null. */
-export async function latestAnswer(conversation: Entries, context: Context): Promise<string | null> {
-  for await (const { messages } of pages(conversation, 50, undefined, context)) {
-    const answer = messages.find(({ from }) => from === "manager");
-    if (answer) return answer.text;
+/** The manager's latest final answer and its entry, including an empty final, or null when none exists. */
+export async function latestAnswer(conversation: Entries, context: Context): Promise<Answer | null> {
+  for await (const { entries } of pages(conversation, 50, undefined, context)) {
+    for (const entry of entries) {
+      const text = finalText(entry.model?.[0]);
+      if (text !== undefined) return { text, entry: entry.id };
+    }
   }
   return null;
 }
