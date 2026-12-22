@@ -493,4 +493,36 @@ describe("rooms over MCP", () => {
     expect(result.text).toBe("#1  First work  settled: closed, no answer");
     expect(result.text).not.toContain(OLD);
   });
+
+  test("room_wait does not fall back to an older answer after an empty final answer", async () => {
+    const OLD = "Old final.";
+    await using fixture = await createFixture({
+      reply: (context) => {
+        const users = context.messages.flatMap((message) =>
+          message.role === "user" && typeof message.content === "string" ? [message.content] : [],
+        );
+        return fauxAssistantMessage(users.some((text) => text.includes("Second run")) ? "" : OLD);
+      },
+    });
+    const board = await fixture.open();
+    await board.call("room_create", { message: "First run" });
+    await untilMcp(board.board, "first room's answer", async () =>
+      (await board.call("room_read", { room: 1 })).text.includes(OLD),
+    );
+    await board.call("room_send", { room: 1, message: "Second run" });
+    await untilMcp(board.board, "empty final answer settled idle", async () => {
+      const room = await board.call("room_read", { room: 1 });
+      return (
+        fixture.model.calls >= 2 &&
+        room.text.includes("(open, idle)") &&
+        room.text.includes("No answer yet.") &&
+        !room.text.includes(OLD)
+      );
+    });
+
+    const result = await board.call("room_wait", { rooms: [1], timeout: 1 });
+    expect(result.text).toBe("#1  First run  settled: no answer yet");
+    expect(result.text).not.toContain(OLD);
+    expect((await board.call("room_read", { room: 1, limit: 20 })).text).toContain(`manager: ${OLD}`);
+  });
 });

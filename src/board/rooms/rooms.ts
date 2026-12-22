@@ -446,7 +446,7 @@ export function createRooms(
       const failure = live?.runFailure;
       const stale =
         failure !== undefined && (answer === null || (failure.first !== undefined && answer.entry < failure.first));
-      const holds = answer !== null && !active && !stale;
+      const holds = answer !== null && answer.text !== "" && !active && !stale;
       return {
         id: room.id,
         title: room.title,
@@ -485,7 +485,9 @@ export function createRooms(
         ...(detail && { detail }),
       };
     }
-    if (answer) return { id: room.id, title: room.title, status: "settled", outcome: "answer", answer: answer.text };
+    if (answer?.text)
+      return { id: room.id, title: room.title, status: "settled", outcome: "answer", answer: answer.text };
+    if (answer) return { id: room.id, title: room.title, status: "settled", outcome: "no-answer" };
     if ((room.stopCount ?? 0) > 0) return { id: room.id, title: room.title, status: "settled", outcome: "stopped" };
     return { id: room.id, title: room.title, status: "settled", outcome: "no-answer" };
   }
@@ -552,7 +554,7 @@ export function createRooms(
       return {
         ...(await summary(room)),
         base: room.base,
-        latestAnswer: (await latestAnswer(await manager(room), context))?.text ?? null,
+        latestAnswer: (await latestAnswer(await manager(room), context))?.text || null,
       };
     },
 

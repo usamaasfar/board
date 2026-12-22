@@ -38,25 +38,32 @@ export type Exchange = { messages: Said[]; next?: string };
 /** A final manager answer and the entry that holds it. */
 type Answer = { text: string; entry: EntryId };
 
+/** A final manager answer's text (possibly empty), or undefined when the message is not a final answer. */
+function finalText(message: Message | undefined): string | undefined {
+  if (message?.role !== "assistant") return undefined;
+  if (
+    message.stopReason === "error" ||
+    message.stopReason === "aborted" ||
+    message.stopReason === "pending" ||
+    message.stopReason === "deferred"
+  )
+    return undefined;
+  const parts = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content;
+  if (parts.some((part) => part.type === "toolCall")) return undefined;
+  return parts.map((part) => (part.type === "text" ? (part.text ?? "") : "")).join("");
+}
+
 /**
  * The message as a reader sees it: an input, or a manager's final answer that calls no tool. Error and aborted
- * assistant messages (including an interrupted partial) are not final answers. Anything else is working.
+ * assistant messages (including an interrupted partial) and empty answers are omitted. Anything else is working.
  */
 function said(message: Message | undefined): Said | undefined {
-  if (message?.role !== "user" && message?.role !== "assistant") return undefined;
-  const parts = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content;
-  if (message.role === "assistant") {
-    if (
-      message.stopReason === "error" ||
-      message.stopReason === "aborted" ||
-      message.stopReason === "pending" ||
-      message.stopReason === "deferred"
-    )
-      return undefined;
-    if (parts.some((part) => part.type === "toolCall")) return undefined;
-    const text = parts.map((part) => (part.type === "text" ? (part.text ?? "") : "")).join("");
+  if (message?.role === "assistant") {
+    const text = finalText(message);
     return text ? { from: "manager", text } : undefined;
   }
+  if (message?.role !== "user") return undefined;
+  const parts = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content;
   // An input reads as what was said: its `[from]` line is who said it.
   const text = parts
     .map((part) => (part.type === "text" ? (part.text ?? "") : ""))
@@ -94,12 +101,12 @@ export async function readExchange(
   return empty;
 }
 
-/** The manager's latest final answer and its entry, or null. */
+/** The manager's latest final answer and its entry, including an empty final, or null when none exists. */
 export async function latestAnswer(conversation: Entries, context: Context): Promise<Answer | null> {
   for await (const { entries } of pages(conversation, 50, undefined, context)) {
     for (const entry of entries) {
-      const message = said(entry.model?.[0]);
-      if (message?.from === "manager") return { text: message.text, entry: entry.id };
+      const text = finalText(entry.model?.[0]);
+      if (text !== undefined) return { text, entry: entry.id };
     }
   }
   return null;
