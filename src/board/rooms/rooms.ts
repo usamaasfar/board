@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import {
   type AgentChange,
-  type ConversationId,
   configure,
+  type ConversationId,
   defineDoc,
   defineTask,
   type Harness,

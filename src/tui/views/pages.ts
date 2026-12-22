@@ -4,8 +4,8 @@ import {
   isSkillPage,
   type PageContent,
   type PageNode,
-  type PageView,
   pageNode,
+  type PageView,
   SKILLS,
 } from "../../shared/pages.ts";
 import { type Column, detailColumn, type Scroll } from "../frame.ts";

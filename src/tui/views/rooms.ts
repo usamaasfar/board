@@ -11,7 +11,7 @@ import type { ChangesSummary } from "../../shared/sandbox.ts";
 import type { Message, QueuedInput, Transcript } from "../../shared/transcript.ts";
 import { type Column, detailColumn, type Scroll } from "../frame.ts";
 import type { ListViewport } from "../list-viewport.ts";
-import { invert, MUTED_OPEN, messageTheme, spinner, textStyles } from "../style.ts";
+import { invert, messageTheme, MUTED_OPEN, spinner, textStyles } from "../style.ts";
 import { ago, clock, dayLabel, duration, sameDay, spread } from "../text.ts";
 import { theme } from "../theme.ts";
 import { type Activity, activityLines, type Compaction, compactionLines, timeline } from "./activity.ts";

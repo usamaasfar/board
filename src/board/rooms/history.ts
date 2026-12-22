@@ -9,10 +9,10 @@ import type {
   InboxState,
 } from "@earendil-works/pi-durable";
 import {
+  type Message as TranscriptMessage,
   messageOf,
   queuedInputs,
   type Transcript,
-  type Message as TranscriptMessage,
 } from "../../shared/transcript.ts";
 import { observe } from "../observation.ts";
 import { PendingInputs } from "./inputs.ts";

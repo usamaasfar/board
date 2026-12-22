@@ -4,8 +4,7 @@ import { input } from "../rooms/inputs.ts";
 import type { Sandboxes } from "./sandboxes.ts";
 
 type Transfer = { room: number; manager: ConversationId } & (
-  | { direction: "pull"; branch: string }
-  | { direction: "push"; branch?: string }
+  { direction: "pull"; branch: string } | { direction: "push"; branch?: string }
 );
 
 /**

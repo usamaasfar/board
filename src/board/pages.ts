@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
-import { PAGE_PATH, type PageContent, type PageView, pageMeta } from "../shared/pages.ts";
+import { PAGE_PATH, type PageContent, pageMeta, type PageView } from "../shared/pages.ts";
 import { Changes } from "./changes.ts";
 import { observe } from "./observation.ts";
 

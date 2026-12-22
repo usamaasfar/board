@@ -10,8 +10,8 @@ import {
   type ChangesState,
   type FileDiff,
   type FilePatch,
-  type SandboxPath,
   sameFileChange,
+  type SandboxPath,
 } from "../../shared/sandbox.ts";
 import { exportBranch, mergeBundle, seedClone, setAuthor } from "./clones.ts";
 import { connectExecution } from "./execution.ts";
@@ -20,8 +20,8 @@ import {
   changesOutput,
   changesScript,
   type FileStat,
-  type Frame,
   folderPath,
+  type Frame,
   frame,
   imageExtension,
   inspectablePath,
@@ -298,8 +298,7 @@ export type UploadFile = { filename: string; data: Uint8Array };
 
 /** One file read from a room's sandbox: its text, or an image's base64 bytes and MIME type. */
 export type SandboxRead =
-  | { kind: "text"; text: string; size: number }
-  | { kind: "image"; data: string; mimeType: string; size: number };
+  { kind: "text"; text: string; size: number } | { kind: "image"; data: string; mimeType: string; size: number };
 
 /**
  * A clone and a VM for each room. A room's VM starts when its tools first need it or when its files or changes are

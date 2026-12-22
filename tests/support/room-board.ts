@@ -2,7 +2,7 @@ import { spyOn } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createModels, type FauxResponseFactory, fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
+import { createModels, fauxAssistantMessage, fauxProvider, type FauxResponseFactory } from "@earendil-works/pi-ai";
 import { type Board, openBoard } from "../../src/board/board.ts";
 import * as microsandboxModule from "../../src/board/sandbox/microsandbox.ts";
 import { loadConfig } from "../../src/config/load.ts";

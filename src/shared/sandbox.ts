@@ -18,8 +18,7 @@ export type ChangesSummary = { files: number; added: number; removed: number };
 
 /** A lazy single-file patch read, or stale when its file entry no longer matches the live summary. */
 export type FilePatch =
-  | { status: "ok"; path: string; change: FileChange; file: FileDiff; revision: string }
-  | { status: "stale" };
+  { status: "ok"; path: string; change: FileChange; file: FileDiff; revision: string } | { status: "stale" };
 
 /** The totals of a diff, for a header or list summary that keeps no file list. */
 export const summarizeChanges = ({ files, added, removed }: Diff): ChangesSummary => ({
@@ -34,8 +33,7 @@ export const sameFileChange = (a: FileChange, b: FileChange): boolean =>
 
 /** An entry of a folder in a sandbox's clone; `files` counts what a folder holds at any depth. */
 export type FileEntry =
-  | { kind: "folder"; name: string; files: number }
-  | { kind: "file"; name: string; size: number; modifiedAt: number };
+  { kind: "folder"; name: string; files: number } | { kind: "file"; name: string; size: number; modifiedAt: number };
 
 /**
  * A path in a sandbox's clone: a folder's entries (folders first, then files, each by name), or a file's text, missing

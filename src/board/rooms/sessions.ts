@@ -1,7 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import {
-  type ConversationId,
   configure,
+  type ConversationId,
   defineDoc,
   type Harness,
   LiveDoc,
