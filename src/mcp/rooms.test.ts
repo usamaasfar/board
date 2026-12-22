@@ -21,8 +21,10 @@ const queued: Awaited<ReturnType<Rooms["queue"]>> = {
     { mode: "followUp", from: "agent", text: "Next" },
   ],
 };
-const queueText =
-  "Queue:\n  [steer] agent: First (waiting for sandbox startup)\n  [followUp] agent: Next\nNote: queued in listed order; mixed steer/follow-up delivery order can differ.";
+const queueText = `Queue:
+  [steer] agent: First (waiting for sandbox startup)
+  [followUp] agent: Next
+Note: queued in listed order; mixed steer/follow-up delivery order can differ.`;
 
 describe("room_create", () => {
   test("uses an explicit title and sends the whole brief", async () => {
@@ -32,6 +34,7 @@ describe("room_create", () => {
     );
     expect(create.mock.calls).toEqual([[{ title: "Title", brief: "First\nBrief" }]]);
   });
+
   test("bounds the default first-line title without truncating the brief", async () => {
     const create = mock(async (_input: Parameters<Rooms["create"]>[0]) => ({ id: 4 }));
     const message = `${"x".repeat(90)}\nRest`;
@@ -51,6 +54,7 @@ describe("room_read", () => {
     expect(read.mock.calls).toEqual([[3]]);
     expect(queue.mock.calls).toEqual([[3]]);
   });
+
   test("shows missing base and answer and normalized sandbox failure", async () => {
     const read: Rooms["read"] = async () => ({
       ...current,
@@ -65,6 +69,7 @@ describe("room_read", () => {
       "#3  Build  (open, working)  sandbox failed: boot failed\nbase unknown (created before bases were recorded)\n\nNo answer yet.",
     );
   });
+
   test("shows a worker's current exchange and queue", async () => {
     const read: Rooms["read"] = async () => current;
     const history = mock(
@@ -86,6 +91,7 @@ describe("room_read", () => {
     expect(history.mock.calls).toEqual([[3, { worker: "2-coder", limit: 2, page: undefined }]]);
     expect(queue.mock.calls).toEqual([[3, { worker: "2-coder" }]]);
   });
+
   test("historical cursor never reads the current queue, even for an empty exchange", async () => {
     const read: Rooms["read"] = async () => current;
     const history = mock(
@@ -99,6 +105,7 @@ describe("room_read", () => {
     expect(history.mock.calls).toEqual([[3, { worker: undefined, limit: undefined, page: "older" }]]);
     expect(queue).not.toHaveBeenCalled();
   });
+
   test("propagates read failures", async () => {
     const error = new Error("missing room");
     const read: Rooms["read"] = async () => {
@@ -117,16 +124,19 @@ describe("room_send", () => {
     expect(await roomSend({ rooms: { send } }, { room: 3, message: "plain" })).toBe("Sent to #3.");
     expect(send.mock.calls).toEqual([[3, "plain", { followUp: undefined }]]);
   });
+
   test("forwards a follow-up", async () => {
     const send = mock(async (..._args: Parameters<Rooms["send"]>) => []);
     expect(await roomSend({ rooms: { send } }, { room: 3, message: "later", followUp: true })).toBe("Sent to #3.");
     expect(send.mock.calls).toEqual([[3, "later", { followUp: true }]]);
   });
+
   test("treats an empty file list as a plain send", async () => {
     const send = mock(async (..._args: Parameters<Rooms["send"]>) => []);
     expect(await roomSend({ rooms: { send } }, { room: 3, message: "empty", files: [] })).toBe("Sent to #3.");
     expect(send.mock.calls).toEqual([[3, "empty", { followUp: undefined }]]);
   });
+
   test("decodes files and reports placed paths", async () => {
     const send = mock(async (..._args: Parameters<Rooms["send"]>) => ["/var/lib/board/a", "/var/lib/board/b"]);
     expect(
@@ -157,6 +167,7 @@ describe("room_send", () => {
       ],
     ]);
   });
+
   test("propagates upload refusal", async () => {
     const error = new Error("upload refused");
     const send = mock(async (..._args: Parameters<Rooms["send"]>): Promise<string[]> => {
@@ -220,6 +231,7 @@ describe("room_rename", () => {
     expect(await roomRename({ rooms: { rename } }, { room: 3, title: "New" })).toBe("Renamed #3.");
     expect(rename.mock.calls).toEqual([[3, "New"]]);
   });
+
   test("propagates refusal", async () => {
     const error = new Error("refused");
     const rename = mock(async (_id: number, _title: string) => {
@@ -236,6 +248,7 @@ describe("room_stop", () => {
     expect(await roomStop({ rooms: { stop } }, { room: 3 })).toBe("Stopped #3.");
     expect(stop.mock.calls).toEqual([[3]]);
   });
+
   test("propagates refusal", async () => {
     const error = new Error("refused");
     const stop = mock(async (_id: number) => {
@@ -252,6 +265,7 @@ describe("room_close", () => {
     expect(await roomClose({ rooms: { close } }, { room: 3 })).toBe("Closed #3.");
     expect(close.mock.calls).toEqual([[3]]);
   });
+
   test("propagates refusal", async () => {
     const error = new Error("refused");
     const close = mock(async (_id: number) => {
@@ -268,6 +282,7 @@ describe("room_reopen", () => {
     expect(await roomReopen({ rooms: { reopen } }, { room: 3 })).toBe("Reopened #3.");
     expect(reopen.mock.calls).toEqual([[3]]);
   });
+
   test("propagates refusal", async () => {
     const error = new Error("refused");
     const reopen = mock(async (_id: number) => {

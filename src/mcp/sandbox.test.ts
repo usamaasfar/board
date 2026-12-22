@@ -18,32 +18,50 @@ const changes: Changes = {
 describe("sandbox_diff", () => {
   test("shows an empty diff against the pinned base", async () => {
     const diff = async () => ({ base, diff: { files: [], added: 0, removed: 0 } });
-    expect(await sandboxDiff({ rooms: { diff } }, { room: 3 })).toBe("#3 · base 987abcd\nNo changes.");
+
+    const result = await sandboxDiff({ rooms: { diff } }, { room: 3 });
+
+    expect(result).toBe(`#3 · base 987abcd
+No changes.`);
   });
 
   test("renders totals and quotes filenames that need it", async () => {
     const diff = async () => changes;
-    expect(await sandboxDiff({ rooms: { diff } }, { room: 3 })).toBe(
-      '#3 · base 987abcd\nChanges  +3 −2\n  M a.txt    +1 −2\n  A " z "    +2 −0',
-    );
+
+    const result = await sandboxDiff({ rooms: { diff } }, { room: 3 });
+
+    expect(result).toBe(`#3 · base 987abcd
+Changes  +3 −2
+  M a.txt    +1 −2
+  A " z "    +2 −0`);
   });
 
   test("forwards the requested path and returns the patch unchanged", async () => {
-    const patch = "--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new\n";
+    const patch = `--- a/a.txt
++++ b/a.txt
+@@ -1 +1 @@
+-old
++new
+`;
     const diff = mock(async (_room: number, _path?: string) => ({ ...changes, file: { patch } }));
-    expect(await sandboxDiff({ rooms: { diff } }, { room: 3, path: "a.txt" })).toBe(patch);
+
+    const result = await sandboxDiff({ rooms: { diff } }, { room: 3, path: "a.txt" });
+
+    expect(result).toBe(patch);
     expect(diff.mock.calls).toEqual([[3, "a.txt"]]);
   });
 
   test("says when the path is not in the changes", async () => {
     const diff = async () => changes;
-    expect(await sandboxDiff({ rooms: { diff } }, { room: 3, path: "missing.txt" })).toBe(
-      'Path "missing.txt" is not in #3\'s changes.',
-    );
+
+    const result = await sandboxDiff({ rooms: { diff } }, { room: 3, path: "missing.txt" });
+
+    expect(result).toBe('Path "missing.txt" is not in #3\'s changes.');
   });
 
   test("throws when a listed path has no patch", async () => {
     const diff = async () => changes;
+
     await expect(sandboxDiff({ rooms: { diff } }, { room: 3, path: "a.txt" })).rejects.toThrow(
       'The patch for "a.txt" is unavailable.',
     );
@@ -53,6 +71,7 @@ describe("sandbox_diff", () => {
     const diff = async () => {
       throw new Error("Sandbox stopped.");
     };
+
     await expect(sandboxDiff({ rooms: { diff } }, { room: 3 })).rejects.toThrow("Sandbox stopped.");
   });
 });

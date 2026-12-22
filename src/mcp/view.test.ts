@@ -7,6 +7,7 @@ describe("view", () => {
     expect(await view({ overview })).toBe("Rooms\nNo rooms.\n\nTasks\nNo tasks.\n\nPages\nNo pages.");
     expect(overview.mock.calls).toEqual([[]]);
   });
+
   test("renders rooms, workers, tasks and pages", async () => {
     const overview = mock(async () => ({
       rooms: [
@@ -31,9 +32,19 @@ describe("view", () => {
       tasks: [{ id: "t-3", status: "open", title: "Ship pilot" }],
       pages: [{ path: "design/plan", title: "Plan" }],
     }));
-    expect(await view({ overview })).toBe(
-      "Rooms\n#3  Pilot  (open, working)  sandbox running\n    3-coder  working\n#4  Failure  (closed)  sandbox failed: disk full\n\nTasks\nt-3  open  Ship pilot\n\nPages\ndesign/plan  Plan",
-    );
+
+    const result = await view({ overview });
+
+    expect(result).toBe(`Rooms
+#3  Pilot  (open, working)  sandbox running
+    3-coder  working
+#4  Failure  (closed)  sandbox failed: disk full
+
+Tasks
+t-3  open  Ship pilot
+
+Pages
+design/plan  Plan`);
     expect(overview.mock.calls).toEqual([[]]);
   });
 });
