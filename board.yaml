@@ -7,7 +7,8 @@ manager:
   thinking: medium
   mcp: [context7]
   instructions: [skills/ask-before-adding-tests]
-  skills: [delegation, principle-imp, principle-bug, blunt-code, review, research, manage-board-tasks, unslop]
+  skills:
+    [delegation, principle-imp, principle-bug, blunt-code, review, research, manage-board-tasks, unslop, pr-readiness]
   role: |
     Own the room outcome from the brief to a result the coding agent can act on.
     Decide what needs building, what needs evidence, and what can be left alone.
