@@ -65,8 +65,9 @@ const okPatch = (change: FileChange, before: string, after: string, revision = "
   revision,
 });
 
-function createFixture() {
+function createFixture(columns = 160) {
   let tokenReads = 0;
+  let renders = 0;
   const requests: PendingRequest[] = [];
   const taken = new Set<PendingRequest>();
   const requestWaiters = new Set<() => void>();
@@ -159,15 +160,16 @@ function createFixture() {
   }) as typeof fetch);
 
   const tui = {
-    terminal: { rows: 30, columns: 160 },
+    terminal: { rows: 30, columns },
     requestRender() {
+      renders++;
       for (const wake of [...renderWaiters]) wake();
     },
   } as unknown as TUI;
   const app = new App(tui, { name: "tui-test", port: 43210 }, () => {});
   app.start();
 
-  const screen = () => Bun.stripANSI(app.render(160).join("\n"));
+  const screen = () => Bun.stripANSI(app.render(columns).join("\n"));
   const describeRequests = () =>
     requests.map((request) => `${request.path}?${request.params.toString()}`).join(", ") || "none";
 
@@ -248,6 +250,7 @@ function createFixture() {
     changeRequests,
     patchRequests,
     requests,
+    renders: () => renders,
     tokenReads: () => tokenReads,
     async [Symbol.asyncDispose]() {
       app.stop();
@@ -495,6 +498,100 @@ describe("terminal changes view", () => {
     expect(fixture.changeRequests().length).toBe(summary);
   });
 
+  test.each([72, 120])("another room's overview update preserves patch scrolling at %i columns", async (columns) => {
+    await using fixture = createFixture(columns);
+    const inspected = room();
+    const other = room({ id: 2, title: "Other room" });
+    const overview = await fixture.overview(board([inspected, other]));
+    await fixture.waitForScreen("other room listed", (text) => text.includes("#2 Other room"));
+    for (const key of ["/", "1", "\r", "d"]) fixture.app.handleInput(key);
+    const changes = await fixture.take(isChanges, "inspected room changes stream");
+    const lines = Array.from({ length: 45 }, (_, i) => `PATCH_ROW_${i + 1}_END`);
+    const change = { ...aChanged, added: lines.length, removed: 0 };
+    changes.write(state("r1", { files: [change], added: lines.length, removed: 0 }));
+    const patch = await fixture.take(isPatch, "selected patch");
+    patch.respond({
+      status: "ok",
+      path: change.path,
+      change,
+      revision: "r1",
+      file: {
+        patch: `diff --git a/${change.path} b/${change.path}\n@@ -0,0 +1,${lines.length} @@\n+${lines.join("\n+")}`,
+        text: `${lines.join("\n")}\n`,
+      },
+    });
+    fixture.app.handleInput("\x1b[C");
+    await fixture.waitForScreen(
+      "focused patch",
+      (text) => text.includes("PATCH_ROW_1_END") && text.includes("↑↓ Scroll"),
+    );
+    const reads = fixture.requests.length;
+    const renders = fixture.renders();
+
+    // The selected room and its changes revision are unchanged; only the other room starts working.
+    overview.write(board([inspected, { ...other, working: true }]));
+    await fixture.until(() => fixture.renders() > renders, "other room's overview to render");
+    const afterOverview = fixture.screen();
+    fixture.app.handleInput("\x1b[B");
+    await Bun.sleep(0);
+
+    expect(fixture.requests.slice(reads).map((request) => request.params.get("kind"))).toEqual([]);
+    expect(afterOverview).toContain("↑↓ Scroll");
+    expect(afterOverview).toContain("PATCH_ROW_1_END");
+    expect(fixture.screen()).toContain("↑↓ Scroll");
+    expect(fixture.screen()).toContain("PATCH_ROW_2_END");
+    expect(fixture.screen()).not.toContain("PATCH_ROW_1_END");
+    expect(changes.aborted).toBe(false);
+  });
+
+  test("returning to a patch with - restores its focus after a fresh changes snapshot", async () => {
+    await using fixture = createFixture(72);
+    await fixture.overview(board([room(), room({ id: 2, title: "Other room" })]));
+    await fixture.waitForScreen("rooms listed", (text) => text.includes("#2 Other room"));
+    for (const key of ["/", "1", "\r", "d"]) fixture.app.handleInput(key);
+    const changes = await fixture.take(isChanges, "room 1 changes stream");
+    changes.write(state("r1"));
+    const patch = await fixture.take(isPatch, "selected patch");
+    patch.respond(okPatch(aChanged, "before", "PATCH_BEFORE", "r1"));
+    fixture.app.handleInput("l");
+    await fixture.waitForScreen("focused patch", (text) => text.includes("PATCH_BEFORE") && text.includes("↑↓ Scroll"));
+
+    for (const key of ["/", "2", "\r"]) fixture.app.handleInput(key);
+    expect(changes.aborted).toBe(true);
+    fixture.app.handleInput("-");
+    const resumed = await fixture.take(
+      (request) => isChanges(request) && request.params.get("room") === "1",
+      "fresh room 1 changes stream on return",
+    );
+    resumed.write(state("r2"));
+    const refreshedPatch = await fixture.take(isPatch, "fresh patch on return");
+    refreshedPatch.respond(okPatch(aChanged, "before", "PATCH_AFTER", "r2"));
+    expect(fixture.screen()).toContain("↑↓ Scroll");
+    await fixture.waitForScreen("restored patch", (text) => text.includes("PATCH_AFTER"));
+  });
+
+  test("losing a focused patch's path returns focus to the Changes list", async () => {
+    await using fixture = createFixture(72);
+    const { changes } = await openChanges(fixture);
+    changes.write(state("r1"));
+    const patch = await fixture.take(isPatch, "selected patch");
+    patch.respond(okPatch(aChanged, "before", "REMOVED_PATCH", "r1"));
+    fixture.app.handleInput("l");
+    await fixture.waitForScreen(
+      "focused patch",
+      (text) => text.includes("REMOVED_PATCH") && text.includes("↑↓ Scroll"),
+    );
+
+    changes.write(state("r2", { files: [bChanged], added: bChanged.added, removed: bChanged.removed }));
+    const replacement = await fixture.take(isPatch, "surviving file's patch");
+    expect(replacement.params.get("path")).toBe(bChanged.path);
+    const screen = fixture.screen();
+    expect(screen).toContain("src/tui/views/rooms.ts");
+    expect(screen).toContain("↑↓ Select · → Read");
+    expect(screen).toContain("← Files");
+    expect(screen).not.toContain("REMOVED_PATCH");
+  });
+
   test("watcher revisions update list, header and selected patch; same counts still re-request it", async () => {
     await using fixture = createFixture();
     const { changes } = await openConversation(fixture);
@@ -533,7 +630,7 @@ describe("terminal changes view", () => {
     patch3.respond(okPatch(aChanged, "before a", "A_V3", "r3"));
     await fixture.waitForScreen("same-count patch refreshed", (text) => text.includes("A_V3"));
 
-    // Selected path disappears: selection follows the new list and loads its patch only.
+    // An unselected path disappears: the surviving selection gets its patch at the new revision.
     changes.write(state("r4", oneFile));
     const patch4 = await fixture.take(
       (request) => isPatch(request) && request.params.get("path") === "src/tui/app.ts" && request !== patch3,
