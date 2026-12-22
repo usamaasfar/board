@@ -5,7 +5,7 @@ import {
   fauxToolCall,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import { createFixture, untilMcp } from "./support.ts";
+import { createFixture, untilMcp } from "../support/room-board.ts";
 
 const workerConfig = (repo: string) => `name: room-test
 cwd: ${JSON.stringify(repo)}

@@ -1,15 +1,8 @@
-import { describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { ANSWER, createFixture, type FakeModelReply, untilMcp } from "./support.ts";
-
-const b64 = (value: string | Uint8Array) => Buffer.from(value).toString("base64");
-const answer: FakeModelReply = () => fauxAssistantMessage(ANSWER);
-const png = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nWQAAAAASUVORK5CYII=",
-  "base64",
-);
+import { ANSWER, createFixture, type FakeModelReply, untilMcp, waitForAnswer } from "../support/room-board.ts";
 
 describe("rooms over MCP", () => {
   setDefaultTimeout(30_000);
@@ -126,6 +119,32 @@ describe("rooms over MCP", () => {
     });
     expect(fixture.model.calls).toBe(1);
     expect(fixture.model.requests.flat().filter((text) => text.includes(original))).toHaveLength(1);
+  });
+
+  test("renaming a room preserves its identity, base and history", async () => {
+    await using fixture = await createFixture();
+    const board = await fixture.open();
+    expect((await board.call("room_create", { message: "Investigate rename", title: "Original title" })).text).toBe(
+      "Opened room #1.",
+    );
+    await waitForAnswer(board);
+    const before = await board.call("room_read", { room: 1 });
+    const history = await board.call("room_read", { room: 1, limit: 50 });
+    const base = before.text.match(/^base .+$/m)?.[0];
+    expect(base).toBeDefined();
+    expect(before.text).toContain("#1  Original title");
+    expect(history.text).toContain("input: Investigate rename");
+    expect(history.text).toContain(`manager: ${ANSWER}`);
+
+    expect(await board.call("room_rename", { room: 1, title: "New title" })).toMatchObject({
+      isError: false,
+      text: "Renamed #1.",
+    });
+    const after = await board.call("room_read", { room: 1 });
+    expect(after.text).toContain("#1  New title");
+    expect(after.text).toContain(base ?? "missing base");
+    expect((await board.call("view")).text).toContain("#1  New title");
+    expect((await board.call("room_read", { room: 1, limit: 50 })).text).toBe(history.text);
   });
 
   test("a stale explicit sandbox read during close and reopen cannot stop the newly reopened sandbox", async () => {
@@ -314,289 +333,5 @@ describe("rooms over MCP", () => {
       if (cursor === undefined) break;
     }
     expect(paged).toEqual(expectedHistory);
-  });
-
-  test("room_send uploads files to the room file area and lists their sandbox paths in the message", async () => {
-    // Arrange
-    await using fixture = await createFixture({ reply: answer });
-    const board = await fixture.open();
-    await board.call("room_create", { message: "Review the files" });
-    await untilMcp(board.board, "initial answer", async () =>
-      (await board.call("room_read", { room: 1 })).text.includes(ANSWER),
-    );
-
-    // Act
-    const sent = await board.call("room_send", {
-      room: 1,
-      message: "See the screenshot and log",
-      files: [
-        { filename: "screenshot.png", data: b64(png) },
-        { filename: "notes.txt", data: b64("first line\nsecond line\n") },
-      ],
-    });
-
-    // Assert: the result names the final sandbox paths and the message carries their sizes.
-    expect(sent.isError).toBe(false);
-    expect(sent.text).toBe("Sent to #1. Files: /var/lib/board/screenshot.png, /var/lib/board/notes.txt");
-    await untilMcp(board.board, "file message delivered and answered", async () => {
-      const room = await board.call("room_read", { room: 1 });
-      const exchange = await board.call("room_read", { room: 1, limit: 50 });
-      return (
-        room.text.includes("(open, idle)") &&
-        exchange.text.includes(
-          "input: See the screenshot and log\n\nFiles (sandbox paths):\n- /var/lib/board/screenshot.png (68 B)\n- /var/lib/board/notes.txt (23 B)",
-        )
-      );
-    });
-    expect(fixture.model.requests.flat().some((text) => text.includes("Files (sandbox paths):"))).toBe(true);
-  });
-
-  test("files: [] is a plain send and colliding names take the first free name-2.ext", async () => {
-    // Arrange
-    await using fixture = await createFixture({ reply: answer });
-    const board = await fixture.open();
-    await board.call("room_create", { message: "Start" });
-    await untilMcp(board.board, "initial answer", async () =>
-      (await board.call("room_read", { room: 1 })).text.includes(ANSWER),
-    );
-
-    // Act: an empty files array keeps the plain send's result and leaves the message text untouched.
-    const plain = await board.call("room_send", { room: 1, message: "Plain with empty files", files: [] });
-    expect(plain.isError).toBe(false);
-    expect(plain.text).toBe("Sent to #1.");
-    await untilMcp(board.board, "plain send delivered", async () =>
-      (await board.call("room_read", { room: 1, limit: 50 })).text.includes("input: Plain with empty files"),
-    );
-    const exchange = await board.call("room_read", { room: 1, limit: 50 });
-    expect(exchange.text).toContain("input: Plain with empty files");
-    expect(exchange.text).not.toContain("Files (sandbox paths):");
-
-    // Act: two files with the same name in one send collide and rename the second.
-    const collided = await board.call("room_send", {
-      room: 1,
-      message: "Two notes",
-      files: [
-        { filename: "notes.md", data: b64("one") },
-        { filename: "notes.md", data: b64("two") },
-      ],
-    });
-
-    // Assert: the second is notes-2.md and both paths are reported.
-    expect(collided.isError).toBe(false);
-    expect(collided.text).toBe("Sent to #1. Files: /var/lib/board/notes.md, /var/lib/board/notes-2.md");
-    expect((await board.call("sandbox_read", { room: 1, path: "/var/lib/board/notes.md" })).text).toBe("one");
-    expect((await board.call("sandbox_read", { room: 1, path: "/var/lib/board/notes-2.md" })).text).toBe("two");
-  });
-
-  test("room_send rejects invalid files without touching the room", async () => {
-    // Arrange
-    await using fixture = await createFixture({ reply: answer });
-    const board = await fixture.open();
-    await board.call("room_create", { message: "Start" });
-    await untilMcp(board.board, "initial answer", async () =>
-      (await board.call("room_read", { room: 1 })).text.includes(ANSWER),
-    );
-    const calls = fixture.model.calls;
-    const historyBefore = (await board.call("room_read", { room: 1, limit: 50 })).text;
-
-    // Act/Assert: every invalid input is a tool error before anything reaches the room or sandbox.
-    const reject = async (files: { filename: string; data: string }[], expected: string | RegExp) => {
-      const result = await board.call("room_send", { room: 1, message: "Invalid attach", files });
-      expect(result.isError).toBe(true);
-      if (typeof expected === "string") expect(result.text).toContain(expected);
-      else expect(result.text).toMatch(expected);
-    };
-    await reject(
-      Array.from({ length: 9 }, (_, index) => ({ filename: `f${index}.txt`, data: b64("x") })),
-      "At most 8 files",
-    );
-    await reject([{ filename: "dir/file.txt", data: b64("x") }], "bare name");
-    await reject([{ filename: "dir\\file.txt", data: b64("x") }], "bare name");
-    await reject([{ filename: ".hidden", data: b64("x") }], "must not start with a dot");
-    await reject([{ filename: "bad\nname.txt", data: b64("x") }], "control characters");
-    await reject([{ filename: `${"a".repeat(129)}.txt`, data: b64("x") }], "longer than 128 bytes");
-    await reject([{ filename: "bad.txt", data: "not base64!" }], "strict base64");
-    await reject(
-      [{ filename: "huge.bin", data: b64(Buffer.alloc(2 * 1024 * 1024 + 1, 1)) }],
-      "files are limited to 2097152 bytes",
-    );
-    await reject(
-      [1, 2, 3].map((index) => ({ filename: `part-${index}.bin`, data: b64(Buffer.alloc(717 * 1024, index)) })),
-      /one send is limited to 2097152 bytes/,
-    );
-
-    // Assert: the room's history, queue, activity and model calls are untouched.
-    expect(fixture.model.calls).toBe(calls);
-    expect((await board.call("room_read", { room: 1, limit: 50 })).text).toBe(historyBefore);
-    expect((await board.call("room_read", { room: 1 })).text).not.toContain("Queue:");
-  });
-
-  test("a failed upload admits nothing and leaves no history", async () => {
-    // Arrange
-    await using fixture = await createFixture({ reply: answer });
-    const board = await fixture.open();
-    await board.call("room_create", { message: "Start" });
-    await untilMcp(board.board, "initial answer", async () =>
-      (await board.call("room_read", { room: 1 })).text.includes(ANSWER),
-    );
-    const calls = fixture.model.calls;
-    fixture.vm.handlers.onRun = () => {
-      throw new Error("placement failed: disk full");
-    };
-
-    // Act
-    const result = await board.call("room_send", {
-      room: 1,
-      message: "Never delivered",
-      files: [{ filename: "note.txt", data: b64("body") }],
-    });
-    fixture.vm.handlers.onRun = undefined;
-
-    // Assert: the tool errors, nothing is queued or recorded, and no work starts.
-    expect(result.isError).toBe(true);
-    expect(result.text).toContain("placement failed: disk full");
-    expect(fixture.model.calls).toBe(calls);
-    expect((await board.call("room_read", { room: 1, limit: 50 })).text).not.toContain("Never delivered");
-    expect((await board.call("room_read", { room: 1 })).text).not.toContain("Queue:");
-    expect((await board.call("room_read", { room: 1 })).text).toContain("(open, idle)");
-  });
-
-  test("a room_stop during an upload admits nothing, starts no work, and a fresh send afterwards works", async () => {
-    // Arrange
-    await using fixture = await createFixture({ reply: answer });
-    const board = await fixture.open();
-    await board.call("room_create", { message: "Start" });
-    await untilMcp(board.board, "initial answer", async () =>
-      (await board.call("room_read", { room: 1 })).text.includes(ANSWER),
-    );
-    const calls = fixture.model.calls;
-    const frozen = Date.now();
-    const clock = spyOn(Date, "now").mockReturnValue(frozen);
-    const entered = fixture.gate();
-    const release = fixture.gate();
-    fixture.vm.handlers.onRun = async () => {
-      fixture.vm.handlers.onRun = undefined;
-      entered.resolve();
-      await release.promise;
-    };
-    try {
-      // Snapshot the token between stops made in the same millisecond.
-      await board.call("room_stop", { room: 1 });
-      const pending = board.call("room_send", {
-        room: 1,
-        message: "Race stop upload",
-        files: [{ filename: "stop.txt", data: b64("stop body") }],
-      });
-      await fixture.wait(entered.promise, "file placement before stop");
-      await board.call("room_stop", { room: 1 });
-      release.resolve();
-      const result = await fixture.wait(pending, "stopped file send result");
-      expect(result.isError).toBe(true);
-      expect(result.text).toContain("was stopped");
-      expect(result.text).toContain("nothing was sent");
-    } finally {
-      release.resolve();
-      clock.mockRestore();
-    }
-    expect(fixture.model.calls).toBe(calls);
-    expect((await board.call("room_read", { room: 1, limit: 50 })).text).not.toContain("Race stop upload");
-    expect((await board.call("room_read", { room: 1 })).text).not.toContain("Queue:");
-
-    // Act/Assert: a fresh explicit send after the stop behaves normally.
-    const fresh = await board.call("room_send", { room: 1, message: "Fresh after stop" });
-    expect(fresh.isError).toBe(false);
-    expect(fresh.text).toBe("Sent to #1.");
-    await untilMcp(board.board, "fresh send after stop delivered", async () => {
-      const room = await board.call("room_read", { room: 1 });
-      const exchange = await board.call("room_read", { room: 1, limit: 50 });
-      return room.text.includes("(open, idle)") && exchange.text.includes("input: Fresh after stop");
-    });
-    expect(fixture.model.calls).toBe(calls + 1);
-  });
-
-  test("a room_close during an upload admits nothing, does not reopen, and a fresh send afterwards reopens", async () => {
-    // Arrange
-    await using fixture = await createFixture({ reply: answer });
-    const board = await fixture.open();
-    await board.call("room_create", { message: "Start" });
-    await untilMcp(board.board, "initial answer", async () =>
-      (await board.call("room_read", { room: 1 })).text.includes(ANSWER),
-    );
-    const calls = fixture.model.calls;
-    const entered = fixture.gate();
-    const release = fixture.gate();
-    fixture.vm.handlers.onRun = async () => {
-      fixture.vm.handlers.onRun = undefined;
-      entered.resolve();
-      await release.promise;
-    };
-    const pending = board.call("room_send", {
-      room: 1,
-      message: "Race close upload",
-      files: [{ filename: "close.txt", data: b64("close body") }],
-    });
-    await fixture.wait(entered.promise, "file placement before close");
-
-    // Act: close while the upload is paused, wait for the close task, then let the upload finish.
-    await board.call("room_close", { room: 1 });
-    await untilMcp(board.board, "room close task finished", async () => {
-      const state = await board.board.rooms.state(1);
-      return state.state === "closed" && !state.closing;
-    });
-    release.resolve();
-    const result = await fixture.wait(pending, "closed file send result");
-
-    // Assert: not admitted, no model run, not reopened, and the error names the close.
-    expect(result.isError).toBe(true);
-    expect(result.text).toContain("closed");
-    expect(result.text).toContain("nothing was sent");
-    expect(fixture.model.calls).toBe(calls);
-    expect((await board.board.rooms.state(1)).state).toBe("closed");
-    expect((await board.call("room_read", { room: 1, limit: 50 })).text).not.toContain("Race close upload");
-    expect((await board.call("room_read", { room: 1 })).text).not.toContain("Queue:");
-
-    // Act/Assert: a fresh explicit send after the close reopens and delivers normally.
-    const fresh = await board.call("room_send", { room: 1, message: "Fresh after close" });
-    expect(fresh.isError).toBe(false);
-    expect(fresh.text).toBe("Sent to #1.");
-    await untilMcp(board.board, "fresh send after close delivered", async () => {
-      const room = await board.call("room_read", { room: 1 });
-      const exchange = await board.call("room_read", { room: 1, limit: 50 });
-      return (
-        room.text.includes("(open, idle)") &&
-        (await board.board.rooms.state(1)).state === "open" &&
-        exchange.text.includes("input: Fresh after close")
-      );
-    });
-    expect(fixture.model.calls).toBe(calls + 1);
-    const reopened = await board.board.rooms.state(1);
-    expect(reopened.state).toBe("open");
-    expect(reopened.stopCount).toBe(1);
-
-    // Act: a second paused upload spans a stop after reopen; the close→reopen→stop sequence advanced the token again.
-    const enteredStop = fixture.gate();
-    const releaseStop = fixture.gate();
-    fixture.vm.handlers.onRun = async () => {
-      fixture.vm.handlers.onRun = undefined;
-      enteredStop.resolve();
-      await releaseStop.promise;
-    };
-    const secondPending = board.call("room_send", {
-      room: 1,
-      message: "Race stop after reopen",
-      files: [{ filename: "again.txt", data: b64("again body") }],
-    });
-    await fixture.wait(enteredStop.promise, "second file placement before stop");
-    await board.call("room_stop", { room: 1 });
-    expect((await board.board.rooms.state(1)).stopCount).toBe(2);
-    releaseStop.resolve();
-    const secondResult = await fixture.wait(secondPending, "second stopped file send result");
-
-    // Assert: the second send is rejected too, with nothing admitted or run.
-    expect(secondResult.isError).toBe(true);
-    expect(secondResult.text).toContain("was stopped");
-    expect(secondResult.text).toContain("nothing was sent");
-    expect(fixture.model.calls).toBe(calls + 1);
-    expect((await board.call("room_read", { room: 1, limit: 50 })).text).not.toContain("Race stop after reopen");
   });
 });

@@ -1,31 +1,77 @@
-import type { McpServer } from "@modelcontextprotocol/server";
+import type { CallToolResult } from "@modelcontextprotocol/server";
 import * as z from "zod";
-import { sandboxDiff } from "./format.ts";
-import type { Answer } from "./server.ts";
+import type { Board } from "../board/board.ts";
+import type { Diff } from "../shared/sandbox.ts";
+import type { Register } from "./server.ts";
+
+/** The room's changes now against its pinned base. */
+function diffSummary(room: number, base: string, diff: Diff): string {
+  const header = `#${room} · base ${base.slice(0, 7)}`;
+  if (!diff.files.length) return `${header}\nNo changes.`;
+  const paths = diff.files.map((file) =>
+    file.path.trim() !== file.path || file.path.includes('"') || [...file.path].some((char) => char.charCodeAt(0) < 32)
+      ? JSON.stringify(file.path)
+      : file.path,
+  );
+  const width = paths.reduce((max, path) => Math.max(max, path.length), 0);
+  const lines = diff.files.map(
+    (file, i) => `  ${file.status} ${(paths[i] ?? "").padEnd(width)}    +${file.added} −${file.removed}`,
+  );
+  return `${header}\nChanges  +${diff.added} −${diff.removed}\n${lines.join("\n")}`;
+}
 
 const room = z.number().int().positive().describe("The room's number: 3 for #3.");
 
-export function sandboxTools(server: McpServer, answer: Answer) {
-  server.registerTool(
+type Rooms = Board["rooms"];
+
+export async function sandboxDiff(
+  { rooms }: { rooms: Pick<Rooms, "diff"> },
+  { room: id, path }: { room: number; path?: string },
+) {
+  const result = await rooms.diff(id, path);
+  if (path === undefined) return diffSummary(id, result.base, result.diff);
+  if (!result.diff.files.some((file) => file.path === path))
+    return `Path ${JSON.stringify(path)} is not in #${id}'s changes.`;
+  if (!result.file) throw new Error(`The patch for ${JSON.stringify(path)} is unavailable.`);
+  return result.file.patch;
+}
+
+export async function sandboxRead(
+  { rooms }: { rooms: Pick<Rooms, "readFile"> },
+  { room: id, path }: { room: number; path: string },
+): Promise<string | CallToolResult> {
+  const read = await rooms.readFile(id, path);
+  if (read.kind === "image") return { content: [{ type: "image", data: read.data, mimeType: read.mimeType }] };
+  return read.text;
+}
+
+export async function sandboxImport(
+  { rooms }: { rooms: Pick<Rooms, "pull"> },
+  { room: id, branch }: { room: number; branch: string },
+) {
+  await rooms.pull(id, branch);
+  return `Importing ${branch} into #${id}. Its manager will say how it went.`;
+}
+
+export async function sandboxExport(
+  { rooms }: { rooms: Pick<Rooms, "push"> },
+  { room: id, branch }: { room: number; branch?: string },
+) {
+  await rooms.push(id, branch);
+  return `Exporting #${id}'s work${branch ? ` to ${branch}` : ""}. Its manager will say how it went.`;
+}
+
+export function sandboxTools(register: Register) {
+  register(
     "sandbox_diff",
     {
       description:
         "Read the room's changes now against its base, or one file's full patch. Asks the VM directly and starts it if idle.",
       inputSchema: z.object({ room, path: z.string().optional() }),
     },
-    ({ room: id, path }) =>
-      answer(async ({ rooms }) => {
-        const result = await rooms.diff(id, path);
-        if (path !== undefined) {
-          if (!result.diff.files.some((file) => file.path === path))
-            return `Path ${JSON.stringify(path)} is not in #${id}'s changes.`;
-          if (!result.file) throw new Error(`The patch for ${JSON.stringify(path)} is unavailable.`);
-          return result.file.patch;
-        }
-        return sandboxDiff(id, result.base, result.diff);
-      }),
+    sandboxDiff,
   );
-  server.registerTool(
+  register(
     "sandbox_read",
     {
       description:
@@ -35,37 +81,24 @@ export function sandboxTools(server: McpServer, answer: Answer) {
         path: z.string().min(1).describe("An absolute sandbox path under /work/ or /var/lib/board/."),
       }),
     },
-    ({ room: id, path }) =>
-      answer(async ({ rooms }) => {
-        const read = await rooms.readFile(id, path);
-        if (read.kind === "image") return { content: [{ type: "image", data: read.data, mimeType: read.mimeType }] };
-        return read.text;
-      }),
+    sandboxRead,
   );
-  server.registerTool(
+  register(
     "sandbox_import",
     {
       description:
         "Import a local repository branch into a room by merging it in the sandbox. The room's manager is told how it went.",
       inputSchema: z.object({ room, branch: z.string().min(1) }),
     },
-    ({ room: id, branch }) =>
-      answer(async ({ rooms }) => {
-        await rooms.pull(id, branch);
-        return `Importing ${branch} into #${id}. Its manager will say how it went.`;
-      }),
+    sandboxImport,
   );
-  server.registerTool(
+  register(
     "sandbox_export",
     {
       description:
         "Export a room's work to a local repository branch, its own board/<board>/room-<n> by default. Git refuses anything but a fast-forward. The room's manager is told how it went.",
       inputSchema: z.object({ room, branch: z.string().min(1).optional() }),
     },
-    ({ room: id, branch }) =>
-      answer(async ({ rooms }) => {
-        await rooms.push(id, branch);
-        return `Exporting #${id}'s work${branch ? ` to ${branch}` : ""}. Its manager will say how it went.`;
-      }),
+    sandboxExport,
   );
 }

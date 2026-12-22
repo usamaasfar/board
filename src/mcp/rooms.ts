@@ -1,10 +1,23 @@
-import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
 import type { Board } from "../board/board.ts";
 import type { Said } from "../board/rooms/history.ts";
 import { hasControl, MAX_SEND_BYTES, MAX_SEND_FILES } from "../board/sandbox/files.ts";
-import { roomLine } from "./format.ts";
-import type { Answer } from "./server.ts";
+import type { Register } from "./server.ts";
+
+type Room = Awaited<ReturnType<Board["rooms"]["list"]>>[number];
+
+/** `#3  Cold start  (open, idle)  sandbox idle`, or the sandbox's failure with its error. */
+const roomLine = ({ id, title, state, activity, sandbox, sandboxError }: Room) => {
+  const status = state === "open" ? `open, ${activity}` : state;
+  const failure = sandboxError?.replace(/\s+/g, " ").trim();
+  const note = sandbox === "failed" ? `  sandbox failed${failure ? `: ${failure}` : ""}` : `  sandbox ${sandbox}`;
+  return `#${id}  ${title}  (${status})${note}`;
+};
+
+export const roomLines = (rooms: Room[]) =>
+  rooms
+    .map((room) => roomLine(room) + room.workers.map((worker) => `\n    ${worker.id}  ${worker.activity}`).join(""))
+    .join("\n") || "No rooms.";
 
 const room = z.number().int().positive().describe("The room's number: 3 for #3.");
 
@@ -62,21 +75,86 @@ function queueBlock({ queued, wait }: RoomQueue): string {
   ].join("\n");
 }
 
-export function roomTools(server: McpServer, answer: Answer) {
-  server.registerTool(
+export async function roomCreate(
+  { rooms }: { rooms: Pick<Board["rooms"], "create"> },
+  { message, title }: { message: string; title?: string },
+) {
+  const named = title ?? (message.split("\n")[0] ?? message).slice(0, 80);
+  return `Opened room #${(await rooms.create({ title: named, brief: message })).id}.`;
+}
+
+export async function roomRead(
+  { rooms }: { rooms: Pick<Board["rooms"], "read" | "history" | "queue"> },
+  { room: id, worker, limit, page }: { room: number; worker?: string; limit?: number; page?: string },
+) {
+  if (worker !== undefined || limit !== undefined || page !== undefined) {
+    const { messages, next } = await rooms.history(id, { worker, limit, page });
+    const messagesText = messages.map(transcript).join("\n\n") || "Nothing yet.";
+    const exchange = `${messagesText}${next ? `\n\nEarlier: page ${next}` : ""}`;
+    if (page !== undefined) return exchange;
+    const queue = queueBlock(await rooms.queue(id, { worker }));
+    return queue ? `${queue}\n\n${exchange}` : exchange;
+  }
+  const { base, latestAnswer, ...room } = await rooms.read(id);
+  const startingPoint = base
+    ? `${base.commit.slice(0, 7)} (${base.branch})`
+    : "unknown (created before bases were recorded)";
+  const queue = queueBlock(await rooms.queue(id));
+  const baseLine = `${roomLine(room)}\nbase ${startingPoint}`;
+  return `${baseLine}${queue ? `\n${queue}` : ""}\n\n${latestAnswer ?? "No answer yet."}`;
+}
+
+export async function roomSend(
+  { rooms }: { rooms: Pick<Board["rooms"], "send"> },
+  {
+    room: id,
+    message,
+    followUp,
+    files,
+  }: { room: number; message: string; followUp?: boolean; files?: { filename: string; data: string }[] },
+) {
+  if (!files?.length) {
+    await rooms.send(id, message, { followUp });
+    return `Sent to #${id}.`;
+  }
+  const placed = await rooms.send(id, message, { followUp, files: decodeFiles(files) });
+  return `Sent to #${id}. Files: ${placed.join(", ")}`;
+}
+
+export async function roomRename(
+  { rooms }: { rooms: Pick<Board["rooms"], "rename"> },
+  { room: id, title }: { room: number; title: string },
+) {
+  await rooms.rename(id, title);
+  return `Renamed #${id}.`;
+}
+
+export async function roomStop({ rooms }: { rooms: Pick<Board["rooms"], "stop"> }, { room: id }: { room: number }) {
+  await rooms.stop(id);
+  return `Stopped #${id}.`;
+}
+
+export async function roomClose({ rooms }: { rooms: Pick<Board["rooms"], "close"> }, { room: id }: { room: number }) {
+  await rooms.close(id);
+  return `Closed #${id}.`;
+}
+
+export async function roomReopen({ rooms }: { rooms: Pick<Board["rooms"], "reopen"> }, { room: id }: { room: number }) {
+  await rooms.reopen(id);
+  return `Reopened #${id}.`;
+}
+
+export function roomTools(register: Register) {
+  register(
     "room_create",
     {
       description:
         "Open a room at the current commit of the local default branch and brief its manager. The room brings its sandbox up before its manager starts. Use sandbox_import to bring in another branch. The title defaults to the message's first line.",
       inputSchema: z.object({ message: z.string().min(1), title: z.string().min(1).max(80).optional() }),
     },
-    ({ message, title }) =>
-      answer(async ({ rooms }) => {
-        const named = title ?? (message.split("\n")[0] ?? message).slice(0, 80);
-        return `Opened room #${(await rooms.create({ title: named, brief: message })).id}.`;
-      }),
+    roomCreate,
   );
-  server.registerTool(
+  register(
     "room_read",
     {
       description:
@@ -88,24 +166,7 @@ export function roomTools(server: McpServer, answer: Answer) {
         page: z.string().optional().describe("The page a previous room_read named."),
       }),
     },
-    ({ room: id, worker, limit, page }) =>
-      answer(async ({ rooms }) => {
-        if (worker !== undefined || limit !== undefined || page !== undefined) {
-          const { messages, next } = await rooms.history(id, { worker, limit, page });
-          const messagesText = messages.map(transcript).join("\n\n") || "Nothing yet.";
-          const exchange = `${messagesText}${next ? `\n\nEarlier: page ${next}` : ""}`;
-          if (page !== undefined) return exchange;
-          const queue = queueBlock(await rooms.queue(id, { worker }));
-          return queue ? `${queue}\n\n${exchange}` : exchange;
-        }
-        const { base, latestAnswer, ...room } = await rooms.read(id);
-        const startingPoint = base
-          ? `${base.commit.slice(0, 7)} (${base.branch})`
-          : "unknown (created before bases were recorded)";
-        const queue = queueBlock(await rooms.queue(id));
-        const baseLine = `${roomLine(room)}\nbase ${startingPoint}`;
-        return `${baseLine}${queue ? `\n${queue}` : ""}\n\n${latestAnswer ?? "No answer yet."}`;
-      }),
+    roomRead,
   );
   /*
    * The MCP HTTP handler caps the whole JSON body at 4 MiB, and base64 inflates bytes by about 4/3; the message,
@@ -113,7 +174,7 @@ export function roomTools(server: McpServer, answer: Answer) {
    * transport limit, which the tool does not change. Measured figures are in docs/mcp.md: 3,000,000 decoded bytes
    * passed; exactly 3 MiB decoded got HTTP 413 before room_send ran.
    */
-  server.registerTool(
+  register(
     "room_send",
     {
       description:
@@ -137,60 +198,36 @@ export function roomTools(server: McpServer, answer: Answer) {
           ),
       }),
     },
-    ({ room: id, message, followUp, files }) =>
-      answer(async ({ rooms }) => {
-        if (!files?.length) {
-          await rooms.send(id, message, { followUp });
-          return `Sent to #${id}.`;
-        }
-        const placed = await rooms.send(id, message, { followUp, files: decodeFiles(files) });
-        return `Sent to #${id}. Files: ${placed.join(", ")}`;
-      }),
+    roomSend,
   );
-  server.registerTool(
+  register(
     "room_rename",
     {
       description: "Change a room's title. Its identity, history and branch stay.",
       inputSchema: z.object({ room, title: z.string().min(1).max(80) }),
     },
-    ({ room: id, title }) =>
-      answer(async ({ rooms }) => {
-        await rooms.rename(id, title);
-        return `Renamed #${id}.`;
-      }),
+    roomRename,
   );
-  server.registerTool(
+  register(
     "room_stop",
     {
       description: "Stop a room's work: its manager's run and all its workers. The room stays open.",
       inputSchema: z.object({ room }),
     },
-    ({ room: id }) =>
-      answer(async ({ rooms }) => {
-        await rooms.stop(id);
-        return `Stopped #${id}.`;
-      }),
+    roomStop,
   );
-  server.registerTool(
+  register(
     "room_close",
     {
       description:
         "Close a room: stop its work and its VM. It stays readable. Sending to it, or room_reopen, brings it back.",
       inputSchema: z.object({ room }),
     },
-    ({ room: id }) =>
-      answer(async ({ rooms }) => {
-        await rooms.close(id);
-        return `Closed #${id}.`;
-      }),
+    roomClose,
   );
-  server.registerTool(
+  register(
     "room_reopen",
     { description: "Reopen a closed room without sending anything.", inputSchema: z.object({ room }) },
-    ({ room: id }) =>
-      answer(async ({ rooms }) => {
-        await rooms.reopen(id);
-        return `Reopened #${id}.`;
-      }),
+    roomReopen,
   );
 }
