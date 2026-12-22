@@ -136,7 +136,7 @@ function formatWait(room: RoomWait): string {
   }
 }
 
-async function roomWait(
+export async function roomWait(
   { rooms }: { rooms: Pick<Board["rooms"], "wait"> },
   { rooms: ids, timeout }: { rooms: number[]; timeout: number },
   signal: AbortSignal,

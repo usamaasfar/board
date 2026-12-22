@@ -317,26 +317,22 @@ describe("workers over MCP", () => {
     const MANAGER_FINAL = "Manager final answer after the worker report.";
     const workerEntered = Promise.withResolvers<void>();
     const releaseWorker = Promise.withResolvers<void>();
-    let workerCalls = 0;
     let createdWorker = false;
     await using fixture = await createFixture({
       config: workerConfig,
       reply: async (context, options) => {
         if (isWorker(context)) {
-          workerCalls++;
-          if (workerCalls === 1) {
-            workerEntered.resolve();
-            await new Promise<void>((resolve, reject) => {
-              const signal = options?.signal;
-              const abort = () => reject(new Error("aborted"));
-              if (signal?.aborted) return abort();
-              signal?.addEventListener("abort", abort, { once: true });
-              releaseWorker.promise.then(() => {
-                signal?.removeEventListener("abort", abort);
-                resolve();
-              }, reject);
-            });
-          }
+          workerEntered.resolve();
+          await new Promise<void>((resolve, reject) => {
+            const signal = options?.signal;
+            const abort = () => reject(new Error("aborted"));
+            if (signal?.aborted) return abort();
+            signal?.addEventListener("abort", abort, { once: true });
+            releaseWorker.promise.then(() => {
+              signal?.removeEventListener("abort", abort);
+              resolve();
+            }, reject);
+          });
           return fauxAssistantMessage(WORKER_ANSWER);
         }
         const users = context.messages.flatMap((message) =>
@@ -360,12 +356,12 @@ describe("workers over MCP", () => {
       (await board.call("room_read", { room: 1 })).text.includes(MANAGER_INTERIM),
     );
 
-    const waiting = board.call("room_wait", { rooms: [1], timeout: 4 });
-    await Bun.sleep(25);
+    const waiting = board.call("room_wait", { rooms: [1], timeout: 900 });
+    expect((await board.call("room_wait", { rooms: [1], timeout: 0.05 })).text).toBe(
+      "#1  Delegate the wait  pending: working",
+    );
     releaseWorker.resolve();
-    const result = await fixture.wait(waiting, "room_wait after worker report");
+    const result = await waiting;
     expect(result.text).toBe(`#1  Delegate the wait  settled: answer\n${MANAGER_FINAL}`);
-    expect(result.text).not.toContain(WORKER_ANSWER);
-    expect(result.text).not.toContain(MANAGER_INTERIM);
   });
 });
