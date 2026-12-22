@@ -1,0 +1,31 @@
+[fmt]
+printWidth = 120
+
+[fmt.sortImports]
+newlinesBetween = false
+partitionByNewline = true
+
+[lint.rules]
+eqeqeq = ["error", "smart"]
+"no-dupe-keys" = "error"
+"no-eval" = "error"
+"no-script-url" = "error"
+"no-constructor-return" = "error"
+"no-empty-character-class" = "error"
+"no-self-assign" = "error"
+"no-case-declarations" = "error"
+"require-yield" = "error"
+"no-label-var" = "error"
+"no-self-compare" = "error"
+"unicorn/no-thenable" = "error"
+"array-callback-return" = "error"
+# Catch same-scope early references without rejecting later bindings in closures.
+"@typescript-eslint/no-use-before-define" = [
+  "error",
+  { functions = false, classes = false, variables = false, allowNamedExports = true, enums = false, typedefs = false, ignoreTypeReferences = true },
+]
+"@typescript-eslint/no-non-null-assertion" = "warn"
+"@typescript-eslint/consistent-type-imports" = "warn"
+"@typescript-eslint/consistent-type-exports" = "warn"
+"unicorn/prefer-node-protocol" = "warn"
+"prefer-template" = "warn"

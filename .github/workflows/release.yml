@@ -19,11 +19,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
       - run: bun install --frozen-lockfile
       - name: Version from the tag
         run: bun pm pkg set version="${GITHUB_REF_NAME#v}"
       - run: bun run format:check
+      - run: bun run lint
       - run: bun run typecheck
       - run: bun run knip
       - run: bun test
