@@ -1053,7 +1053,13 @@ export class App implements Component {
   /** Keeps focus on a pane the restored place actually has. */
   private constrainFocus(): void {
     const section = this.current();
-    if (!section || this.focus === "sidebar") return;
+    if (!section) return;
+    if (this.files?.changes !== undefined) {
+      // Reconcile a restored selection with the snapshot, or keep its focus until one arrives.
+      this.syncChangesState();
+      return;
+    }
+    if (this.focus === "sidebar") return;
     if (this.focus === "files" && !this.files) this.focus = section.kind === "room" ? "detail" : "list";
     else if (this.focus === "workers" && !this.roomWorkers().length)
       this.focus = section.kind === "room" ? "detail" : "list";
@@ -1730,7 +1736,8 @@ export class App implements Component {
     while (this.inside.length && !this.pageNodes().length) this.item = this.inside.pop()?.item ?? 0;
     this.item = clamp(this.item, this.items().length);
     this.worker = clamp(this.worker, this.roomWorkers().length);
-    if (!this.hasDetail() && this.focus !== "sidebar") this.focus = "list";
+    // Changes gets its panes from the scoped snapshot and patch, not the main detail subscription.
+    if (this.files?.changes === undefined && !this.hasDetail() && this.focus !== "sidebar") this.focus = "list";
     this.followSelected();
     this.syncObservation();
     this.tui.requestRender();
