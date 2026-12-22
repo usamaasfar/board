@@ -31,12 +31,10 @@ describe("room_wait", () => {
     const ids = [46, 47];
     const signal = new AbortController().signal;
     const answer = "[decision]\nKeep the API unchanged.\n";
-    const wait = mock(
-      async (..._args: Parameters<Rooms["wait"]>): ReturnType<Rooms["wait"]> => [
-        { id: 46, title: "Done", status: "settled", outcome: "answer", answer },
-        { id: 47, title: "Next", status: "pending", pending: "startup" },
-      ],
-    );
+    const wait = mock(async (..._args: Parameters<Rooms["wait"]>): ReturnType<Rooms["wait"]> => [
+      { id: 46, title: "Done", status: "settled", outcome: "answer", answer },
+      { id: 47, title: "Next", status: "pending", pending: "startup" },
+    ]);
     expect(await roomWait({ rooms: { wait } }, { rooms: ids, timeout: 900 }, signal)).toBe(
       `#46  Done  settled: answer\n${answer}\n\n#47  Next  pending: waiting for sandbox startup`,
     );
