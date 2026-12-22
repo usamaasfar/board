@@ -56,7 +56,6 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
       pages.list().map(({ path }) => path),
     );
   for (const warning of warnings()) console.warn(warning);
-  let harness: Harness;
   const makeExtensions = (manager: Worker, roles: readonly Worker[]) =>
     createExtensions(
       manager,
@@ -102,7 +101,7 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
     registry.install(extension);
   }
 
-  harness = stack.adopt(
+  const harness: Harness = stack.adopt(
     await openHarness(paths.durable, {
       models,
       registry,

@@ -592,8 +592,7 @@ export class Sandboxes {
     this.idle.delete(room);
     const previous = this.stopping.get(room) ?? Promise.resolve();
     const current = previous.catch(() => {}).then(() => this.stopRoom(room));
-    let done: Promise<void>;
-    done = current.finally(() => {
+    const done = current.finally(() => {
       if (this.stopping.get(room) === done) this.stopping.delete(room);
     });
     this.stopping.set(room, done);
@@ -822,8 +821,7 @@ export class Sandboxes {
   private observe(room: number): RoomObservation {
     const existing = this.watches.get(room);
     if (existing) return existing;
-    let observation: RoomObservation;
-    observation = new RoomObservation(`watch-${++this.observationCounter}`, {
+    const observation = new RoomObservation(`watch-${++this.observationCounter}`, {
       read: (signal) => this.changes(room, undefined, signal),
       watch: (onChange, signal) => this.openRoomWatch(room, onChange, signal),
       dispose: () => {

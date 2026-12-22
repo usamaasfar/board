@@ -180,7 +180,6 @@ function createFixture(columns = 160) {
       return Promise.resolve(existing);
     }
     return new Promise<PendingRequest>((resolve, reject) => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
       function check() {
         const found = requests.find((request) => !taken.has(request) && match(request));
         if (!found) return;
@@ -189,10 +188,10 @@ function createFixture(columns = 160) {
         resolve(found);
       }
       function cleanup() {
-        if (timer !== undefined) clearTimeout(timer);
+        clearTimeout(timer);
         requestWaiters.delete(check);
       }
-      timer = setTimeout(() => {
+      const timer = setTimeout(() => {
         cleanup();
         reject(new Error(`Timed out waiting for ${description}. Requests: ${describeRequests()}`));
       }, WAIT_MS);
@@ -203,17 +202,16 @@ function createFixture(columns = 160) {
   function waitForScreen(description: string, check: (text: string) => boolean): Promise<void> {
     if (check(screen())) return Promise.resolve();
     return new Promise<void>((resolve, reject) => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
       function inspect() {
         if (!check(screen())) return;
         cleanup();
         resolve();
       }
       function cleanup() {
-        if (timer !== undefined) clearTimeout(timer);
+        clearTimeout(timer);
         renderWaiters.delete(inspect);
       }
-      timer = setTimeout(() => {
+      const timer = setTimeout(() => {
         cleanup();
         reject(new Error(`Timed out waiting for ${description}.\n${screen()}`));
       }, WAIT_MS);
