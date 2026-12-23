@@ -10,7 +10,7 @@ The VM stops after five idle minutes and when the room closes. The clone stays.
 
 ## Review the work
 
-Ask your coding agent what changed. MCP `sandbox_diff` and explicit Files reads ask the room’s VM directly, on demand, and work out changes against the starting commit, including committed and fresh uncommitted work. If the VM is idle, the read starts it first and waits until it is ready; no server-side or persistent diff cache exists. Ordinary room reads, the overview, passive MCP reads and sidebar highlighting don’t start the VM.
+Ask your coding agent what changed. MCP `sandbox_diff` and explicit Files reads ask the room’s VM directly, on demand, and compare the room against its merge base with the default branch tip pinned at creation, including feature-branch commits and fresh uncommitted work. Older rooms keep their original comparison. If the VM is idle, the read starts it first and waits until it is ready; no server-side or persistent diff cache exists. Ordinary room reads, the overview, passive MCP reads and sidebar highlighting don’t start the VM.
 
 In the terminal, explicitly opening an open room starts or reuses its VM in the background and watches the room’s changes inside the VM while that room remains selected across its conversation, Files and Changes views (including sidebar focus on that same room and worker-session detail). The watcher is attached before the first fresh diff. Once a snapshot succeeds, the room header shows `● Sandbox · +12 −3 · 2 files` (or `1 file`, or `· no changes` for an empty diff), and the Changes list head shows the same totals with each file’s `+added −removed` on the right. Both consume one live state and revision; coalesced edits update them together. A first visit shows just `● Sandbox` until a snapshot arrives. Returning to a room immediately shows the last successful count kept for that TUI session, rendered exactly like a fresh count—no “last checked”, spinner or fake zero—while a fresh snapshot is taken; a failed stream keeps the last successful count if there is one, otherwise just `● Sandbox`, never `no changes` for unknown state. Only the last summary count is kept per room in memory, not file lists or patches across room switches.
 
@@ -26,7 +26,7 @@ The export is refused if that branch is checked out, or has commits the room doe
 
 ## Bring work in
 
-A room starts from your local default branch. To give it another branch, or catch it up with `main`, ask your coding agent to import the branch into the room. Board merges it in the sandbox.
+Choose the starting branch when you open a room. To bring another branch into an existing room, or catch it up with `main`, ask your coding agent to import the branch. Board merges it in the sandbox without changing the room’s pinned comparison branch.
 
 ## When a room closes
 

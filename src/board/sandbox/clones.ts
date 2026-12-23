@@ -1,5 +1,5 @@
 import type { Template } from "../../config/schema.ts";
-import type { Identity, RoomBase } from "./repository.ts";
+import { type Identity, RAW_ATTRIBUTES, type RoomBase, type RoomSeed } from "./repository.ts";
 import type { Vm } from "./vm.ts";
 
 const SEED = "/tmp/seed.bundle";
@@ -32,6 +32,53 @@ export async function seedClone(
   await setAuthor(vm, name, author);
   if (template.setup) await vm.run(name, `cd /work && ${template.setup}`);
   return output.split("\n").at(-1) ?? "";
+}
+
+/** Imports the private seed without configuring a remote or reading the clone outside the VM. */
+export async function seedRoom(
+  vm: Vm,
+  name: string,
+  bundle: string,
+  branch: string,
+  template: Template,
+  author: Identity,
+  base: RoomBase,
+  seed: RoomSeed,
+): Promise<void> {
+  await vm.upload(name, bundle, SEED);
+  try {
+    await vm.run(
+      name,
+      `set -e
+cd /work
+git init -q --object-format=${base.commit.length === 64 ? "sha256" : "sha1"}
+git fetch --no-tags ${SEED} 'refs/heads/*:refs/board/*'
+${
+  seed.worktree
+    ? `mkdir -p .git/info
+printf '%s\\n' ${quote(RAW_ATTRIBUTES)} > .git/info/attributes`
+    : ""
+}
+git checkout -q -b ${branch} ${quote(base.commit)}
+git cat-file -e ${quote(`${seed.comparison.commit}^{commit}`)}
+${
+  seed.worktree
+    ? `git restore --source=refs/board/snapshot --worktree -- .
+# A file staged despite ignore rules must still show up as uncommitted work.
+git ls-files --others --ignored --exclude-standard -z |
+  git --literal-pathspecs add -N -f --pathspec-from-file=- --pathspec-file-nul
+git update-ref -d refs/board/snapshot
+rm -f .git/info/attributes`
+    : ""
+}
+git update-ref -d refs/board/start
+rm -f .git/FETCH_HEAD`,
+    );
+  } finally {
+    await vm.run(name, `rm -f ${SEED}`).catch(() => {});
+  }
+  await setAuthor(vm, name, author);
+  if (template.setup) await vm.run(name, `cd /work && ${template.setup}`);
 }
 
 /** A value as one shell word. */

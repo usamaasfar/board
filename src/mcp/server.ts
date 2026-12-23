@@ -11,8 +11,8 @@ const INSTRUCTIONS = `Board is this repository's persistent workspace for coding
 with its own manager, who runs a team of workers in the room's sandbox, a clone of the repo on branch board/<board>/room-<n>.
 Talk to the manager with room_send; read its answers with room_read. Rooms keep their history, so a new session can pick
 up any room where the last one left it: start with view. Tasks track commitments across rooms and pages hold shared
-knowledge; only you write them. Move Git work explicitly with sandbox_export and sandbox_import: nothing else writes to your
-repository. Cleanup removes a closed room's sandbox once its last close is more than 7 days old; it cannot reopen after removal.`;
+knowledge; only you write them. room_create can fetch a configured remote branch, but never edits your checkout or local branches.
+Move work between an existing room and the repository with sandbox_export and sandbox_import. Cleanup removes a closed room's sandbox once its last close is more than 7 days old; it cannot reopen after removal.`;
 
 type McpBoard = Pick<Board, "pages" | "tasks" | "rooms" | "overview">;
 

@@ -333,9 +333,10 @@ export function statOutput(output: string, frame: Frame): Map<string, FileStat> 
 }
 
 /** A room's uncommitted and committed work against `base`, and one file's patch when `path` is given. */
-export const changesScript = (base: string, path: string, output: Frame): string => `set -e
+export const changesScript = (base: string, path: string, output: Frame, branchComparison = false): string => `set -e
 cd /work
 set -- ${quote(base)} ${quote(path)} ${quote(output.begin)} ${quote(output.separator)} ${quote(output.end)}
+${branchComparison ? 'base=$(git merge-base "$1" HEAD) || { echo "The room and its pinned default branch have no merge base." >&2; exit 1; }; shift; set -- "$base" "$@"' : ""}
 index=$(mktemp)
 trap 'rm -f "$index"' EXIT
 cp .git/index "$index" 2>/dev/null || true
@@ -363,9 +364,10 @@ export function changesOutput(output: string, frame: Frame): { diff: Diff; patch
 }
 
 /** One changed file's own stat entry and patch against `base`, without scanning the rest of the room's work. */
-export const patchScript = (base: string, path: string, output: Frame): string => `set -e
+export const patchScript = (base: string, path: string, output: Frame, branchComparison = false): string => `set -e
 cd /work
 set -- ${quote(base)} ${quote(path)} ${quote(output.begin)} ${quote(output.separator)} ${quote(output.end)}
+${branchComparison ? 'base=$(git merge-base "$1" HEAD) || { echo "The room and its pinned default branch have no merge base." >&2; exit 1; }; shift; set -- "$base" "$@"' : ""}
 index=$(mktemp)
 trap 'rm -f "$index"' EXIT
 cp .git/index "$index" 2>/dev/null || true
