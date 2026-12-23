@@ -148,7 +148,7 @@ export class Overview {
     const workingNow = sessions.some((session) => session.working);
     const workingSince = workingNow ? this.workingSince.get(room.id) : undefined;
     const costs = sessions.map((session) => session.cost);
-    const physical = this.sandboxes.state(room.id);
+    const physical = this.sandboxes.state(room.id, room.base === null);
     const sandbox = sandboxStatus(room, physical.sandbox);
     const closed = room.state !== "open";
     return {

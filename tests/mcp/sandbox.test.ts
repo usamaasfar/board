@@ -115,11 +115,18 @@ describe("sandboxes over MCP", () => {
       git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
       printf '%s\n' ignored.tmp forced.tmp > .gitignore
       printf 'ahead\n' > ahead.txt
-      git add .gitignore ahead.txt && git commit -qm Ahead
+      mkdir dir ../outside && printf 'outside only\n' > ../outside/old.txt
+      printf 'inside checkout\n' > dir/old.txt
+      printf '*.eol text eol=crlf\n' > .gitattributes
+      printf 'original\n' > raw.eol
+      git add .gitignore .gitattributes ahead.txt raw.eol dir && git commit -qm Ahead
+      git update-index --skip-worktree ahead.txt && rm ahead.txt
+      rm -r dir && ln -s ../outside dir
       printf 'stage-only\n' > staged.txt && git add staged.txt
       printf 'worktree instead of index\n' > README.md && git add README.md
       printf 'final file bytes\n' > README.md
       printf 'new\n' > 'draft [one].txt'
+      printf 'changed LF\n' > raw.eol
       printf 'excluded\n' > ignored.tmp
       printf 'tracked despite ignore\n' > forced.tmp && git add -f forced.tmp
       ln -s ../outside.txt link`);
@@ -139,8 +146,11 @@ describe("sandboxes over MCP", () => {
     expect(shell(clone, "git diff --cached --name-only", clone)).toBe("");
     expect(await readFile(join(clone, "README.md"), "utf8")).toBe("final file bytes\n");
     expect(await readFile(join(clone, "ahead.txt"), "utf8")).toBe("ahead\n");
+    expect(await readFile(join(clone, "raw.eol"), "utf8")).toBe("changed LF\n");
     expect(existsSync(join(clone, "ignored.tmp"))).toBe(false);
     expect(shell(clone, "readlink link", clone)).toBe("../outside.txt");
+    expect(shell(clone, "readlink dir", clone)).toBe("../outside");
+    expect(existsSync(join(clone, "dir", "old.txt"))).toBe(false);
     const diff = await board.call("sandbox_diff", { room: 1 });
     expect(diff.isError).toBe(false);
     for (const path of ["README.md", "staged.txt", "draft [one].txt", "forced.tmp", "link"])
@@ -220,7 +230,7 @@ describe("sandboxes over MCP", () => {
     // Both live refs change before startup can use them. The pinned commit still opens and comparisons do not drift.
     git(`git -C ../remote reset -q --hard main
       git fetch -q origin
-      git reset -q --hard HEAD^`);
+      git reset -q --hard ${feature}`);
     starts.release.resolve();
     await waitForAnswer(board);
     expect(shell(fixture.vm.clone, "git rev-parse HEAD", fixture.vm.clone)).toBe(feature);
@@ -229,7 +239,11 @@ describe("sandboxes over MCP", () => {
     expect(diff.text).toContain("feature.txt");
     expect(diff.text).not.toContain("default-only.txt");
     expect((await board.call("sandbox_diff", { room: 1, path: "feature.txt" })).text).toContain("+feature");
-    git("git -C ../remote switch -q main && git -C ../remote branch -D feature");
+    git("git branch origin/feature");
+    expect((await board.call("room_create", { branch: "origin/feature", message: "Ambiguous" })).text).toContain(
+      "Ambiguous",
+    );
+    git("git branch -D origin/feature && git -C ../remote switch -q main && git -C ../remote branch -D feature");
     expect(git("git rev-parse origin/feature")).toBe(stale);
     for (const unavailable of ["origin/feature", "missing-local"]) {
       expect((await board.call("room_create", { branch: unavailable, message: "Must not open" })).isError).toBe(true);

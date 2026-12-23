@@ -1,5 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { ANSWER, createFixture, type FakeModelReply, untilMcp, waitForAnswer } from "../support/room-board.ts";
@@ -90,6 +90,8 @@ describe("rooms over MCP", () => {
     // Arrange
     await using fixture = await createFixture();
     const original = "Draft the release notes";
+    const draft = join(fixture.repo, "draft.txt");
+    await writeFile(draft, "captured before restart\n");
     const firstStart = fixture.pauseStart();
     const first = await fixture.open();
 
@@ -110,6 +112,7 @@ describe("rooms over MCP", () => {
     await fixture.wait(closing, "Board close after pending start");
     expect(fixture.model.calls).toBe(0);
 
+    await writeFile(draft, "host edit after admission\n");
     // Act: start a new Board on the same durable storage and repository, gated on readiness.
     const secondStart = fixture.pauseStart();
     const second = await fixture.open();
@@ -123,6 +126,7 @@ describe("rooms over MCP", () => {
       const room = await second.call("room_read", { room: 1 });
       return room.text.includes(ANSWER) && room.text.includes("(open, idle)");
     });
+    expect(await readFile(join(fixture.vm.clone, "draft.txt"), "utf8")).toBe("captured before restart\n");
     expect(fixture.model.calls).toBe(1);
     expect(fixture.model.requests.flat().filter((text) => text.includes(original))).toHaveLength(1);
   });

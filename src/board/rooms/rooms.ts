@@ -327,7 +327,7 @@ export function createRooms(
     const working =
       workers.some((worker) => worker.working) ||
       (await harness.snapshot(LiveDoc, room.conversationId, context))?.run !== undefined;
-    const sandbox = sandboxStatus(room, jobs.sandboxes.state(room.id).sandbox);
+    const sandbox = sandboxStatus(room, jobs.sandboxes.state(room.id, room.base === null).sandbox);
     return {
       id: room.id,
       title: room.title,
@@ -375,15 +375,16 @@ export function createRooms(
   async function roomState(id: number): Promise<{
     state: Room["state"];
     closing: boolean;
+    legacyUnpinned: boolean;
     stopCount: number | undefined;
   }> {
     const room = await find(id);
-    if (room.closing === undefined) return { state: room.state, closing: false, stopCount: room.stopCount };
+    const state = { state: room.state, legacyUnpinned: room.base === null, stopCount: room.stopCount };
+    if (room.closing === undefined) return { ...state, closing: false };
     const status = (await harness.getTask(room.closing, context))?.state.status;
     return {
-      state: room.state,
+      ...state,
       closing: status !== undefined && status !== "completing" && status !== "terminal",
-      stopCount: room.stopCount,
     };
   }
 
@@ -657,7 +658,7 @@ export function createRooms(
           : (await findWorker(harness, room.conversationId, worker, context)).conversationId;
       const inbox = await harness.snapshot(InboxDoc, conversationId, context);
       const pending = worker === undefined ? await harness.snapshot(PendingInputs, conversationId, context) : undefined;
-      const sandbox = sandboxStatus(room, jobs.sandboxes.state(id).sandbox);
+      const sandbox = sandboxStatus(room, jobs.sandboxes.state(id, room.base === null).sandbox);
       const wait: "startup" | "delivery" | "retry" | "sandbox" =
         room.startup !== undefined
           ? sandbox === "running"
@@ -688,7 +689,7 @@ export function createRooms(
         return [];
       }
       const before = await roomState(id);
-      const sandbox = jobs.sandboxes.state(id).sandbox;
+      const sandbox = jobs.sandboxes.state(id, before.legacyUnpinned).sandbox;
       if (before.state === "expired") throw new Error(`Room #${id} is over: its sandbox was removed.`);
       if (before.state === "closed" && before.closing) throw new Error(`Room #${id} is closing.`);
       if (before.state === "closed" && sandbox === "none")

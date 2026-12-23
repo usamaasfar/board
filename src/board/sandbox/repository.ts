@@ -16,7 +16,10 @@ export const BOARD_IDENTITY: Identity = { name: "Board", email: "board@localhost
 export type RoomBase = { branch: string; commit: string };
 
 /** The start and comparison pins and the private bundle needed until the sandbox is seeded. */
-export type RoomSeed = { id: string; comparison: RoomBase; dirty: boolean };
+export type RoomSeed = { id: string; comparison: RoomBase; worktree: boolean };
+
+/** A snapshot transfers file bytes, not the output of Git's clean or checkout conversions. */
+export const RAW_ATTRIBUTES = "* -text -crlf -filter -ident -working-tree-encoding";
 
 const FETCH_MS = 15_000;
 
@@ -64,29 +67,31 @@ export class Repository {
       await run("update-ref", "refs/heads/start", base.commit);
       await run("update-ref", "refs/heads/comparison", comparison.commit);
       const checkedOut = branch === undefined ? await this.git("symbolic-ref", "-q", "HEAD").catch(() => "") : "";
-      let dirty = false;
-      if (checkedOut === `refs/heads/${base.branch}`) {
+      const worktree = checkedOut === `refs/heads/${base.branch}`;
+      if (worktree) {
         const work = new Repository(root);
         const source = (...args: string[]) => work.run(["-c", "core.fsmonitor=false", ...args]);
-        // Git enumerates with the real index and ignore rules. A private index reuses its entries, not its stat cache
-        // or flags. Git handles paths, modes and symlinks; no host filesystem walk or project filters are needed.
+        // Use Git's real ignore rules, but do not reuse the index stat cache. Keep sparse paths index-only
+        // so their absence is not captured as a deletion.
         const index = await source("ls-files", "--stage", "-z");
         const untracked = await source("ls-files", "--others", "--exclude-standard", "-z");
+        const sparse = (await source("ls-files", "-t", "-z"))
+          .toString("latin1")
+          .split("\0")
+          .flatMap((entry) => (entry.startsWith("S ") ? [`${entry.slice(2)}\0`] : []))
+          .join("");
         const capture = (args: string[], input?: Buffer) =>
           work.run(args, {
             env: { ...env, GIT_DIR: scratch, GIT_WORK_TREE: root },
             input,
           });
         await mkdir(join(scratch, "info"), { recursive: true });
-        await writeFile(join(scratch, "info", "attributes"), "* -text -crlf -filter -ident -working-tree-encoding\n");
+        await writeFile(join(scratch, "info", "attributes"), `${RAW_ATTRIBUTES}\n`);
         await capture(["update-index", "-z", "--index-info"], index);
-        await capture(["add", "-u", "--", "."]);
-        if (untracked.length) {
-          await capture(
-            ["--literal-pathspecs", "add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"],
-            untracked,
-          );
-        }
+        if (sparse) await capture(["update-index", "--skip-worktree", "-z", "--stdin"], Buffer.from(sparse, "latin1"));
+        await capture(["add", "-u"]);
+        // Unlike `git add` with these paths as pathspecs, update-index does not recurse into directories.
+        if (untracked.length) await capture(["update-index", "--add", "-z", "--stdin"], untracked);
         const tree = (await capture(["write-tree"])).toString().trim();
         if (
           checkedOut !== (await this.git("symbolic-ref", "-q", "HEAD").catch(() => "")) ||
@@ -94,32 +99,33 @@ export class Repository {
         ) {
           throw new Error("The default checkout changed while opening the room. Retry room_create.");
         }
-        dirty = tree !== (await run("rev-parse", `${base.commit}^{tree}`));
-        if (dirty) {
-          const snapshot = await run(
-            "-c",
-            "user.name=Board",
-            "-c",
-            "user.email=board@localhost",
-            "commit-tree",
-            tree,
-            "-p",
-            base.commit,
-            "-m",
-            "Initial room working files",
-          );
-          const ref = "refs/heads/snapshot";
-          await run("update-ref", ref, snapshot);
-          refs.push(ref);
-        }
+        const snapshot =
+          tree === (await run("rev-parse", `${base.commit}^{tree}`))
+            ? base.commit
+            : await run(
+                "-c",
+                "user.name=Board",
+                "-c",
+                "user.email=board@localhost",
+                "commit-tree",
+                tree,
+                "-p",
+                base.commit,
+                "-m",
+                "Initial room working files",
+              );
+        const ref = "refs/heads/snapshot";
+        await run("update-ref", ref, snapshot);
+        refs.push(ref);
       }
       signal?.throwIfAborted();
       await run("bundle", "create", resolve(file), ...refs);
       await chmod(file, 0o600);
-      return { base, seed: { id, comparison, dirty } };
+      return { base, seed: { id, comparison, worktree } };
     } finally {
       await rm(scratch, { recursive: true, force: true });
-      if (branch !== undefined && (await this.tip(fetchRef))) await this.git("update-ref", "-d", fetchRef);
+      if (branch !== undefined && (await this.tip(fetchRef)))
+        await this.git("-c", "core.hooksPath=/dev/null", "update-ref", "-d", fetchRef);
     }
   }
 

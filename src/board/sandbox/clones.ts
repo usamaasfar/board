@@ -1,5 +1,5 @@
 import type { Template } from "../../config/schema.ts";
-import type { Identity, RoomBase, RoomSeed } from "./repository.ts";
+import { type Identity, RAW_ATTRIBUTES, type RoomBase, type RoomSeed } from "./repository.ts";
 import type { Vm } from "./vm.ts";
 
 const SEED = "/tmp/seed.bundle";
@@ -53,13 +53,22 @@ export async function seedRoom(
 cd /work
 git init -q --object-format=${base.commit.length === 64 ? "sha256" : "sha1"}
 git fetch --no-tags ${SEED} 'refs/heads/*:refs/board/*'
+${
+  seed.worktree
+    ? `mkdir -p .git/info
+printf '%s\\n' ${quote(RAW_ATTRIBUTES)} > .git/info/attributes`
+    : ""
+}
 git checkout -q -b ${branch} ${quote(base.commit)}
 git cat-file -e ${quote(`${seed.comparison.commit}^{commit}`)}
 ${
-  seed.dirty
+  seed.worktree
     ? `git restore --source=refs/board/snapshot --worktree -- .
-git diff --no-renames --name-only --diff-filter=A -z HEAD refs/board/snapshot | git --literal-pathspecs add -N -f --pathspec-from-file=- --pathspec-file-nul
-git update-ref -d refs/board/snapshot`
+# A file staged despite ignore rules must still show up as uncommitted work.
+git ls-files --others --ignored --exclude-standard -z |
+  git --literal-pathspecs add -N -f --pathspec-from-file=- --pathspec-file-nul
+git update-ref -d refs/board/snapshot
+rm -f .git/info/attributes`
     : ""
 }
 git update-ref -d refs/board/start

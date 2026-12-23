@@ -291,7 +291,7 @@ function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> 
 export type SandboxState = { sandbox: "running" | "idle" | "none" };
 
 /** The room's stored lifecycle state and whether its latest close is still underway. */
-export type RoomState = { state: "open" | "closed" | "expired"; closing: boolean };
+export type RoomState = { state: "open" | "closed" | "expired"; closing: boolean; legacyUnpinned?: boolean };
 
 /** A file a coding agent sends into its room's file area: a bare name and its bytes. */
 export type UploadFile = { filename: string; data: Uint8Array };
@@ -369,9 +369,8 @@ export class Sandboxes {
       return [];
     });
     for (const entry of entries) {
-      const match = /^([\da-f-]{36})\.bundle(-[a-zA-Z0-9]+)?$/.exec(entry);
-      if (match && (match[2] || !known.has(match[1]!)))
-        await rm(join(directory, entry), { recursive: true, force: true });
+      const [, id, preparing] = /^([\da-f-]{36})\.bundle(-[a-zA-Z0-9]+)?$/.exec(entry) ?? [];
+      if (id && (preparing || !known.has(id))) await rm(join(directory, entry), { recursive: true, force: true });
     }
   }
 
@@ -435,9 +434,10 @@ export class Sandboxes {
   }
 
   /** What the overview shows of the room's sandbox. Never starts its VM. */
-  state(room: number): SandboxState {
+  state(room: number, legacyUnpinned = false): SandboxState {
     const running = this.up.has(room) && !this.stopping.has(room);
-    const sandbox = running ? "running" : existsSync(join(this.clone(room), ".git")) ? "idle" : "none";
+    const retained = existsSync(this.clone(room)) && (legacyUnpinned || existsSync(this.base(room)));
+    const sandbox = running ? "running" : retained ? "idle" : "none";
     return { sandbox };
   }
 
@@ -549,7 +549,7 @@ export class Sandboxes {
       throw new Error(`Room #${room} is over: its sandbox was removed.`);
     if (before.closing) throw new Error(`Room #${room} is closing.`);
     if (before.state === "closed") {
-      if (this.state(room).sandbox === "none") throw new Error(`#${room} has no sandbox.`);
+      if (this.state(room, before.legacyUnpinned).sandbox === "none") throw new Error(`#${room} has no sandbox.`);
       const read = await this.changes(room, undefined, signal);
       yield { revision: this.readRevision(), base: read.base, diff: read.diff };
       return;
@@ -737,9 +737,9 @@ export class Sandboxes {
     const clone = this.clone(room);
     const template = this.template();
     const { base, seed } = await this.pins(room);
-    const cloned = existsSync(join(clone, ".git"));
-    const seeded = cloned && (!base || existsSync(this.base(room)));
-    if (cloned && !seeded) {
+    const retained = existsSync(clone);
+    let seeded = retained && existsSync(this.base(room));
+    if (retained && base && !seeded) {
       // The pin's checkout or setup didn't finish. Don't reuse the partial clone.
       await this.vm.stop(name);
       await rm(clone, { recursive: true, force: true });
@@ -747,6 +747,14 @@ export class Sandboxes {
     if (!seeded) await rm(this.base(room), { force: true });
     await mkdir(clone, { recursive: true });
     await this.vm.start(name, template, clone);
+    if (!base && !seeded && retained) {
+      // The oldest retained rooms may predate the sidecar; only their VM checks the clone.
+      seeded = (await this.vm.run(name, "if [ -e /work/.git ]; then echo seeded; fi")) === "seeded";
+      if (!seeded && (await this.roomState(room)).state === "closed") {
+        await this.vm.stop(name);
+        throw new Error(`#${room} has no sandbox.`);
+      }
+    }
     if (seeded) {
       // A room made before the author changed commits as the current one.
       await setAuthor(this.vm, name, this.author);
@@ -781,7 +789,8 @@ export class Sandboxes {
     const before = await this.roomState(room);
     if (before.state === "expired") throw new Error(`Room #${room} is over: its sandbox was removed.`);
     if (before.state === "closed" && before.closing) throw new Error(`Room #${room} is closing.`);
-    if (before.state === "closed" && this.state(room).sandbox === "none") throw new Error(`#${room} has no sandbox.`);
+    if (before.state === "closed" && this.state(room, before.legacyUnpinned).sandbox === "none")
+      throw new Error(`#${room} has no sandbox.`);
     if ((this.generations.get(room) ?? 0) !== generation || this.removed.has(room))
       throw new Error(`Room #${room}'s sandbox stopped.`);
     await this.start(room, signal);
