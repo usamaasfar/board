@@ -56,6 +56,12 @@ Passing `worker`, `page` or `limit` switches to history, newest first. Even `lim
 
 `room_wait({ rooms, timeout })` waits for all listed rooms to settle (timeout in seconds, up to 900). It is read-only: it never starts a VM, sends messages, or changes room state. A room settles with its manager's latest final answer verbatim when no work, pending startup, or worker report is left; it also settles when its startup or run fails, it is stopped without an answer, or it is closed or expired. Pending startup stays pending at timeout. Stopped or closed work without an answer is reported as such when the Board records the stopped run, never as success just because the room is idle; a stop or close that withdraws a message before any run starts can leave no record of that message, so an earlier answer may be indistinguishable from the latest one — check `room_read` when that matters. Workers' answers are never returned as room answers. Settled results are retained; at timeout the result lists what settled and which rooms remain pending and why. Set your MCP client timeout above the wait timeout (for the 900 s maximum, 910–930 s in Pi's per-server `timeout` setting, which is in seconds); a client timeout cancels the wait without changing any room.
 
+### Watch a room without blocking
+
+Use foreground `room_wait` when the developer asks you to wait. Otherwise, prefer client-native background MCP if it returns control without waiting. In Pi, use `bg_run` without `wake_on` to run `bun '/absolute/path/room-wait.ts' http://127.0.0.1:<port>/mcp 900 3`. Use this Board’s configured URL and a developer-approved local copy of `scripts/room-wait.ts`. Installing the skill does not install the helper; ask if a reviewed copy is not available.
+
+Keep working without polling. When the job completes, read that job’s private result file and report what Board returned. Pending is not done, a settled outcome can be a failure, and an observation error is not a room failure. Cancelling the watch does not stop the room. Pi does not resume watches after exit; check Board and start a fresh watch if needed.
+
 ## Give direction without taking over
 
 - **Change course now:** `room_send({ room: 3, message: "Measure a cold start with an empty cache too." })` steers a busy manager or starts an idle one.
@@ -91,4 +97,10 @@ Check the result against the original brief. Ask for evidence where it matters: 
 4. If the target has commits the room lacks, use `sandbox_import({ room: 3, branch: "review/startup" })` or choose a new branch. On a merge conflict, import attempts to abort the merge. Check the room's Git state and reconcile the branches before retrying.
 5. Merge or publish only with the developer's agreement. Update related tasks based on what actually landed.
 
-When the work has landed or the developer drops it, use `room_close`. Closing writes nothing to the repo: export first whatever is worth keeping. The room remains readable by number. Until cleanup removes its sandbox, use `room_reopen` to make it available without starting work, or send a message to reopen and continue; if the close is still running, delivery follows it. Cleanup removes the sandbox once the last close is more than 7 days old. Once removed, the room can't open again: open a new room, and `sandbox_import` the branch you exported.
+### Watch a published room PR
+
+After publishing, record the PR URL and published head OID alongside the room ID and exact reviewed/exported room commit. Start `bun '/absolute/path/pr-watch.ts' 'https://github.com/OWNER/REPO/pull/17' --timeout 1800` in a client background job, using authenticated `gh` and a developer-approved local copy. The helper only observes the PR; it never closes the room.
+
+On `MERGED`, recheck the PR identity and verify that both the reported and current PR heads match the recorded published head. Confirm the room is idle at the recorded export revision with no pending or unpublished work, including uncommitted and untracked changes. Only then close it with `room_close`. If the PR closed unmerged, the head changed, there is new work, the check is inconclusive, or the watch timed out/failed, leave the room open and report why.
+
+Use `room_close` once the work has landed and any PR-watch checks above pass, or when the developer explicitly drops the work. Closing writes nothing to the repo: export first whatever is worth keeping. The room remains readable by number. Until cleanup removes its sandbox, use `room_reopen` to make it available without starting work, or send a message to reopen and continue; if the close is still running, delivery follows it. Cleanup removes the sandbox once the last close is more than 7 days old. Once removed, the room can't open again: open a new room, and `sandbox_import` the branch you exported.
