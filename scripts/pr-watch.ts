@@ -22,6 +22,8 @@ function identity(host: string, owner: string, repo: string, number: string): Id
   return { host: host.toLowerCase(), owner, repo, number: n };
 }
 function fromUrl(value: string): Identity {
+  if (Array.from(value).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))
+    throw new Error("Invalid PR URL");
   let url: URL;
   try {
     url = new URL(value);
@@ -61,7 +63,12 @@ function snapshot(text: string, target: Identity): Snapshot {
     throw new Error("Invalid response fields");
   const id = fromUrl(d.url);
   if (id.number !== d.number || !same(id, target)) throw new Error("Response identity does not match target");
-  return { ...id, url: d.url, state: d.state, headRefOid: d.headRefOid };
+  return {
+    ...id,
+    url: `https://${id.host}/${id.owner}/${id.repo}/pull/${id.number}`,
+    state: d.state,
+    headRefOid: d.headRefOid,
+  };
 }
 
 async function main() {
@@ -132,10 +139,28 @@ async function main() {
           throw new Error("Unable to start gh");
         }
       })();
-      const [text, code] = await Promise.all([child.stdout.text(), child.exited]);
+      const decoder = new TextDecoder();
+      let text = "";
+      let size = 0;
+      const output = child.stdout.pipeTo(
+        new WritableStream({
+          write(chunk) {
+            size += chunk.byteLength;
+            if (size > 65536) {
+              child.kill("SIGKILL");
+              throw new Error("Response too large");
+            }
+            text += decoder.decode(chunk, { stream: true });
+          },
+          close() {
+            text += decoder.decode();
+          },
+        }),
+        { signal: controller.signal },
+      );
+      const [, code] = await Promise.all([output, child.exited]);
       if (controller.signal.aborted) throw new Error("cancelled");
       if (code !== 0) throw new Error(`gh failed (${code})`);
-      if (text.length > 65536) throw new Error("Response too large");
       last = snapshot(text, target);
       checking = false;
       if (last.state === "MERGED") {
