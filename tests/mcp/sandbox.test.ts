@@ -201,12 +201,15 @@ describe("sandboxes over MCP", () => {
     await using fixture = await createFixture();
     const { repo } = fixture;
     const git = (command: string) => shell(repo, command, repo);
+    // Keep the remote on main at fetch time: newer Git discovers origin/HEAD from its checked-out branch.
     git(`git clone -q . ../remote
-      git -C ../remote switch -qc feature
+      git -C ../remote branch feature
       git remote add origin ../remote
       git fetch -q origin
+      git -C ../remote switch -q feature
       echo feature > ../remote/feature.txt
       git -C ../remote add feature.txt && git -C ../remote -c user.name=Scratch -c user.email=test@example.test commit -qm Feature
+      git -C ../remote switch -q main
       echo default > default-only.txt && git add default-only.txt && git commit -qm Default`);
     const feature = git("git -C ../remote rev-parse feature");
     const stale = git("git rev-parse origin/feature");
@@ -228,7 +231,7 @@ describe("sandboxes over MCP", () => {
     expect(git("git status --short")).toBe("");
 
     // Both live refs change before startup can use them. The pinned commit still opens and comparisons do not drift.
-    git(`git -C ../remote reset -q --hard main
+    git(`git -C ../remote branch -f feature main
       git fetch -q origin
       git reset -q --hard ${feature}`);
     starts.release.resolve();
@@ -243,7 +246,7 @@ describe("sandboxes over MCP", () => {
     expect((await board.call("room_create", { branch: "origin/feature", message: "Ambiguous" })).text).toContain(
       "Ambiguous",
     );
-    git("git branch -D origin/feature && git -C ../remote switch -q main && git -C ../remote branch -D feature");
+    git("git branch -D origin/feature && git -C ../remote branch -D feature");
     expect(git("git rev-parse origin/feature")).toBe(stale);
     for (const unavailable of ["origin/feature", "missing-local"]) {
       expect((await board.call("room_create", { branch: unavailable, message: "Must not open" })).isError).toBe(true);
