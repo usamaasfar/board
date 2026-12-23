@@ -69,6 +69,11 @@ export async function post(
   return (await call(reg, "POST", path)).json() as Promise<{ ok: boolean; error?: string; warnings?: string[] }>;
 }
 
+export const target = {
+  name: { type: "positional", required: false, description: "A Board's name" },
+  all: { type: "boolean", description: "Every Board" },
+} as const;
+
 /** Runs `action` on the Board `name` names, or the only one, or with `all` every registered Board; prints each result. */
 export async function each(
   name: string | undefined,

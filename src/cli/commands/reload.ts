@@ -1,6 +1,5 @@
 import { defineCommand } from "citty";
-import { each, health, post } from "../boards.ts";
-import { target } from "./stop.ts";
+import { each, health, post, target } from "../boards.ts";
 
 export default defineCommand({
   meta: { name: "reload", description: "Apply a changed board.yaml to a running Board without stopping its work" },
