@@ -8,9 +8,9 @@ Tell your coding agent what you want, the way you'd tell a colleague. It writes 
 
 > Startup went from 2s to 8s after the last release. We suspect config loading but haven't measured it. Find where the time goes and recommend a fix. Don't change code yet.
 
-A good brief has the outcome, what you already know, what's off limits, and how you'll judge the result. The room can't see your chat or your uncommitted edits, so anything it needs goes in the brief.
+A good brief has the outcome, what you already know, what's off limits, and how you'll judge the result. The room can't see your chat, so include any decisions and context it needs in the brief.
 
-The room starts from the latest commit on your local default branch. Its sandbox comes up before the manager starts, and your coding agent returns right away; the room keeps working.
+By default, the room starts from your local default branch, with any staged, unstaged and non-ignored untracked work if that branch is checked out. Ask your coding agent to name a local branch for a clean start at its tip, or a remote branch such as `origin/feature` for a fresh fetch by Board. A failed fetch opens no room. Once admitted, the room brings up its sandbox and runs its manager without making your coding agent wait.
 
 ## Check on it
 

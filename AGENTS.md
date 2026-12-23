@@ -211,8 +211,14 @@ room remains selected; leaving it releases the hold and normal idle
 policy resumes. A sandbox lasts as long as its room is open, and is
 removed by cleanup once the room has been closed for more than seven days.
 
-Moving work between the repository and a sandbox is explicit, and
-nothing else writes to the repository:
+A new room without a branch starts from the local default branch,
+including uncommitted work and non-ignored untracked files only if
+it is checked out. An explicit local branch starts from its commit.
+An explicit remote branch fetches that branch before opening a room;
+it never falls back to stale tracking data. Room creation does not
+move local branches or change the developer’s index or checkout.
+
+Moving work between an existing sandbox and the repository is explicit:
 `sandbox_import` merges a repository branch into the room,
 `sandbox_export` puts the room's work on a repository branch. Each is
 a durable task that reports in the room's history. Reading a room's
@@ -224,9 +230,10 @@ changes a clone runs in its VM, and work moves between the clone
 and the repository as bundles. Host Git gets a minimal environment,
 never the Board's credentials.
 
-Reviewing a room's files or changes happens in its VM against the
-commit the room opened on, including committed and fresh uncommitted
-work. MCP `sandbox_diff` and explicit Files reads are fresh on-demand
+Reviewing a room's files or changes happens in its VM. New rooms
+compare against the merge base of their current HEAD and the default
+branch tip pinned at creation, including committed and fresh
+uncommitted work. Older rooms retain their original comparison. MCP `sandbox_diff` and explicit Files reads are fresh on-demand
 reads, starting the VM first if it was idle. `room_send` can carry
 files into the room's `/var/lib/board` area outside `/work`, and
 `sandbox_read` reads one `/work` or `/var/lib/board` file as text or an
