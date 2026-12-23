@@ -61,7 +61,7 @@ describe("sandboxes over MCP", () => {
     await board.call("room_create", { message: "Review my work" });
     await waitForAnswer(board);
     const initial = await board.call("room_read", { room: 1 });
-    const base = initial.text.match(/base ([0-9a-f]{7}) \(main\)/)?.[1];
+    const base = initial.text.match(/compare ([0-9a-f]{7}) \(main, pinned at creation\)/)?.[1];
     expect(base).toBeDefined();
     const clone = fixture.vm.clone;
 
@@ -72,7 +72,7 @@ describe("sandboxes over MCP", () => {
       `git add repo-later.txt && git commit -q -m "Repository work after room creation"`,
       fixture.repo,
     );
-    expect((await board.call("room_read", { room: 1 })).text).toContain(`base ${base} (main)`);
+    expect((await board.call("room_read", { room: 1 })).text).toContain(`compare ${base} (main, pinned at creation)`);
 
     // Committed work in the room and fresh uncommitted work, including a new file.
     await writeFile(join(clone, "committed.txt"), "committed in the room\n");
@@ -105,6 +105,141 @@ describe("sandboxes over MCP", () => {
     expect(fresh.text).toContain(`#1 · base ${base}`);
     expect(fresh.text).toContain("Changes  +4 −0");
     expect(freshPatch.text).toContain("+later line");
+  });
+
+  test("an omitted branch takes the ahead default and its final working files, not the host index or ignored files", async () => {
+    await using fixture = await createFixture();
+    const { repo } = fixture;
+    const git = (command: string) => shell(repo, command, repo);
+    git(`git update-ref refs/remotes/origin/main HEAD
+      git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+      printf '%s\n' ignored.tmp forced.tmp > .gitignore
+      printf 'ahead\n' > ahead.txt
+      git add .gitignore ahead.txt && git commit -qm Ahead
+      printf 'stage-only\n' > staged.txt && git add staged.txt
+      printf 'worktree instead of index\n' > README.md && git add README.md
+      printf 'final file bytes\n' > README.md
+      printf 'new\n' > 'draft [one].txt'
+      printf 'excluded\n' > ignored.tmp
+      printf 'tracked despite ignore\n' > forced.tmp && git add -f forced.tmp
+      ln -s ../outside.txt link`);
+    const head = git("git rev-parse HEAD");
+    const indexPath = join(repo, ".git", "index");
+    const before = await readFile(indexPath);
+    const status = git("GIT_OPTIONAL_LOCKS=0 git status --short --ignored");
+    const refs = git("git show-ref");
+    const board = await fixture.open();
+    expect(await board.call("room_create", { message: "Use my local work" })).toMatchObject({
+      isError: false,
+      text: "Opened room #1.",
+    });
+    await waitForAnswer(board);
+    const clone = fixture.vm.clone;
+    expect(shell(clone, "git rev-parse HEAD", clone)).toBe(head);
+    expect(shell(clone, "git diff --cached --name-only", clone)).toBe("");
+    expect(await readFile(join(clone, "README.md"), "utf8")).toBe("final file bytes\n");
+    expect(await readFile(join(clone, "ahead.txt"), "utf8")).toBe("ahead\n");
+    expect(existsSync(join(clone, "ignored.tmp"))).toBe(false);
+    expect(shell(clone, "readlink link", clone)).toBe("../outside.txt");
+    const diff = await board.call("sandbox_diff", { room: 1 });
+    expect(diff.isError).toBe(false);
+    for (const path of ["README.md", "staged.txt", "draft [one].txt", "forced.tmp", "link"])
+      expect(diff.text).toContain(path);
+    expect(diff.text).not.toContain("ignored.tmp");
+    expect(diff.text).not.toContain("ahead.txt");
+    expect(git("git show-ref")).toBe(refs);
+    expect(git("GIT_OPTIONAL_LOCKS=0 git status --short --ignored")).toBe(status);
+    expect(await readFile(indexPath)).toEqual(before);
+  });
+
+  test("explicit local starts committed, and omission does not copy a different checkout", async () => {
+    await using fixture = await createFixture();
+    const { repo } = fixture;
+    const git = (command: string) => shell(repo, command, repo);
+    git(`git switch -qc local/topic
+      echo feature > feature.txt && git add feature.txt && git commit -qm Feature
+      echo dirty > README.md && git add README.md
+      echo new > draft.txt`);
+    const board = await fixture.open();
+    const feature = git("git rev-parse HEAD");
+    const main = git("git rev-parse main");
+    const index = await readFile(join(repo, ".git", "index"));
+    expect(
+      await board.call("room_create", { branch: "local/topic", message: "Use the committed branch" }),
+    ).toMatchObject({ isError: false });
+    await waitForAnswer(board);
+    const first = await board.call("sandbox_diff", { room: 1 });
+    expect(first.text).toContain("feature.txt");
+    expect(first.text).not.toContain("README.md");
+    expect(first.text).not.toContain("draft.txt");
+    expect(shell(fixture.vm.clone, "git rev-parse HEAD", fixture.vm.clone)).toBe(feature);
+    await board.call("room_close", { room: 1 });
+    await untilMcp(board.board, "first sandbox closes", async () =>
+      (await board.call("view")).text.includes("sandbox idle"),
+    );
+    expect(await board.call("room_create", { message: "Use default only" })).toMatchObject({ isError: false });
+    await untilMcp(board.board, "second manager answer", async () =>
+      (await board.call("room_read", { room: 2 })).text.includes(ANSWER),
+    );
+    expect((await board.call("sandbox_diff", { room: 2 })).text).toContain("No changes.");
+    expect(shell(fixture.vm.clone, "git rev-parse HEAD", fixture.vm.clone)).toBe(main);
+    expect(git("git branch --show-current")).toBe("local/topic");
+    expect(await readFile(join(repo, ".git", "index"))).toEqual(index);
+  });
+
+  test("remote creation pins a fresh fetched tip and a stable default comparison, and fails closed", async () => {
+    await using fixture = await createFixture();
+    const { repo } = fixture;
+    const git = (command: string) => shell(repo, command, repo);
+    git(`git clone -q . ../remote
+      git -C ../remote switch -qc feature
+      git remote add origin ../remote
+      git fetch -q origin
+      echo feature > ../remote/feature.txt
+      git -C ../remote add feature.txt && git -C ../remote -c user.name=Scratch -c user.email=test@example.test commit -qm Feature
+      echo default > default-only.txt && git add default-only.txt && git commit -qm Default`);
+    const feature = git("git -C ../remote rev-parse feature");
+    const stale = git("git rev-parse origin/feature");
+    expect(stale).not.toBe(feature);
+    const main = git("git rev-parse main");
+    const before = await readFile(join(repo, ".git", "index"));
+    const starts = fixture.pauseStart();
+    const board = await fixture.open();
+    expect(await board.call("room_create", { branch: "origin/feature", message: "Use remote feature" })).toMatchObject({
+      isError: false,
+      text: "Opened room #1.",
+    });
+    await fixture.wait(starts.entered.promise, "remote room admitted before VM startup");
+    const metadata = (await board.call("room_read", { room: 1 })).text;
+    expect(metadata).toContain(`start ${feature.slice(0, 7)} (origin/feature)`);
+    expect(metadata).toContain(`compare ${main.slice(0, 7)} (main, pinned at creation)`);
+    expect(git("git rev-parse main")).toBe(main);
+    expect(await readFile(join(repo, ".git", "index"))).toEqual(before);
+    expect(git("git status --short")).toBe("");
+
+    // Both live refs change before startup can use them. The pinned commit still opens and comparisons do not drift.
+    git(`git -C ../remote reset -q --hard main
+      git fetch -q origin
+      git reset -q --hard HEAD^`);
+    starts.release.resolve();
+    await waitForAnswer(board);
+    expect(shell(fixture.vm.clone, "git rev-parse HEAD", fixture.vm.clone)).toBe(feature);
+    const diff = await board.call("sandbox_diff", { room: 1 });
+    expect(diff.text).toContain(`base ${main.slice(0, 7)}`);
+    expect(diff.text).toContain("feature.txt");
+    expect(diff.text).not.toContain("default-only.txt");
+    expect((await board.call("sandbox_diff", { room: 1, path: "feature.txt" })).text).toContain("+feature");
+    git("git -C ../remote switch -q main && git -C ../remote branch -D feature");
+    expect(git("git rev-parse origin/feature")).toBe(stale);
+    for (const unavailable of ["origin/feature", "missing-local"]) {
+      expect((await board.call("room_create", { branch: unavailable, message: "Must not open" })).isError).toBe(true);
+    }
+    git("git remote set-url origin ../unreachable");
+    expect((await board.call("room_create", { branch: "origin/main", message: "Transport failed" })).isError).toBe(
+      true,
+    );
+    expect((await board.call("room_read", { room: 2 })).text).toBe("No room #2.");
+    expect((await board.call("room_read", { room: 1 })).text).toContain(`compare ${main.slice(0, 7)}`);
   });
 
   test("a clean read is not an error while a failed VM read is reported and can recover", async () => {

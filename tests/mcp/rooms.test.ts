@@ -136,7 +136,7 @@ describe("rooms over MCP", () => {
     await waitForAnswer(board);
     const before = await board.call("room_read", { room: 1 });
     const history = await board.call("room_read", { room: 1, limit: 50 });
-    const base = before.text.match(/^base .+$/m)?.[0];
+    const base = before.text.match(/^start .+$/m)?.[0];
     expect(base).toBeDefined();
     expect(before.text).toContain("#1  Original title");
     expect(history.text).toContain("input: Investigate rename");

@@ -21,7 +21,7 @@ import { queuedInputs } from "../../shared/transcript.ts";
 import { observe } from "../observation.ts";
 import { ABORTED, COMPLETED } from "../outcomes.ts";
 import { assignSandbox } from "../sandbox/env.ts";
-import type { Repository, RoomBase } from "../sandbox/repository.ts";
+import type { RoomBase, RoomSeed } from "../sandbox/repository.ts";
 import type { Sandboxes, UploadFile } from "../sandbox/sandboxes.ts";
 import type { createTransferTask } from "../sandbox/transfer.ts";
 import type { createCloseTask } from "./close.ts";
@@ -43,6 +43,8 @@ type Room = {
   conversationId: ConversationId;
   /** Null for rooms made before the starting commit was pinned. */
   base: RoomBase | null;
+  /** Null preserves the original startup and comparison of older rooms. */
+  seed: RoomSeed | null;
   state: "open" | "closed" | "expired";
   createdAt: number;
   /** When it last got a message, was closed or opened. */
@@ -112,13 +114,14 @@ export type RoomWait =
 
 const Rooms = defineDoc<{ rooms: Room[] }>({
   kind: "board.rooms",
-  version: 4,
+  version: 5,
   scope: "session",
   initial: () => ({ rooms: [] }),
   migrate: (value, fromVersion) => ({
     rooms: (value.rooms as (Omit<Room, "base"> & { base?: RoomBase | null })[]).map((room) => ({
       ...room,
       base: fromVersion < 2 ? null : (room.base ?? null),
+      seed: null,
     })),
   }),
   checkpointWhen: (_value, _ops, { deltasSinceBase }) => deltasSinceBase >= 100,
@@ -298,7 +301,6 @@ const BOARD_OWNED = {
 
 export function createRooms(
   harness: Harness,
-  repository: Repository,
   managerAgent: () => AgentChange,
   jobs: {
     sandboxes: Sandboxes;
@@ -514,34 +516,44 @@ export function createRooms(
   }
 
   return {
-    async create({ title, brief }: { title: string; brief: string }): Promise<{ id: number }> {
-      const base = await repository.defaultBase();
-      return harness.commit(async (tx) => {
-        const { rooms } = await tx.doc(Rooms);
-        const id = rooms.length + 1;
-        const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
-        await configure(tx, conversation.id, managerAgent());
-        await assignSandbox(tx, conversation.id, id);
-        const pending = await tx.doc(PendingInputs, conversation.id);
-        pending.items.push({ requestId: `start-${id}`, from: "coding agent", text: brief, whenBusy: "steer" });
-        const now = Date.now();
-        const startup = await tx.createTask(
-          jobs.start,
-          { room: id },
-          { ownership: { kind: "conversation" }, conversationId: conversation.id, background: true },
-        );
-        rooms.push({
-          id,
-          title,
-          conversationId: conversation.id,
-          base,
-          state: "open",
-          createdAt: now,
-          activeAt: now,
-          startup,
-        });
-        return { id };
-      }, context);
+    async create(
+      { title, brief, branch }: { title: string; brief: string; branch?: string },
+      signal?: AbortSignal,
+    ): Promise<{ id: number }> {
+      const { base, seed } = await jobs.sandboxes.prepare(branch, signal);
+      try {
+        signal?.throwIfAborted();
+        return await harness.commit(async (tx) => {
+          const { rooms } = await tx.doc(Rooms);
+          const id = rooms.length + 1;
+          const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
+          await configure(tx, conversation.id, managerAgent());
+          await assignSandbox(tx, conversation.id, id);
+          const pending = await tx.doc(PendingInputs, conversation.id);
+          pending.items.push({ requestId: `start-${id}`, from: "coding agent", text: brief, whenBusy: "steer" });
+          const now = Date.now();
+          const startup = await tx.createTask(
+            jobs.start,
+            { room: id },
+            { ownership: { kind: "conversation" }, conversationId: conversation.id, background: true },
+          );
+          rooms.push({
+            id,
+            title,
+            conversationId: conversation.id,
+            base,
+            seed,
+            state: "open",
+            createdAt: now,
+            activeAt: now,
+            startup,
+          });
+          return { id };
+        }, context);
+      } catch (error) {
+        await jobs.sandboxes.discardSeed(seed.id);
+        throw error;
+      }
     },
 
     async list() {
@@ -554,6 +566,7 @@ export function createRooms(
       return {
         ...(await summary(room)),
         base: room.base,
+        comparison: room.seed?.comparison,
         latestAnswer: (await latestAnswer(await manager(room), context))?.text || null,
       };
     },
@@ -617,8 +630,9 @@ export function createRooms(
     },
 
     /** What to seed the room's clone from, if pinned when the room was created. */
-    async base(id: number): Promise<RoomBase | null> {
-      return (await find(id)).base;
+    async pins(id: number): Promise<{ base: RoomBase | null; seed: RoomSeed | null }> {
+      const { base, seed } = await find(id);
+      return { base, seed };
     },
 
     /** The exchange of the room's manager, or of one of its workers, newest first, a page at a time. */
@@ -793,7 +807,7 @@ export function createRooms(
         }
       }, context);
       for (const room of (await harness.snapshot(Rooms, context))?.rooms ?? []) {
-        if (room.state === "expired") await jobs.sandboxes.remove(room.id);
+        if (room.state === "expired") await jobs.sandboxes.remove(room.id, room.seed);
       }
     },
   };

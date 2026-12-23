@@ -78,10 +78,11 @@ function queueBlock({ queued, wait }: RoomQueue): string {
 
 export async function roomCreate(
   { rooms }: { rooms: Pick<Board["rooms"], "create"> },
-  { message, title }: { message: string; title?: string },
+  { message, title, branch }: { message: string; title?: string; branch?: string },
+  signal?: AbortSignal,
 ) {
   const named = title ?? (message.split("\n")[0] ?? message).slice(0, 80);
-  return `Opened room #${(await rooms.create({ title: named, brief: message })).id}.`;
+  return `Opened room #${(await rooms.create({ title: named, brief: message, branch }, signal)).id}.`;
 }
 
 export async function roomRead(
@@ -96,12 +97,15 @@ export async function roomRead(
     const queue = queueBlock(await rooms.queue(id, { worker }));
     return queue ? `${queue}\n\n${exchange}` : exchange;
   }
-  const { base, latestAnswer, ...room } = await rooms.read(id);
+  const { base, comparison, latestAnswer, ...room } = await rooms.read(id);
   const startingPoint = base
     ? `${base.commit.slice(0, 7)} (${base.branch})`
     : "unknown (created before bases were recorded)";
   const queue = queueBlock(await rooms.queue(id));
-  const baseLine = `${roomLine(room)}\nbase ${startingPoint}`;
+  const pins = comparison
+    ? `start ${startingPoint}\ncompare ${comparison.commit.slice(0, 7)} (${comparison.branch}, pinned at creation)`
+    : `base ${startingPoint}`;
+  const baseLine = `${roomLine(room)}\n${pins}`;
   return `${baseLine}${queue ? `\n${queue}` : ""}\n\n${latestAnswer ?? "No answer yet."}`;
 }
 
@@ -190,8 +194,12 @@ export function roomTools(register: Register) {
     "room_create",
     {
       description:
-        "Open a room at the current commit of the local default branch and brief its manager. The room brings its sandbox up before its manager starts. Use sandbox_import to bring in another branch. The title defaults to the message's first line.",
-      inputSchema: z.object({ message: z.string().min(1), title: z.string().min(1).max(80).optional() }),
+        "Open a room and brief its manager. Omit branch to start at the local default tip plus working files if checked out. A local branch starts at its committed tip only. A configured remote branch (e.g. origin/feature) is fetched and pinned before opening; failure opens no room. The sandbox starts before the manager. The title defaults to the first line.",
+      inputSchema: z.object({
+        message: z.string().min(1),
+        title: z.string().min(1).max(80).optional(),
+        branch: z.string().min(1).optional(),
+      }),
     },
     roomCreate,
   );
@@ -199,7 +207,7 @@ export function roomTools(register: Register) {
     "room_read",
     {
       description:
-        "A room now, its sandbox, its starting commit, its manager's latest final answer, and its current queue. A failed sandbox shows its error. With worker, page or limit, an exchange instead, newest first; each page names the next. worker reads one of its workers, like 2-coder. Current reads show queued messages and their steer or follow-up mode, for the manager or the named worker; paged history does not.",
+        "A room now, its sandbox, its starting commit and pinned comparison, its manager's latest final answer, and its current queue. A failed sandbox shows its error. With worker, page or limit, an exchange instead, newest first; each page names the next. worker reads one of its workers, like 2-coder. Current reads show queued messages and their steer or follow-up mode, for the manager or the named worker; paged history does not.",
       inputSchema: z.object({
         room,
         worker: z.string().optional(),

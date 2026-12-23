@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExecutionEnv, FileChange as WatchChange, WatchTarget } from "@earendil-works/pi-durable/env";
@@ -13,7 +13,7 @@ import {
   sameFileChange,
   type SandboxPath,
 } from "../../shared/sandbox.ts";
-import { exportBranch, mergeBundle, seedClone, setAuthor } from "./clones.ts";
+import { exportBranch, mergeBundle, seedClone, seedRoom, setAuthor } from "./clones.ts";
 import { connectExecution } from "./execution.ts";
 import {
   addressablePath,
@@ -42,7 +42,7 @@ import {
   statOutput,
   statScript,
 } from "./files.ts";
-import { checkBranch, type Identity, type Repository, type RoomBase } from "./repository.ts";
+import { checkBranch, type Identity, type Repository, type RoomBase, type RoomSeed } from "./repository.ts";
 import type { Vm } from "./vm.ts";
 
 const IDLE = 5 * 60_000;
@@ -335,14 +335,49 @@ export class Sandboxes {
     private readonly board: string,
     /** Who the rooms' commits are by: the developer's Git identity, read when the Board starts, or Board's. */
     readonly author: Identity,
-    /** Reads the room's pinned base, null only for rooms made before bases were recorded. */
-    private readonly roomBase: (room: number) => Promise<RoomBase | null>,
+    /** Reads the durable pins, retaining the legacy startup path for rooms with no seed. */
+    private readonly pins: (room: number) => Promise<{ base: RoomBase | null; seed: RoomSeed | null }>,
     /** Reads the room's lifecycle, so inspection never recreates an expired sandbox or undoes a close. */
     private readonly roomState: (room: number) => Promise<RoomState> = async () => ({
       state: "open",
       closing: false,
     }),
   ) {}
+
+  /** Prepares a private seed before admitting the room. */
+  async prepare(branch?: string, signal?: AbortSignal) {
+    const id = randomUUID();
+    const file = this.seedFile(id);
+    await mkdir(join(this.directory, "seeds"), { recursive: true, mode: 0o700 });
+    try {
+      return await this.repository.seed(file, id, branch, signal);
+    } catch (error) {
+      await this.discardSeed(id);
+      throw error;
+    }
+  }
+
+  async discardSeed(id: string): Promise<void> {
+    await rm(this.seedFile(id), { force: true });
+  }
+
+  /** At Board open, remove interrupted preparations left by the last process. */
+  async reapSeeds(known: ReadonlySet<string>): Promise<void> {
+    const directory = join(this.directory, "seeds");
+    const entries = await readdir(directory).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+      return [];
+    });
+    for (const entry of entries) {
+      const match = /^([\da-f-]{36})\.bundle(-[a-zA-Z0-9]+)?$/.exec(entry);
+      if (match && (match[2] || !known.has(match[1]!)))
+        await rm(join(directory, entry), { recursive: true, force: true });
+    }
+  }
+
+  private seedFile(id: string): string {
+    return join(this.directory, "seeds", `${id}.bundle`);
+  }
 
   /** The room's execution environment: starts its VM, and clones the repository into it the first time. */
   async env(room: number, signal?: AbortSignal): Promise<ExecutionEnv> {
@@ -489,10 +524,10 @@ export class Sandboxes {
    */
   async changes(room: number, path?: string, signal?: AbortSignal): Promise<Changes> {
     return this.inspect(room, signal, async () => {
-      const base = await this.pinnedBase(room);
+      const { base, branchComparison } = await this.comparison(room);
       const output = frame();
       const { diff, patch } = changesOutput(
-        await this.run(room, changesScript(base, path ?? "", output), signal),
+        await this.run(room, changesScript(base, path ?? "", output, branchComparison), signal),
         output,
       );
       if (path === undefined || !diff.files.some((file) => file.path === path)) return { base, diff };
@@ -553,9 +588,13 @@ export class Sandboxes {
         const live = observation.current;
         if (!live?.diff.files.some((file) => file.path === path)) return { status: "stale" };
       }
-      const base = await this.pinnedBase(room);
+      const { base, branchComparison } = await this.comparison(room);
       const output = frame();
-      const reading = patchOutput(await this.run(room, patchScript(base, path, output), signal), output, path);
+      const reading = patchOutput(
+        await this.run(room, patchScript(base, path, output, branchComparison), signal),
+        output,
+        path,
+      );
       if (!reading) {
         if (this.watches.get(room)?.current?.diff.files.some((file) => file.path === path))
           this.watches.get(room)?.invalidate(true);
@@ -674,12 +713,13 @@ export class Sandboxes {
   }
 
   /** Deletes the room's VM and clone. */
-  async remove(room: number): Promise<void> {
+  async remove(room: number, seed?: RoomSeed | null): Promise<void> {
     this.removed.add(room);
     await this.stop(room);
     await this.vm.remove(this.name(room));
     await rm(this.clone(room), { recursive: true, force: true });
     await rm(this.base(room), { force: true });
+    if (seed) await this.discardSeed(seed.id);
     this.changed();
   }
 
@@ -696,7 +736,7 @@ export class Sandboxes {
     const name = this.name(room);
     const clone = this.clone(room);
     const template = this.template();
-    const base = await this.roomBase(room);
+    const { base, seed } = await this.pins(room);
     const cloned = existsSync(join(clone, ".git"));
     const seeded = cloned && (!base || existsSync(this.base(room)));
     if (cloned && !seeded) {
@@ -710,6 +750,9 @@ export class Sandboxes {
     if (seeded) {
       // A room made before the author changed commits as the current one.
       await setAuthor(this.vm, name, this.author);
+    } else if (seed && base) {
+      await seedRoom(this.vm, name, this.seedFile(seed.id), this.branch(room), template, this.author, base, seed);
+      await Bun.write(this.base(room), base.commit);
     } else {
       const bundle = join(this.directory, `room-${room}.bundle`);
       try {
@@ -723,6 +766,7 @@ export class Sandboxes {
         await rm(bundle, { force: true });
       }
     }
+    if (seed) await this.discardSeed(seed.id).catch(() => {});
     const connection = await connectExecution(this.vm, name);
     this.up.add(room);
     this.changed();
@@ -796,15 +840,17 @@ export class Sandboxes {
     }
   }
 
-  private async pinnedBase(room: number): Promise<string> {
+  private async comparison(room: number): Promise<{ base: string; branchComparison: boolean }> {
+    const { base: start, seed } = await this.pins(room);
+    if (seed) return { base: seed.comparison.commit, branchComparison: true };
     const recorded = (
       await Bun.file(this.base(room))
         .text()
         .catch(() => "")
     ).trim();
-    const base = recorded || ((await this.roomBase(room))?.commit.trim() ?? "");
+    const base = recorded || (start?.commit.trim() ?? "");
     if (!base) throw new Error(`Room #${room}'s sandbox has no pinned base.`);
-    return base;
+    return { base, branchComparison: false };
   }
 
   private async fileDiff(room: number, path: string, patch: string, signal?: AbortSignal): Promise<FileDiff> {

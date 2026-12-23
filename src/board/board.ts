@@ -23,7 +23,7 @@ import { createRooms, createStartTask } from "./rooms/rooms.ts";
 import { reconcileWorkers } from "./rooms/sessions.ts";
 import { sandboxEnv } from "./sandbox/env.ts";
 import { createMicrosandbox } from "./sandbox/microsandbox.ts";
-import { BOARD_IDENTITY, Repository, type RoomBase } from "./sandbox/repository.ts";
+import { BOARD_IDENTITY, Repository, type RoomBase, type RoomSeed } from "./sandbox/repository.ts";
 import { Sandboxes } from "./sandbox/sandboxes.ts";
 import { createTransferTask } from "./sandbox/transfer.ts";
 import { Tasks } from "./tasks.ts";
@@ -77,7 +77,7 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
     () => config.sandbox,
     config.name,
     author,
-    (room): Promise<RoomBase | null> => rooms.base(room),
+    (room): Promise<{ base: RoomBase | null; seed: RoomSeed | null }> => rooms.pins(room),
     (room) => rooms.state(room),
   );
   stack.defer(() => sandboxes.close());
@@ -113,7 +113,6 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
 
   const rooms = createRooms(
     harness,
-    repository,
     () => {
       const { model, thinking } = config.manager;
       const [provider, modelId] = splitModel(model);
@@ -141,6 +140,7 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
   }
 
   await reconcileExtensions();
+  await sandboxes.reapSeeds(new Set((await rooms.all()).flatMap(({ seed }) => (seed ? [seed.id] : []))));
   harness.resume();
   await rooms.expire();
   const expiry = setInterval(() => void rooms.expire().catch(() => {}), HOUR);

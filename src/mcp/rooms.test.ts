@@ -12,6 +12,7 @@ const current: Awaited<ReturnType<Rooms["read"]>> = {
   sandbox: "running",
   workers: [],
   base: { commit: "1234567890", branch: "main" },
+  comparison: undefined,
   latestAnswer: "Done.",
 };
 const queued: Awaited<ReturnType<Rooms["queue"]>> = {
@@ -59,18 +60,18 @@ describe("room_wait", () => {
 
 describe("room_create", () => {
   test("uses an explicit title and sends the whole brief", async () => {
-    const create = mock(async (_input: Parameters<Rooms["create"]>[0]) => ({ id: 3 }));
-    expect(await roomCreate({ rooms: { create } }, { title: "Title", message: "First\nBrief" })).toBe(
-      "Opened room #3.",
-    );
-    expect(create.mock.calls).toEqual([[{ title: "Title", brief: "First\nBrief" }]]);
+    const create = mock(async (..._args: Parameters<Rooms["create"]>) => ({ id: 3 }));
+    expect(
+      await roomCreate({ rooms: { create } }, { title: "Title", message: "First\nBrief", branch: "origin/topic" }),
+    ).toBe("Opened room #3.");
+    expect(create.mock.calls).toEqual([[{ title: "Title", brief: "First\nBrief", branch: "origin/topic" }, undefined]]);
   });
 
   test("bounds the default first-line title without truncating the brief", async () => {
-    const create = mock(async (_input: Parameters<Rooms["create"]>[0]) => ({ id: 4 }));
+    const create = mock(async (..._args: Parameters<Rooms["create"]>) => ({ id: 4 }));
     const message = `${"x".repeat(90)}\nRest`;
     expect(await roomCreate({ rooms: { create } }, { message })).toBe("Opened room #4.");
-    expect(create.mock.calls).toEqual([[{ title: "x".repeat(80), brief: message }]]);
+    expect(create.mock.calls).toEqual([[{ title: "x".repeat(80), brief: message, branch: undefined }, undefined]]);
   });
 });
 
