@@ -268,6 +268,73 @@ function preloadFiles(caseDir: string) {
 describe("CLI lifecycle", () => {
   setDefaultTimeout(30_000);
 
+  test("first registration keeps its URL and pages across repeated start and restart", async () => {
+    const caseDir = await mkdtemp(join(tmpdir(), "board-lifecycle-first-"));
+    const home = join(caseDir, "home");
+    const boardHome = join(caseDir, "board-home");
+    await mkdir(home, { recursive: true });
+    const env = environment(boardHome, home, { OPENAI_API_KEY: "test-key-not-real" });
+    const name = "lifecycle-first";
+    const workspace = join(boardHome, "workspaces", name);
+    let pid: number | undefined;
+    try {
+      const repo = await makeRepo(caseDir, env);
+      const configPath = join(caseDir, "board.yaml");
+      await writeFile(
+        configPath,
+        `name: ${name}
+cwd: ${JSON.stringify(repo)}
+manager:
+  model: openai/gpt-4.1
+  thinking: off
+workers: {}
+`,
+      );
+      expect(await Bun.file(join(workspace, "board.json")).exists()).toBe(false);
+      const start = await run([process.execPath, MAIN, "start", configPath], { cwd: REPO_ROOT, env });
+      expect(start.exitCode).toBe(0);
+      const url = start.stdout.match(/MCP: (http:\/\/127\.0\.0\.1:\d+\/mcp)/)?.[1];
+      if (!url) throw new Error(`No MCP URL: ${start.stdout} ${start.stderr}`);
+      pid = Number((await readFile(join(workspace, "pid"), "utf8")).trim());
+      const registered = JSON.parse(await readFile(join(workspace, "board.json"), "utf8")) as {
+        file: string;
+        port: number;
+      };
+      expect(registered.file).toBe(configPath);
+      expect(url).toBe(`http://127.0.0.1:${registered.port}/mcp`);
+      expect((await mcpCall(url, "view")).isError).toBe(false);
+      const written = await mcpCall(url, "page_write", {
+        path: "restart-probe",
+        content: "# Persisted\n\nSaved before restart.",
+      });
+      expect(written.isError).toBe(false);
+      const again = await run([process.execPath, MAIN, "start", configPath], { cwd: REPO_ROOT, env });
+      expect(again.exitCode).toBe(0);
+      expect(again.stdout).toContain(url);
+      expect(Number((await readFile(join(workspace, "pid"), "utf8")).trim())).toBe(pid);
+      const firstPid = pid;
+      const restart = await run([process.execPath, MAIN, "restart", name], { cwd: REPO_ROOT, env });
+      expect(restart.exitCode).toBe(0);
+      await waitForExit(firstPid);
+      pid = Number((await readFile(join(workspace, "pid"), "utf8")).trim());
+      expect(pid).not.toBe(firstPid);
+      const after = JSON.parse(await readFile(join(workspace, "board.json"), "utf8")) as { file: string; port: number };
+      expect(after).toEqual(registered);
+      const page = await mcpCall(url, "page_read", { path: "restart-probe" });
+      expect(page.isError).toBe(false);
+      expect(page.text).toContain("Saved before restart.");
+      const stop = await run([process.execPath, MAIN, "stop", name], { cwd: REPO_ROOT, env });
+      expect(stop.exitCode).toBe(0);
+      await waitForExit(pid);
+      pid = undefined;
+    } finally {
+      const lastPid = Number(await readFile(join(workspace, "pid"), "utf8").catch(() => ""));
+      if (pid !== undefined) await killIfAlive(pid);
+      if (Number.isInteger(lastPid) && lastPid > 0 && lastPid !== pid) await killIfAlive(lastPid);
+      await rm(caseDir, { recursive: true, force: true });
+    }
+  });
+
   test("a second process cannot own the same Board on another port, and restart after it exits works", async () => {
     const caseDir = await mkdtemp(join(tmpdir(), "board-lifecycle-lock-"));
     const home = join(caseDir, "home");

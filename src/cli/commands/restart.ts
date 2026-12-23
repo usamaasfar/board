@@ -1,7 +1,6 @@
 import { defineCommand } from "citty";
-import { each } from "../boards.ts";
-import { launch } from "./start.ts";
-import { halt, target } from "./stop.ts";
+import { each, target } from "../boards.ts";
+import { halt, launch } from "../process.ts";
 
 export default defineCommand({
   meta: { name: "restart", description: "Stop and start a Board from its registered configuration, keeping its URL" },
