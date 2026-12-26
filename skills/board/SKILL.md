@@ -19,9 +19,27 @@ When asked “Where did we leave off?”, lead with what changed, what still nee
 
 ## Delegate an outcome
 
-Take a follow-up back to the room that understands it. Open a separate room for work that can progress independently. Keep quick, local decisions with you. Each room works in its own sandbox: a clone on its own branch and a microVM, so rooms run side by side without touching each other or the developer's checkout. The room can't see the conversation you're having here. Omit `branch` in `room_create` to start from the local default tip plus staged, unstaged and non-ignored untracked working files if it is checked out. Name a local branch for its committed tip only. Name a configured remote branch such as `origin/feature` to have Board fetch and pin it first; don't fetch separately. A missing remote branch or failed fetch opens no room. Use `sandbox_import` only for an explicit merge into an existing room.
+Resolve “the room” from the latest discussion, not an older plan. Before sending a follow-up, use `room_read` (with recent history if needed) to check the intended room's current scope. If two rooms are plausible or the request shifts ownership, confirm the room number and scope with the developer. When moving work, tell both rooms what each owns so they don't duplicate it. Open a separate room for independent work; keep quick, local decisions with you.
 
-Give the manager a recognizable title and a brief it can act on without another exchange. Include the outcome, relevant evidence, decisions already made, boundaries, and how you'll judge the result. Mark a suspicion as a suspicion. Leave the plan and staffing to the manager.
+### Choose and verify the starting point
+
+Each room works in an isolated clone on its own branch and in its own microVM. `room_create` pins the starting commit at admission, using the repository configured for this Board (`cwd`), not necessarily the worktree you are in.
+
+- **Omit `branch`:** Board uses the local default branch named by `origin/HEAD`, or `main` then `master` if that ref is absent. If the default is checked out in Board's repository, the room also gets its staged, unstaged and non-ignored untracked working files as uncommitted work, not a copy of the index. A different checkout contributes no working files.
+- **Name a local branch:** Board uses its committed tip only, even if that branch is checked out and dirty. Neither local path fetches.
+- **Name a configured remote branch** (e.g. `origin/feature`): Board fetches and pins it before opening the room; no separate fetch is needed. A missing branch or failed fetch opens no room, even if a tracking ref exists. If the name is ambiguous with a local branch, Board refuses it.
+
+For a normal clean start from the latest shared default, check the configured repository's branch, status and intended upstream before `room_create`. On the clean local default checkout, run `git pull --ff-only` and confirm the local tip equals the refreshed upstream (for example, `main` equals `origin/main`). Fetching alone doesn't update the local commit Board pins. If work would be disturbed, the pull fails, or the tips still differ, stop and ask before opening a room; don't stash or reset. For an intentional dirty snapshot, confirm which edits should come along and omit `branch` with that default checked out; don't clean it up just to open a room.
+
+After admission, use `room_read` to check `start` against the intended commit before relying on the room's work. `compare` is the local default tip pinned at admission even for explicit starts; it is not necessarily the start or the current landing base. Use `sandbox_import` only for an explicit merge into an existing room.
+
+### Brief the manager
+
+The manager can't see this conversation. Give it a recognizable title and a brief it can act on without another exchange:
+
+- State the outcome and why it matters. Include relevant task IDs, page paths, files, revisions and repro evidence. Mark suspicions as such.
+- Pass on decisions already made, what must stay unchanged, and any constraints on verification or publication. Leave the plan and staffing to the manager.
+- Give concrete acceptance criteria: the cases to demonstrate, the checks to run, and the evidence you need back. Ask for the exact resulting branch and commit (and any pending changes), checks actually run and their results, review findings if needed, and any unverified cases or decisions still open.
 
 For example:
 
@@ -89,12 +107,10 @@ Managers and workers read pages but don’t write them. When a room finds someth
 
 ## Review and land the work
 
-Check the result against the original brief. Ask for evidence where it matters: the failing case, the exact change, the checks run, and what remains uncertain. Send gaps back to the same room.
-
-1. Read `sandbox_diff({ room: 3 })`, then `sandbox_diff({ room: 3, path: "src/example.ts" })` for each patch you need. This asks the room's VM directly for its work against the merge base with the pinned default tip for new rooms, including feature-branch commits and uncommitted work, without writing a branch. If the VM is idle it starts first and waits until ready; every call is fresh, and ordinary `view` and `room_read` calls never start the VM. Inspecting a closed room's retained sandbox may wake its VM without reopening the room; an expired room's sandbox can't be read or recreated.
-2. Once work is accepted and the developer agrees to land it, use `sandbox_export({ room: 3, branch: "review/startup" })` to commit pending room work and create or fast-forward a local branch. Choose a branch that isn't checked out. This doesn't publish to a remote.
-3. The MCP response acknowledges a queued transfer, not its Git outcome. Read the report in recent room history. Don't retry blindly. Verify the branch tip and diff against the intended base; run appropriate checks on that revision without disturbing the developer's checkout. Make sure it matches what was accepted.
-4. If the target has commits the room lacks, use `sandbox_import({ room: 3, branch: "review/startup" })` or choose a new branch. On a merge conflict, import attempts to abort the merge. Check the room's Git state and reconcile the branches before retrying.
+1. Read the original brief and the manager's latest answer. Skim `sandbox_diff({ room: 3 })` and any patches needed to understand the scope (`sandbox_diff({ room: 3, path: "src/example.ts" })`). New rooms compare against the merge base with the pinned default tip, so the diff can include feature-branch commits and uncommitted files, not just work done for this brief. Each call is fresh and can start the VM, even for a closed room with a retained sandbox; an expired sandbox can't be read.
+2. Before export, check that the room has settled and that the handback covers the acceptance criteria and identifies the candidate revision, pending changes, checks and results, and remaining gaps. If it needs detailed review or more verification, ask the same room's manager to arrange it on the exact candidate and report the evidence. Keep the conversation moving and use the [background room watch](#watch-a-room-without-blocking) if useful; don't do that review or rerun checks yourself. Use the report to decide whether to accept the work.
+3. Once work is accepted and the developer agrees to land it, use `sandbox_export({ room: 3, branch: "review/startup" })` to commit any pending room work and create or fast-forward a local branch that isn't checked out. This doesn't publish. The acknowledgement only queues the transfer: check its Git outcome in recent room history before acting or retrying.
+4. Before landing, verify the exported branch tip and diff against the intended landing base, not just the room's pinned comparison. Confirm the export matches what was reviewed, including any pending changes it committed. If the export branch has commits the room lacks, import that branch with `sandbox_import` or choose a new export branch. On a merge conflict, import attempts to abort; ask the room to check its Git state before retrying. If the candidate changed or the landing base calls for fresh checks, send that back to the manager before landing.
 5. Merge or publish only with the developer's agreement. Update related tasks based on what actually landed.
 
 ### Watch a published room PR
