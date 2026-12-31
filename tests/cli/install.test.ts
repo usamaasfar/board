@@ -63,7 +63,7 @@ exit 1
 type Release = { archive: Uint8Array; checksum: string; corrupt: boolean };
 type InstallFixture = {
   install: string;
-  release(version: string, options?: { corrupt?: boolean }): Promise<void>;
+  release(version: string, options?: { corrupt?: boolean; bytes?: Uint8Array }): Promise<void>;
   setLatest(version: string): void;
   runInstaller(args?: string[]): Promise<CommandResult>;
   activeVersion(): Promise<string>;
@@ -123,15 +123,19 @@ async function createFixture(): Promise<InstallFixture> {
     const fixture: InstallFixture = {
       install,
       async release(version, options = {}) {
-        const releaseDir = join(caseDir, "releases", version);
-        await mkdir(releaseDir, { recursive: true });
-        const board = join(releaseDir, "board");
-        await writeFile(board, boardScript(version), { mode: 0o755 });
-        await chmod(board, 0o755);
-        const archivePath = join(releaseDir, ARCHIVE);
-        const tar = await run(["tar", "czf", archivePath, "-C", releaseDir, "board"]);
-        expectExit(tar, 0, `creating release archive ${version}`);
-        const archive = new Uint8Array(await Bun.file(archivePath).arrayBuffer());
+        let archive: Uint8Array;
+        if (options.bytes) archive = options.bytes;
+        else {
+          const releaseDir = join(caseDir, "releases", version);
+          await mkdir(releaseDir, { recursive: true });
+          const board = join(releaseDir, "board");
+          await writeFile(board, boardScript(version), { mode: 0o755 });
+          await chmod(board, 0o755);
+          const archivePath = join(releaseDir, ARCHIVE);
+          const tar = await run(["tar", "czf", archivePath, "-C", releaseDir, "board"]);
+          expectExit(tar, 0, `creating release archive ${version}`);
+          archive = new Uint8Array(await Bun.file(archivePath).arrayBuffer());
+        }
         releases.set(version, {
           archive,
           checksum: createHash("sha256").update(archive).digest("hex"),
@@ -227,6 +231,25 @@ describe("install.sh", () => {
     // Assert: the checksum failure is reported and 1.0.0 still runs.
     expect(corrupt.exitCode).toBe(1);
     expect(corrupt.stderr).toContain("the download doesn't match its checksum; nothing was installed.");
+    expect(await fixture.activeVersion()).toBe("1.0.0");
+    expect(await readdir(join(fixture.install, "versions"))).toEqual(["1.0.0"]);
+  });
+
+  test("a failed unpack leaves the previous install usable and no staging directory", async () => {
+    // Arrange: install 1.0.0.
+    await using fixture = await createFixture();
+    await fixture.release("1.0.0");
+    fixture.setLatest("1.0.0");
+    expectExit(await fixture.runInstaller(), 0, "initial install");
+
+    // Act: latest release serves a file whose checksum matches but which isn't an archive.
+    await fixture.release("1.1.0", { bytes: new TextEncoder().encode("not a tar archive") });
+    fixture.setLatest("1.1.0");
+    const broken = await fixture.runInstaller();
+
+    // Assert: the failure is reported, 1.0.0 still runs and no hidden staging directory is left.
+    expect(broken.exitCode).toBe(1);
+    expect(broken.stderr).toContain("can't unpack board 1.1.0; nothing was installed.");
     expect(await fixture.activeVersion()).toBe("1.0.0");
     expect(await readdir(join(fixture.install, "versions"))).toEqual(["1.0.0"]);
   });

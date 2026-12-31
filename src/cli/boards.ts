@@ -62,11 +62,25 @@ export async function health(reg: Registration): Promise<Health | undefined> {
   return found.name === reg.name ? found : undefined;
 }
 
+/** Posts to a private endpoint; a plain-text error becomes `{ ok: false, error }` instead of a JSON parse error. */
 export async function post(
   reg: Registration,
   path: string,
-): Promise<{ ok: boolean; error?: string; warnings?: string[] }> {
-  return (await call(reg, "POST", path)).json() as Promise<{ ok: boolean; error?: string; warnings?: string[] }>;
+): Promise<{ ok?: boolean; error?: string; warnings?: string[] }> {
+  const response = await call(reg, "POST", path);
+  const text = await response.text();
+  let body: { ok?: boolean; error?: string; warnings?: string[] } | undefined;
+  try {
+    body = JSON.parse(text) as { ok?: boolean; error?: string; warnings?: string[] };
+  } catch {
+    body = undefined;
+  }
+  if (!response.ok) {
+    const error = body?.error ?? text.trim();
+    return { ok: false, error: error || `HTTP ${response.status}` };
+  }
+  if (!body) return { ok: false, error: `Unexpected response from ${path}: ${text.trim().slice(0, 200)}` };
+  return body;
 }
 
 export const target = {
@@ -74,13 +88,14 @@ export const target = {
   all: { type: "boolean", description: "Every Board" },
 } as const;
 
-/** Runs `action` on the Board `name` names, or the only one, or with `all` every registered Board; prints each result. */
+/** Runs `action` on the Board `name` names, or the only one, or with `all` every registered or running Board; prints each result. */
 export async function each(
   name: string | undefined,
   all: boolean,
   action: (reg: Registration) => Promise<string>,
+  whenAll: () => Promise<Registration[]> = registrations,
 ): Promise<void> {
-  const targets = all ? await registrations() : [await find(name)];
+  const targets = all ? await whenAll() : [await find(name)];
   for (const reg of targets) {
     try {
       console.log(await action(reg));

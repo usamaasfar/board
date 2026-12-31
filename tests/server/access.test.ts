@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { lockBoard } from "../../src/server/lock.ts";
 import { ObservationStreams } from "../../src/server/streams.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "../..");
@@ -332,7 +333,7 @@ describe("server access", () => {
     const fixture = await createFixture();
     try {
       const board = await fixture.startBoard("access-streams");
-      const paths = ["/board/overview", "/board/detail?kind=page&path=notes/first"];
+      const paths = ["/board", "/board/overview", "/board/detail?kind=page&path=notes/first"];
       for (const path of paths) {
         const missing = await fetch(`${board.base}${path}`, {
           signal: AbortSignal.timeout(HTTP_TIMEOUT),
@@ -346,6 +347,18 @@ describe("server access", () => {
         });
         expect(wrong.status).toBe(401);
         await wrong.text();
+      }
+      for (const path of ["/board/reload", "/board/stop"]) {
+        const attempts: Record<string, string>[] = [{}, { authorization: "Bearer not-this-board's-token" }];
+        for (const headers of attempts) {
+          const response = await fetch(`${board.base}${path}`, {
+            method: "POST",
+            headers,
+            signal: AbortSignal.timeout(HTTP_TIMEOUT),
+          });
+          expect(response.status).toBe(401);
+          await response.text();
+        }
       }
 
       const controller = new AbortController();
@@ -382,6 +395,13 @@ describe("server access", () => {
       expect(statusCode(rejectedHost)).toBe(403);
       expect(rejectedHost).toContain("Invalid Host");
 
+      const rejectedBoardHost = await rawHttp(
+        board.port,
+        "GET /board HTTP/1.1\r\nHost: board.example\r\nConnection: close\r\n\r\n",
+      );
+      expect(statusCode(rejectedBoardHost)).toBe(403);
+      expect(rejectedBoardHost).toContain("Invalid Host");
+
       const rejectedOrigin = await rawHttp(
         board.port,
         rawMcpRequest({ host: `127.0.0.1:${board.port}`, origin: "https://evil.example" }),
@@ -395,6 +415,83 @@ describe("server access", () => {
       expect(local.text).toContain("No rooms.");
     } finally {
       await fixture.dispose();
+    }
+  });
+
+  test("a failed close still removes token and pid and releases the lock", async () => {
+    const caseDir = await mkdtemp(join(tmpdir(), "board-access-closefail-"));
+    const home = join(caseDir, "home");
+    const boardHome = join(caseDir, "board-home");
+    await mkdir(home, { recursive: true });
+    const env = environment(boardHome, home);
+    let child: ReturnType<typeof Bun.spawn> | undefined;
+    try {
+      const repo = await makeRepo(caseDir, env);
+      const config = join(caseDir, "board.yaml");
+      const name = "close-fail";
+      await writeFile(
+        config,
+        `name: ${name}\ncwd: ${JSON.stringify(repo)}\nmanager:\n  model: openai/gpt-4.1\n  thinking: off\nworkers: {}\n`,
+      );
+      const preload = join(caseDir, "preload.ts");
+      await writeFile(
+        preload,
+        `import { mock } from "bun:test";
+mock.module(${JSON.stringify(join(REPO_ROOT, "src/board/board.ts"))}, () => ({
+  openBoard: async () => ({
+    author: { name: "Test Developer", email: "dev@example.test", fromGit: true },
+    modelSettings: () => ({ manager: { name: "manager", model: "openai/gpt-4.1", thinking: "off" }, workers: [] }),
+    warnings: () => [],
+    close: async () => { throw new Error("close failed deliberately"); },
+  }),
+}));
+`,
+      );
+      const port = await freePort();
+      const base = `http://127.0.0.1:${port}`;
+      const workspace = join(boardHome, "workspaces", name);
+      const running = Bun.spawn(
+        [process.execPath, "--preload", preload, MAIN, "serve", config, "--port", String(port)],
+        {
+          cwd: REPO_ROOT,
+          env,
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      child = running;
+      const token = await waitFor(async () => {
+        const value = await readFile(join(workspace, "token"), "utf8")
+          .then((text) => text.trim())
+          .catch(() => "");
+        if (!value) return undefined;
+        const response = await fetch(`${base}/board`, {
+          headers: { authorization: `Bearer ${value}` },
+          signal: AbortSignal.timeout(HTTP_TIMEOUT),
+        }).catch(() => undefined);
+        if (!response?.ok) return undefined;
+        const health = (await response.json()) as { ready?: boolean };
+        return health.ready ? value : undefined;
+      }, "Board health ready");
+      const stopping = await fetch(`${base}/board/stop`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(HTTP_TIMEOUT),
+      });
+      expect(stopping.ok).toBe(true);
+      await stopping.text();
+      expect(await running.exited).toBe(1);
+      const stderr = await new Response(running.stderr).text();
+      expect(stderr).toContain("close failed deliberately");
+      expect(await Bun.file(join(workspace, "token")).exists()).toBe(false);
+      expect(await Bun.file(join(workspace, "pid")).exists()).toBe(false);
+      const lock = lockBoard(join(workspace, "lock"), false);
+      expect(lock).toBeDefined();
+      lock?.close();
+    } finally {
+      if (child && child.exitCode === null) child.kill("SIGKILL");
+      if (child) await child.exited.catch(() => {});
+      await rm(caseDir, { recursive: true, force: true });
     }
   });
 

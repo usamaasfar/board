@@ -70,6 +70,51 @@ test("open distinguishes no running Boards from an explicit missing name", async
   });
 });
 
+test("reload reports a not-ready Board's message instead of a JSON parse error", async () => {
+  await withHome(async (run, home) => {
+    const name = "notready";
+    const dir = join(home, "board", "workspaces", name);
+    await mkdir(dir, { recursive: true });
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request) {
+        const url = new URL(request.url);
+        if (request.method === "GET" && url.pathname === "/board")
+          return Response.json({
+            name,
+            file: join(home, "board.yaml"),
+            cwd: home,
+            pid: process.pid,
+            port: Number(url.port),
+            ready: false,
+          });
+        if (request.method === "POST" && url.pathname === "/board/reload")
+          return new Response("The Board isn't ready.", { status: 503 });
+        return new Response("Not found", { status: 404 });
+      },
+    });
+    try {
+      await writeFile(join(dir, "board.json"), JSON.stringify({ file: join(home, "board.yaml"), port: server.port }));
+      await writeFile(join(dir, "token"), "test-token");
+      const result = await run("reload", name);
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("kept its configuration: The Board isn't ready.");
+      expect(result.stderr).not.toContain("JSON");
+    } finally {
+      await server.stop(true);
+    }
+  });
+});
+
+test("update refuses a source checkout", async () => {
+  await withHome(async (run) => {
+    const result = await run("update");
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("runs from source");
+  });
+});
+
 test("reload --all reports every stopped registration", async () => {
   await withHome(async (run, home) => {
     for (const [name, port] of [

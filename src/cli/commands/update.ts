@@ -1,10 +1,13 @@
 import { realpathSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { defineCommand } from "citty";
-import { running } from "../boards.ts";
+import { registrations, running } from "../boards.ts";
 import { latest, VERSION } from "../version.ts";
 
-const INSTALLER = "https://raw.githubusercontent.com/usamaasfar/board/main/install.sh";
+// Tests point these at a local installer and release server, as install.sh's BOARD_RELEASES* do.
+const INSTALLER = process.env.BOARD_INSTALLER ?? "https://raw.githubusercontent.com/usamaasfar/board/main/install.sh";
 
 export default defineCommand({
   meta: { name: "update", description: "Update board to its newest release, or a version, and restart running Boards" },
@@ -12,17 +15,44 @@ export default defineCommand({
   run: async ({ args }) => {
     // An installed board is `<install>/versions/<version>/board`; one run from source updates with git.
     if (Bun.main.endsWith(".ts")) throw new Error("This board runs from source: update it with git pull.");
-    const install = dirname(dirname(dirname(realpathSync(process.execPath))));
+    const install = process.env.BOARD_INSTALL ?? dirname(dirname(dirname(realpathSync(process.execPath))));
     const version = args.version?.replace(/^v/, "") ?? (await latest());
     if (!version) throw new Error("Can't reach GitHub to find the newest release.");
     if (version === VERSION) return console.log(`board ${VERSION} is the newest.`);
-    await run(["sh", "-c", `curl -fsSL ${INSTALLER} | sh -s -- ${version}`], { BOARD_INSTALL: install });
-    // Running Boards keep the old version until they start again; their pending work stays pending.
-    if ((await running()).length) await run([join(install, "bin", "board"), "restart", "--all"]);
+    let order: number;
+    try {
+      order = Bun.semver.order(version, VERSION);
+    } catch {
+      throw new Error(`"${version}" isn't a version.`);
+    }
+    const boards = await registrations();
+    if (order < 0 && boards.length) {
+      const names = boards.map(({ name }) => name).join(", ");
+      throw new Error(
+        `Refusing to switch from board ${VERSION} to older board ${version}: board ${VERSION} has opened Board workspaces (${names}), and an older binary doesn't roll back newer data — it may refuse them ("Document ... has newer version ..."). Nothing was changed and running Boards are untouched. Stay on board ${VERSION}, or reinstall it with: board update ${VERSION}`,
+      );
+    }
+    const active = await running();
+    const scratch = await mkdtemp(join(tmpdir(), "board-update-"));
+    try {
+      const script = join(scratch, "install.sh");
+      if ((await run(["curl", "-fsSL", INSTALLER, "-o", script], { BOARD_INSTALL: install })) !== 0)
+        throw new Error(`Can't download the installer from ${INSTALLER}. Nothing was changed.`);
+      if ((await run(["sh", script, version], { BOARD_INSTALL: install })) !== 0) {
+        process.exitCode = 1;
+        return;
+      }
+    } finally {
+      await rm(scratch, { recursive: true, force: true });
+    }
+    // Boards running before the update keep the old version until they restart; stopped Boards stay stopped.
+    for (const reg of active) {
+      if ((await run([join(install, "bin", "board"), "restart", reg.name])) !== 0) process.exitCode = 1;
+    }
   },
 });
 
-async function run(command: string[], env: Record<string, string> = {}): Promise<void> {
+async function run(command: string[], env: Record<string, string> = {}): Promise<number> {
   const child = Bun.spawn(command, { env: { ...process.env, ...env }, stdio: ["inherit", "inherit", "inherit"] });
-  if ((await child.exited) !== 0) process.exit(1);
+  return await child.exited;
 }
