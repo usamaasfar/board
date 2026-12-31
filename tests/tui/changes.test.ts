@@ -897,6 +897,24 @@ describe("terminal changes view", () => {
     expect(fixture.changeRequests()).toHaveLength(2);
   });
 
+  test("Changes for a room whose sandbox was removed says so without asking for a stream", async () => {
+    await using fixture = createFixture();
+    await fixture.overview(
+      board([room({ closedAt: Date.parse("2026-01-02T00:00:00Z"), expired: true, sandbox: "none" })]),
+    );
+    await fixture.waitForScreen("expired room listed", (text) => text.includes("#1 Review changes"));
+    fixture.app.handleInput("d");
+    await fixture.waitForScreen("removed sandbox message", (text) => text.includes("Sandbox was removed"));
+    expect(fixture.changeRequests()).toHaveLength(0);
+    expect(fixture.patchRequests()).toHaveLength(0);
+    expect(fixture.screen()).not.toContain("No changes");
+    // Ctrl+R has nothing to refresh or wake for a removed sandbox.
+    fixture.app.handleInput("\x12");
+    await Bun.sleep(20);
+    expect(fixture.changeRequests()).toHaveLength(0);
+    expect(fixture.screen()).toContain("Sandbox was removed");
+  });
+
   test("the selected conversation follows again after the Board returns, even if it failed while away", async () => {
     await using fixture = createFixture();
     const first = await fixture.overview(board([room({ id: 1, title: "First" }), room({ id: 2, title: "Second" })]));
