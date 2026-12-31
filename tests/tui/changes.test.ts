@@ -897,6 +897,28 @@ describe("terminal changes view", () => {
     expect(fixture.changeRequests()).toHaveLength(2);
   });
 
+  test("the jump prompt types pasted text without escape sequences", async () => {
+    await using fixture = createFixture();
+    await fixture.overview(board([room()]));
+    await fixture.waitForScreen("room listed", (text) => text.includes("#1 Review changes"));
+    fixture.app.handleInput("/");
+    await fixture.waitForScreen("jump prompt", (text) => text.includes("enter Jump · esc Cancel"));
+
+    // An arrow key isn't text.
+    fixture.app.handleInput("\u001b[A");
+    expect(fixture.screen()).toContain("/ 14 room");
+
+    // A bracketed paste, color codes and all, fills the prompt with its printable text.
+    fixture.app.handleInput("\u001b[200~\u001b[31m1\u001b[0m\u001b[201~");
+    expect(fixture.screen()).toContain("/ 1▌");
+    fixture.app.handleInput("\x7f");
+    expect(fixture.screen()).not.toContain("/ 1▌");
+    fixture.app.handleInput("\u001b[200~1\u001b[201~");
+    fixture.app.handleInput("\r");
+    const stream = await fixture.take(isChanges, "pasted jump's changes stream");
+    expect(stream.params.get("room")).toBe("1");
+  });
+
   test("the help key list pages with PageUp and PageDown on a short terminal", async () => {
     await using fixture = createFixture(100, 12);
     await fixture.overview(board([room()]));

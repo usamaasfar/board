@@ -3,6 +3,7 @@ import {
   decodePrintableKey,
   type KeyId,
   matchesKey,
+  stripTerminalSequences,
   truncateToWidth,
   type TUI,
   type TuiMouseEvent,
@@ -223,17 +224,21 @@ function helpLines(spaced: boolean, width: number): string[] {
   return lines;
 }
 
-/** What a key types into the prompt, ignoring control sequences and keys. */
+/** Whether a character can be typed into the one-line prompt. */
+const isPrintable = (char: string) => {
+  const code = char.codePointAt(0) ?? 0;
+  return code >= 32 && code !== 127;
+};
+
+/** What a key or a bracketed paste types into the jump prompt, without terminal sequences or control characters. */
 function printableText(data: string): string | undefined {
+  // A paste arrives whole between its markers: keep its printable text, dropping any terminal sequences it carried.
+  if (data.startsWith("\u001b[200~") && data.endsWith("\u001b[201~"))
+    return [...stripTerminalSequences(data.slice(6, -6))].filter(isPrintable).join("");
   const decoded = decodePrintableKey(data);
   if (decoded !== undefined) return decoded;
   if (data.startsWith("\u001b")) return undefined;
-  return [...data].every((char) => {
-    const code = char.codePointAt(0) ?? 0;
-    return code >= 32 && code !== 127;
-  })
-    ? data
-    : undefined;
+  return [...data].every(isPrintable) ? data : undefined;
 }
 
 /**
@@ -791,7 +796,7 @@ export class App implements Component {
       return;
     }
     if (is("backspace")) {
-      this.prompt = this.prompt.slice(0, -1);
+      this.prompt = [...this.prompt].slice(0, -1).join("");
       this.tui.requestRender();
       return;
     }
