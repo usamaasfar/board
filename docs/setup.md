@@ -9,7 +9,7 @@ You're helping the developer get a Board running for their repository, ending wi
 Board needs:
 
 - macOS on Apple silicon, Linux on x64 or arm64 with KVM, or WSL2 with nested virtualization. Rooms run in microVMs.
-- Git 2.41 or newer on the host: `git --version`.
+- Git 2.31 or newer on the host: `git --version`.
 - `curl`, `tar`, and `sha256sum` or `shasum`.
 - A Git repository with at least one commit.
 
@@ -25,7 +25,7 @@ export PATH="$HOME/.board/bin:$PATH"
 board version
 ```
 
-The installer puts `board` in `~/.board/bin` and adds it to the shell's profile; the `export` covers the current shell.
+The installer puts `board` in `~/.board/bin` (or `$BOARD_HOME/bin` when set) and adds it to the shell's profile for bash and zsh; the `export` covers the current shell.
 
 ## 3. Learn the project
 
@@ -80,13 +80,13 @@ Everything else is optional. See [configuration](configuration.md).
 
 ## 6. Start the Board
 
-The developer runs this in their terminal, since it may ask them to sign in:
+The developer runs this in their terminal:
 
 ```sh
 board start .
 ```
 
-It checks the configuration, asks for missing sign-ins, pulls the image, and prints the MCP URL. Ask them for the URL.
+It checks the configuration and sign-ins, and prints the MCP URL. If it reports a missing sign-in, have them run `board login` and start it again. Ask them for the URL.
 
 ## 7. Connect
 
@@ -145,7 +145,7 @@ Then `board reload <name>`.
 
 Suggest a small, real first job from what you learned, such as finding and running one fast test and explaining what it covers, without changing code. Open it with `room_create` once the developer agrees.
 
-Show them `board open` to watch it work. Board brings the sandbox up before the manager starts; the first sandbox takes a little longer while setup runs.
+Show them `board open` to watch it work. Board brings the sandbox up before the manager starts; the first sandbox takes a little longer while its image is pulled and setup runs.
 
 Tell them the Board is ready, and what to try next: [rooms](guides/1-rooms.md).
 

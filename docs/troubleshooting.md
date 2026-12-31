@@ -5,8 +5,9 @@ Start with `board version`, `git --version`, and `board status`. Note the Board 
 ## Board won’t start
 
 - **Command not found or runtime missing:** [check the installation](setup.md#2-install-board) and make sure `~/.board/bin` is on your PATH. Don’t move the binary away from its matching `runtime/` directory.
-- **Git rejected:** put Git 2.41 or newer on the host’s PATH. Upgrading Git inside the sandbox won’t fix this.
+- **Git rejected:** put Git 2.31 or newer on the host’s PATH. Upgrading Git inside the sandbox won’t fix this.
 - **Name already registered:** inspect `board status <name>`. Start the registered file or choose a distinct name for the other Board. Don’t delete the workspace directory to resolve a naming conflict.
+- **Older board with newer workspace data:** an installed version older than the one that opened a Board may refuse it with `Document ... has newer version ...`. Its data is not rolled back; reinstall the newer release (`board update <newer>` or `install.sh`) instead of deleting `~/.board/workspaces`, then start it again.
 - **Port unavailable:** free the registered port or start the stopped Board with `--port N`. Update your client if the URL changes.
 - **Provider or service unavailable:** check the precise provider/model ID and sign in with `board login <name>`. A coding agent’s own credentials don’t automatically sign in its Board.
 
