@@ -292,6 +292,16 @@ function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> 
   });
 }
 
+type SandboxConnection = Awaited<ReturnType<typeof connectExecution>>;
+
+/** One attempt to bring a room's sandbox up, cancellable by stop/close/remove without waiting for its VM start. */
+type ConnectionAttempt = {
+  promise: Promise<SandboxConnection>;
+  cancel: (error: Error) => void;
+  /** Set once the pi-env connection is ready; a pending attempt owns no connection yet. */
+  connection?: SandboxConnection;
+};
+
 /** What the overview shows of a room's sandbox: its VM. */
 export type SandboxState = { sandbox: "running" | "idle" | "none" };
 
@@ -310,7 +320,9 @@ export type SandboxRead =
  * inspected, and stops after five idle minutes. Its clone stays until the room's sandbox is removed.
  */
 export class Sandboxes {
-  private readonly connections = new Map<number, ReturnType<typeof connectExecution>>();
+  private readonly connections = new Map<number, ConnectionAttempt>();
+  /** Set by close(), so no new VM starts while the Board is shutting down. */
+  private closed = false;
   /** Scoped holds that keep an observed room's VM up past the idle timer until they are released. */
   private readonly holds = new Map<number, number>();
   /** One live changes hub per observed room, while at least one subscriber watches it. */
@@ -320,6 +332,8 @@ export class Sandboxes {
   private readonly idle = new Map<number, Timer>();
   /** Stops under way, so a new start waits for them instead of racing the VM's stop. */
   private readonly stopping = new Map<number, Promise<void>>();
+  /** Bundle transfers run one at a time per room, so their VM and host bundle paths cannot overlap. */
+  private readonly transfers = new Map<number, Promise<void>>();
   /** Rooms whose VM runs. */
   private readonly up = new Set<number>();
   /** Changes whenever a room's VM is stopped or removed, so an overlapping inspection can't revive it. */
@@ -394,21 +408,23 @@ export class Sandboxes {
    */
   async start(room: number, signal?: AbortSignal): Promise<ExecutionEnv> {
     signal?.throwIfAborted();
+    if (this.closed) throw new Error("The Board is closing.");
     if (this.removed.has(room)) throw new Error(`Room #${room} is over: its sandbox was removed.`);
     while (this.stopping.has(room)) {
       await untilAborted(this.stopping.get(room) as Promise<void>, signal);
       signal?.throwIfAborted();
+      if (this.closed) throw new Error("The Board is closing.");
     }
     if (this.removed.has(room)) throw new Error(`Room #${room} is over: its sandbox was removed.`);
-    let connection = this.connections.get(room);
-    if (!connection) {
+    if (this.closed) throw new Error("The Board is closing.");
+    let attempt = this.connections.get(room);
+    if (!attempt) {
       signal?.throwIfAborted();
-      connection = this.connect(room);
-      this.connections.set(room, connection);
-      connection.catch(() => this.connections.delete(room));
+      attempt = this.connectAttempt(room);
+      this.connections.set(room, attempt);
     }
     this.restartIdle(room);
-    const { env } = await untilAborted(connection, signal);
+    const { env } = await untilAborted(attempt.promise, signal);
     return env;
   }
 
@@ -649,21 +665,41 @@ export class Sandboxes {
       this.watches.delete(room);
       await observation.shutdown(new Error(`Room #${room}'s sandbox stopped.`));
     }
-    const connection = this.connections.get(room);
+    const attempt = this.connections.get(room);
     this.connections.delete(room);
-    await (await connection?.catch(() => undefined))?.close();
-    await this.vm.stop(this.name(room));
+    attempt?.cancel(new Error(`Room #${room}'s sandbox stopped.`));
+    const connection = attempt?.connection;
+    if (attempt && !connection) {
+      // A cancelled attempt that has not connected yet stops its own VM if it manages to start one; don't wait.
+      this.up.delete(room);
+      this.changed();
+      return;
+    }
+    let failure: unknown;
+    try {
+      await connection?.close();
+    } catch (error) {
+      failure = error;
+    }
+    try {
+      await this.vm.stop(this.name(room));
+    } catch (error) {
+      if (failure === undefined) failure = error;
+    }
     this.up.delete(room);
     this.changed();
+    if (failure !== undefined) throw failure;
   }
 
   /** Merges a repository branch into the room's branch. Returns what Git reported. */
   async pull(room: number, branch: string): Promise<string> {
     checkBranch(branch);
-    await this.env(room);
-    return this.viaBundle(room, async (bundle) => {
-      await this.repository.bundle(bundle, branch);
-      return mergeBundle(this.vm, this.name(room), bundle, branch);
+    return this.serializeTransfer(room, async () => {
+      await this.env(room);
+      return this.viaBundle(room, async (bundle) => {
+        await this.repository.bundle(bundle, branch);
+        return mergeBundle(this.vm, this.name(room), bundle, branch);
+      });
     });
   }
 
@@ -766,11 +802,13 @@ export class Sandboxes {
   /** Puts the room's branch on a repository branch, `to`, which defaults to the room's own branch name. */
   async push(room: number, to = this.branch(room)): Promise<string> {
     checkBranch(to);
-    await this.env(room);
-    return this.viaBundle(room, async (bundle) => {
-      await exportBranch(this.vm, this.name(room), this.branch(room), bundle);
-      await this.repository.receive(bundle, this.branch(room), to);
-      return `Room #${room}'s work is on ${to}.`;
+    return this.serializeTransfer(room, async () => {
+      await this.env(room);
+      return this.viaBundle(room, async (bundle) => {
+        await exportBranch(this.vm, this.name(room), this.branch(room), bundle);
+        await this.repository.receive(bundle, this.branch(room), to);
+        return `Room #${room}'s work is on ${to}.`;
+      });
     });
   }
 
@@ -785,8 +823,9 @@ export class Sandboxes {
     this.changed();
   }
 
-  /** Stops every VM this process started, including stops already under way. */
+  /** Stops every VM this process started, including stops already under way, without waiting for pending starts. */
   async close(): Promise<void> {
+    this.closed = true;
     while (this.connections.size || this.stopping.size) {
       const pending = [...this.stopping.values()];
       const rooms = [...this.connections.keys()].filter((room) => !this.stopping.has(room));
@@ -794,54 +833,127 @@ export class Sandboxes {
     }
   }
 
-  private async connect(room: number) {
+  /** Starts one cancellable connection attempt; its promise rejects as soon as it is cancelled. */
+  private connectAttempt(room: number): ConnectionAttempt {
+    const controller = new AbortController();
+    let rejectCancelled: (error: Error) => void = () => {};
+    const cancelled = new Promise<never>((_, reject) => {
+      rejectCancelled = reject;
+    });
+    const attempt: ConnectionAttempt = {
+      promise: Promise.resolve() as unknown as Promise<SandboxConnection>,
+      cancel: (error) => {
+        controller.abort(error);
+        rejectCancelled(error);
+      },
+    };
+    const work = this.connect(room, controller.signal, attempt);
+    void work.catch(() => {});
+    attempt.promise = Promise.race([work, cancelled]);
+    // A failed or cancelled attempt no longer serves subsequent starts.
+    attempt.promise.catch(() => {
+      if (this.connections.get(room) === attempt) this.connections.delete(room);
+    });
+    return attempt;
+  }
+
+  /** Stops a failed or cancelled start's VM; a superseded attempt leaves the newer attempt's VM alone. */
+  private async cleanUpStart(
+    room: number,
+    name: string,
+    clone: string,
+    attempt: ConnectionAttempt,
+    seed: RoomSeed | null,
+  ): Promise<void> {
+    if (this.removed.has(room)) {
+      await this.vm.remove(name).catch(() => {});
+      await rm(clone, { recursive: true, force: true }).catch(() => {});
+      await rm(this.base(room), { force: true }).catch(() => {});
+      if (seed) await this.discardSeed(seed.id).catch(() => {});
+      return;
+    }
+    const current = this.connections.get(room);
+    if (current !== undefined && current !== attempt) return;
+    await this.vm.stop(name).catch(() => {});
+  }
+
+  private async connect(room: number, signal: AbortSignal, attempt: ConnectionAttempt): Promise<SandboxConnection> {
     const name = this.name(room);
     const clone = this.clone(room);
     const template = this.template();
+    const cancelled = () =>
+      signal.reason instanceof Error ? signal.reason : new Error(`Room #${room}'s sandbox stopped.`);
+    const check = () => {
+      if (signal.aborted) throw cancelled();
+      if (this.closed) throw new Error("The Board is closing.");
+      if (this.removed.has(room)) throw new Error(`Room #${room} is over: its sandbox was removed.`);
+    };
+    check();
     const { base, seed } = await this.pins(room);
-    const retained = existsSync(clone);
-    let seeded = retained && existsSync(this.base(room));
-    if (retained && base && !seeded) {
-      // The pin's checkout or setup didn't finish. Don't reuse the partial clone.
-      await this.vm.stop(name);
-      await rm(clone, { recursive: true, force: true });
-    }
-    if (!seeded) await rm(this.base(room), { force: true });
-    await mkdir(clone, { recursive: true });
-    await this.vm.start(name, template, clone);
-    if (!base && !seeded && retained) {
-      // The oldest retained rooms may predate the sidecar; only their VM checks the clone.
-      seeded = (await this.vm.run(name, "if [ -e /work/.git ]; then echo seeded; fi")) === "seeded";
-      if (!seeded && (await this.roomState(room)).state === "closed") {
+    let started = false;
+    try {
+      check();
+      const retained = existsSync(clone);
+      let seeded = retained && existsSync(this.base(room));
+      if (retained && base && !seeded) {
+        // The pin's checkout or setup didn't finish. Don't reuse the partial clone.
         await this.vm.stop(name);
-        throw new Error(`#${room} has no sandbox.`);
+        await rm(clone, { recursive: true, force: true });
       }
-    }
-    if (seeded) {
-      // A room made before the author changed commits as the current one.
-      await setAuthor(this.vm, name, this.author);
-    } else if (seed && base) {
-      await seedRoom(this.vm, name, this.seedFile(seed.id), this.branch(room), template, this.author, base, seed);
-      await Bun.write(this.base(room), base.commit);
-    } else {
-      const bundle = join(this.directory, `room-${room}.bundle`);
-      try {
-        // Keep HEAD seeding for legacy rooms that never started.
-        await this.repository.bundle(bundle, base ? `refs/heads/${base.branch}` : "HEAD");
-        await Bun.write(
-          this.base(room),
-          await seedClone(this.vm, name, bundle, this.branch(room), template, this.author, base),
-        );
-      } finally {
-        await rm(bundle, { force: true });
+      if (!seeded) await rm(this.base(room), { force: true });
+      await mkdir(clone, { recursive: true });
+      check();
+      await this.vm.start(name, template, clone);
+      started = true;
+      check();
+      if (!base && !seeded && retained) {
+        // The oldest retained rooms may predate the sidecar; only their VM checks the clone.
+        seeded = (await this.vm.run(name, "if [ -e /work/.git ]; then echo seeded; fi")) === "seeded";
+        check();
+        if (!seeded && (await this.roomState(room)).state === "closed") {
+          throw new Error(`#${room} has no sandbox.`);
+        }
+        check();
       }
+      if (seeded) {
+        // A room made before the author changed commits as the current one.
+        await setAuthor(this.vm, name, this.author);
+        check();
+      } else if (seed && base) {
+        await seedRoom(this.vm, name, this.seedFile(seed.id), this.branch(room), template, this.author, base, seed);
+        check();
+        await Bun.write(this.base(room), base.commit);
+        check();
+      } else {
+        const bundle = join(this.directory, `room-${room}.bundle`);
+        try {
+          // Keep HEAD seeding for legacy rooms that never started.
+          await this.repository.bundle(bundle, base ? `refs/heads/${base.branch}` : "HEAD");
+          const commit = await seedClone(this.vm, name, bundle, this.branch(room), template, this.author, base);
+          check();
+          await Bun.write(this.base(room), commit);
+          check();
+        } finally {
+          await rm(bundle, { force: true });
+        }
+      }
+      if (seed) await this.discardSeed(seed.id).catch(() => {});
+      check();
+      const connection = await connectExecution(this.vm, name);
+      if (signal.aborted || this.closed || this.removed.has(room)) {
+        await connection.close().catch(() => {});
+        check();
+        throw cancelled();
+      }
+      attempt.connection = connection;
+      this.up.add(room);
+      this.changed();
+      this.ensureIdle(room);
+      return connection;
+    } catch (error) {
+      if (started || this.removed.has(room)) await this.cleanUpStart(room, name, clone, attempt, seed);
+      throw error;
     }
-    if (seed) await this.discardSeed(seed.id).catch(() => {});
-    const connection = await connectExecution(this.vm, name);
-    this.up.add(room);
-    this.changed();
-    this.ensureIdle(room);
-    return connection;
   }
 
   /** Runs a read in the room's VM, guarding closed, expired and overlapping lifecycle changes. */
@@ -911,6 +1023,22 @@ export class Sandboxes {
     }
   }
 
+  /** Runs one room's bundle transfer after any earlier one has settled. */
+  private async serializeTransfer<T>(room: number, run: () => Promise<T>): Promise<T> {
+    const previous = this.transfers.get(room) ?? Promise.resolve();
+    const current = previous.then(run, run);
+    const settled = current.then(
+      () => {},
+      () => {},
+    );
+    this.transfers.set(room, settled);
+    try {
+      return await current;
+    } finally {
+      if (this.transfers.get(room) === settled) this.transfers.delete(room);
+    }
+  }
+
   private async comparison(room: number): Promise<{ base: string; branchComparison: boolean }> {
     const { base: start, seed } = await this.pins(room);
     if (seed) return { base: seed.comparison.commit, branchComparison: true };
@@ -957,11 +1085,11 @@ export class Sandboxes {
   ): Promise<WatchHandle> {
     await this.start(room, signal);
     signal.throwIfAborted();
-    const pending = this.connections.get(room);
-    if (!pending || !this.up.has(room)) throw new Error(`Room #${room}'s sandbox stopped.`);
-    const connection = await pending;
+    const attempt = this.connections.get(room);
+    if (!attempt || !this.up.has(room)) throw new Error(`Room #${room}'s sandbox stopped.`);
+    const connection = await untilAborted(attempt.promise, signal);
     signal.throwIfAborted();
-    if (this.connections.get(room) !== pending || !this.up.has(room))
+    if (this.connections.get(room) !== attempt || !this.up.has(room))
       throw new Error(`Room #${room}'s sandbox stopped.`);
     const watcher = await connection.watch(WATCH_TARGETS, onChange);
     if (signal.aborted) {
@@ -972,7 +1100,13 @@ export class Sandboxes {
   }
 
   private ensureIdle(room: number): void {
-    if (this.idle.has(room) || (this.holds.get(room) ?? 0) > 0 || this.removed.has(room) || this.stopping.has(room))
+    if (
+      this.idle.has(room) ||
+      (this.holds.get(room) ?? 0) > 0 ||
+      this.removed.has(room) ||
+      this.stopping.has(room) ||
+      this.closed
+    )
       return;
     this.restartIdle(room);
   }
@@ -980,15 +1114,20 @@ export class Sandboxes {
   private restartIdle(room: number): void {
     clearTimeout(this.idle.get(room));
     this.idle.delete(room);
-    if ((this.holds.get(room) ?? 0) > 0 || this.removed.has(room) || this.stopping.has(room)) return;
-    this.idle.set(
-      room,
-      setTimeout(async () => {
-        // Quiet for five minutes isn't idle while a manager or worker is still working: look again later.
-        if (await this.busy(room).catch(() => true)) this.restartIdle(room);
-        else await this.stop(room);
-      }, IDLE),
-    );
+    if ((this.holds.get(room) ?? 0) > 0 || this.removed.has(room) || this.stopping.has(room) || this.closed) return;
+    const timer = setTimeout(async () => {
+      if (this.idle.get(room) !== timer) return;
+      // Quiet for five minutes isn't idle while a manager or worker is still working: look again later.
+      if (await this.busy(room).catch(() => true)) {
+        if (this.idle.get(room) === timer) this.restartIdle(room);
+        return;
+      }
+      // A hold, stop or restart during the busy check wins over this timer.
+      if (this.idle.get(room) !== timer) return;
+      if ((this.holds.get(room) ?? 0) > 0 || this.removed.has(room) || this.stopping.has(room) || this.closed) return;
+      await this.stop(room);
+    }, IDLE);
+    this.idle.set(room, timer);
   }
 
   /** The room's branch in its clone. */

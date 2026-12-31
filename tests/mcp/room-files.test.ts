@@ -426,4 +426,23 @@ describe("room files over MCP", () => {
     expect(fixture.model.calls).toBe(calls);
     expect((await board.call("room_read", { room: 1, limit: 50 })).text).not.toContain("Should be refused");
   });
+
+  test("a .tar.gz collision keeps the whole archive suffix", async () => {
+    await using fixture = await createFixture({ reply: answer });
+    const board = await fixture.open();
+    await board.call("room_create", { message: "Start" });
+    await waitForAnswer(board);
+    const archive = { filename: "folder.tar.gz", data: b64("first archive") };
+    const first = await board.call("room_send", { room: 1, message: "One", files: [archive] });
+    const second = await board.call("room_send", {
+      room: 1,
+      message: "Two",
+      files: [{ filename: "folder.tar.gz", data: b64("second archive") }],
+    });
+    expect(first.text).toBe("Sent to #1. Files: /var/lib/board/folder.tar.gz");
+    expect(second.text).toBe("Sent to #1. Files: /var/lib/board/folder-2.tar.gz");
+    expect((await board.call("sandbox_read", { room: 1, path: "/var/lib/board/folder-2.tar.gz" })).text).toBe(
+      "second archive",
+    );
+  });
 });
