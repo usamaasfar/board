@@ -897,6 +897,67 @@ describe("terminal changes view", () => {
     expect(fixture.changeRequests()).toHaveLength(2);
   });
 
+  test("the selected conversation follows again after the Board returns, even if it failed while away", async () => {
+    await using fixture = createFixture();
+    const first = await fixture.overview(board([room({ id: 1, title: "First" }), room({ id: 2, title: "Second" })]));
+    await fixture.waitForScreen("both rooms", (text) => text.includes("#1 First") && text.includes("#2 Second"));
+    // The selected Rooms row is followed even before it's opened; opening moves to the other room.
+    const initial = await fixture.take(
+      (request) => request.path === "/board/detail" && request.params.get("kind") === "conversation",
+      "selected Rooms row's conversation",
+    );
+    expect(initial.params.get("room")).toBe("2");
+    fixture.app.handleInput("j");
+    fixture.app.handleInput("l");
+    const conversation = await fixture.take(
+      (request) =>
+        request.path === "/board/detail" &&
+        request.params.get("kind") === "conversation" &&
+        request.params.get("room") === "1",
+      "room 1 conversation",
+    );
+
+    // The Board goes away and the overview stream fails.
+    first.fail("The Board is stopping.");
+    await fixture.waitForScreen("disconnected", (text) => text.includes("Disconnected from tui-test"));
+
+    // While it's away, the selection moves and that detail stream fails too.
+    fixture.app.handleInput("r");
+    const failed = await fixture.take(
+      (request) =>
+        request.path === "/board/detail" && request.params.get("kind") === "conversation" && request !== conversation,
+      "detail requested while disconnected",
+    );
+    expect(failed.params.get("room")).toBe("2");
+    failed.fail("Unable to connect.");
+    await Bun.sleep(20);
+
+    // The Board is back: the new overview arrives and the selected conversation follows from current values.
+    const second = await fixture.take(
+      (request) => request.path === "/board/overview" && request !== first,
+      "reconnected overview stream",
+    );
+    second.write(board([room({ id: 1, title: "First" }), room({ id: 2, title: "Second" })]));
+    const fresh = await fixture.take(
+      (request) =>
+        request.path === "/board/detail" &&
+        request.params.get("kind") === "conversation" &&
+        request !== conversation &&
+        request !== failed,
+      "conversation followed again after reconnect",
+    );
+    expect(fresh.params.get("room")).toBe("2");
+    fresh.write({
+      view: { conversation: { id: "conversation" }, entries: [], docs: {} },
+      earlier: [],
+      queued: [{ from: "coding agent", text: "Still here", mode: "steer" }],
+    });
+    await fixture.waitForScreen(
+      "reconnected conversation",
+      (text) => text.includes("#2 Second") && text.includes("Still here") && !text.includes("Room disconnected"),
+    );
+  });
+
   test("the jump prompt types pasted text without escape sequences", async () => {
     await using fixture = createFixture();
     await fixture.overview(board([room()]));
