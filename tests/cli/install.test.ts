@@ -287,11 +287,14 @@ describe("install.sh", () => {
     expectExit(await fixture.runInstaller(["0.1.0-alpha.7"]), 0, "fresh install of an older release");
     expect(await fixture.activeVersion()).toBe("0.1.0-alpha.7");
 
-    // Each newer target is allowed with a workspace, follows semver order and replaces the previous version.
+    // Each newer target is allowed with a workspace, follows semver order, and keeps the version it replaces so
+    // Boards still running it keep their runtime until they restart; older versions beyond that are removed.
+    let previous = "0.1.0-alpha.7";
     for (const version of chain.slice(1)) {
       expectExit(await fixture.runInstaller([version]), 0, `upgrade to ${version}`);
       expect(await fixture.activeVersion()).toBe(version);
-      expect(await readdir(join(fixture.install, "versions"))).toEqual([version]);
+      expect((await readdir(join(fixture.install, "versions"))).sort()).toEqual([previous, version].sort());
+      previous = version;
     }
 
     // An older target is refused before downloading or changing anything.
@@ -300,12 +303,13 @@ describe("install.sh", () => {
     expect(older.stderr).toContain("Refusing to switch from board 0.2.0 to older board 0.1.0-beta.1");
     expect(older.stderr).toContain("Nothing was changed");
     expect(await fixture.activeVersion()).toBe("0.2.0");
-    expect(await readdir(join(fixture.install, "versions"))).toEqual(["0.2.0"]);
+    expect((await readdir(join(fixture.install, "versions"))).sort()).toEqual(["0.1.0", "0.2.0"]);
     expect(await readFile(registration, "utf8")).toContain("/tmp/acme/board.yaml");
 
-    // Same-version reinstall stays allowed, and an unorderable version is refused conservatively.
+    // Same-version reinstall stays allowed and drops the earlier version; an unorderable version is refused.
     expectExit(await fixture.runInstaller(["0.2.0"]), 0, "same-version reinstall");
     expect(await fixture.activeVersion()).toBe("0.2.0");
+    expect(await readdir(join(fixture.install, "versions"))).toEqual(["0.2.0"]);
     const unorderable = await fixture.runInstaller(["not-a-version"]);
     expect(unorderable.exitCode).toBe(1);
     expect(unorderable.stderr).toContain("Can't compare board 0.2.0 with not-a-version");

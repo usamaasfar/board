@@ -5,9 +5,10 @@
 #   curl -fsSL …/install.sh | sh -s -- 0.1.0-alpha.2     # a version; the newest release by default
 #
 # The version goes in $BOARD_HOME/versions/<version>/ (default ~/.board; board, and microsandbox's runtime beside
-# it) and replaces the others ($BOARD_HOME/bin/board links to it); `board update` sets BOARD_KEEP_VERSION so the
-# previous version stays until it has restarted running Boards. Your boards and sign-ins there stay as they are.
-# `board update` runs this again.
+# it) and $BOARD_HOME/bin/board links to it. While Board workspaces exist, the version it replaces stays on disk so
+# Boards still running it keep their runtime until they restart; the next install removes it. `board update` also
+# sets BOARD_KEEP_VERSION to keep its version until it has restarted running Boards. Your boards and sign-ins there
+# stay as they are. `board update` runs this again.
 #
 # Switching to a version that is older, or whose ordering can't be determined, is refused while Board workspaces
 # are registered: an older binary does not roll newer workspace data back and may refuse it ("Document ... has
@@ -162,11 +163,13 @@ rm -rf "$dir/versions/$version"
 mv "$staging" "$dir/versions/$version"
 ln -sfn "$dir/versions/$version/board" "$dir/bin/board"
 
-# Only the version in use stays, plus the one BOARD_KEEP_VERSION asks to keep until running Boards restart.
+# Only the version in use stays, plus the one it replaces while Board workspaces exist (Boards still running it may
+# need its runtime until they restart) and the one BOARD_KEEP_VERSION asks to keep until running Boards restart.
 for old in "$dir"/versions/*; do
   [ -e "$old" ] || continue
   name=${old##*/}
   [ "$name" = "$version" ] && continue
+  [ -n "$has_workspace" ] && [ -n "$installed" ] && [ "$name" = "$installed" ] && continue
   [ -n "${BOARD_KEEP_VERSION:-}" ] && [ "$name" = "$BOARD_KEEP_VERSION" ] && continue
   rm -rf "$old"
 done
