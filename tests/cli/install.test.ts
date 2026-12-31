@@ -1,6 +1,6 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -65,7 +65,7 @@ type InstallFixture = {
   install: string;
   release(version: string, options?: { corrupt?: boolean; bytes?: Uint8Array }): Promise<void>;
   setLatest(version: string): void;
-  runInstaller(args?: string[]): Promise<CommandResult>;
+  runInstaller(args?: string[], extraEnv?: RunEnv): Promise<CommandResult>;
   activeVersion(): Promise<string>;
   [Symbol.asyncDispose](): Promise<void>;
 };
@@ -145,8 +145,8 @@ async function createFixture(): Promise<InstallFixture> {
       setLatest(version) {
         latest = version;
       },
-      runInstaller(args = []) {
-        return run(["sh", INSTALLER, ...args], env);
+      runInstaller(args = [], extraEnv = {}) {
+        return run(["sh", INSTALLER, ...args], { ...env, ...extraEnv });
       },
       async activeVersion() {
         const result = await run([join(install, "bin", "board"), "version"], env);
@@ -254,7 +254,7 @@ describe("install.sh", () => {
     expect(await readdir(join(fixture.install, "versions"))).toEqual(["1.0.0"]);
   });
 
-  test("rollback activates the requested old version", async () => {
+  test("rollback activates the requested old version when no workspace is registered", async () => {
     // Arrange: install 1.1.0 while 1.0.0 is still a published release.
     await using fixture = await createFixture();
     await fixture.release("1.0.0");
@@ -263,7 +263,7 @@ describe("install.sh", () => {
     expectExit(await fixture.runInstaller(), 0, "initial install");
     expect(await fixture.activeVersion()).toBe("1.1.0");
 
-    // Act: request the older release by version, as `board update <version>` does.
+    // Act: request the older release directly; with no workspaces it is allowed.
     const rollback = await fixture.runInstaller(["1.0.0"]);
 
     // Assert: 1.0.0 is downloaded again and becomes the active CLI version.
@@ -271,5 +271,63 @@ describe("install.sh", () => {
     expect(rollback.stdout).toContain("Installed board 1.0.0");
     expect(await fixture.activeVersion()).toBe("1.0.0");
     expect(await readdir(join(fixture.install, "versions"))).toEqual(["1.0.0"]);
+  });
+
+  test("a registered workspace guards semver upgrades and refuses older or unorderable targets", async () => {
+    await using fixture = await createFixture();
+    const chain = ["0.1.0-alpha.7", "0.1.0-alpha.8", "0.1.0-alpha.10", "0.1.0-beta.1", "0.1.0", "0.2.0"];
+    for (const version of chain) await fixture.release(version);
+    fixture.setLatest(chain.at(-1) as string);
+    const workspace = join(fixture.install, "workspaces", "acme");
+    await mkdir(workspace, { recursive: true });
+    const registration = join(workspace, "board.json");
+    await writeFile(registration, JSON.stringify({ file: "/tmp/acme/board.yaml", port: 7373 }));
+
+    // No installed version is detectable, so even an explicit older-than-latest version is allowed.
+    expectExit(await fixture.runInstaller(["0.1.0-alpha.7"]), 0, "fresh install of an older release");
+    expect(await fixture.activeVersion()).toBe("0.1.0-alpha.7");
+
+    // Each newer target is allowed with a workspace, follows semver order and replaces the previous version.
+    for (const version of chain.slice(1)) {
+      expectExit(await fixture.runInstaller([version]), 0, `upgrade to ${version}`);
+      expect(await fixture.activeVersion()).toBe(version);
+      expect(await readdir(join(fixture.install, "versions"))).toEqual([version]);
+    }
+
+    // An older target is refused before downloading or changing anything.
+    const older = await fixture.runInstaller(["0.1.0-beta.1"]);
+    expect(older.exitCode).toBe(1);
+    expect(older.stderr).toContain("Refusing to switch from board 0.2.0 to older board 0.1.0-beta.1");
+    expect(older.stderr).toContain("Nothing was changed");
+    expect(await fixture.activeVersion()).toBe("0.2.0");
+    expect(await readdir(join(fixture.install, "versions"))).toEqual(["0.2.0"]);
+    expect(await readFile(registration, "utf8")).toContain("/tmp/acme/board.yaml");
+
+    // Same-version reinstall stays allowed, and an unorderable version is refused conservatively.
+    expectExit(await fixture.runInstaller(["0.2.0"]), 0, "same-version reinstall");
+    expect(await fixture.activeVersion()).toBe("0.2.0");
+    const unorderable = await fixture.runInstaller(["not-a-version"]);
+    expect(unorderable.exitCode).toBe(1);
+    expect(unorderable.stderr).toContain("Can't compare board 0.2.0 with not-a-version");
+    expect(await fixture.activeVersion()).toBe("0.2.0");
+  });
+
+  test("BOARD_KEEP_VERSION keeps the named version during a switch", async () => {
+    await using fixture = await createFixture();
+    await fixture.release("1.0.0");
+    await fixture.release("1.1.0");
+    fixture.setLatest("1.0.0");
+    expectExit(await fixture.runInstaller(), 0, "initial install");
+
+    fixture.setLatest("1.1.0");
+    const kept = await fixture.runInstaller(["1.1.0"], { BOARD_KEEP_VERSION: "1.0.0" });
+    expectExit(kept, 0, "install keeping the previous version");
+    expect(await fixture.activeVersion()).toBe("1.1.0");
+    expect((await readdir(join(fixture.install, "versions"))).sort()).toEqual(["1.0.0", "1.1.0"]);
+
+    // A direct install without the marker still deletes the previous version.
+    const direct = await fixture.runInstaller(["1.1.0"]);
+    expectExit(direct, 0, "reinstall without keeping");
+    expect(await readdir(join(fixture.install, "versions"))).toEqual(["1.1.0"]);
   });
 });

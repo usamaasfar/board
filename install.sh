@@ -5,13 +5,17 @@
 #   curl -fsSL …/install.sh | sh -s -- 0.1.0-alpha.2     # a version; the newest release by default
 #
 # The version goes in $BOARD_HOME/versions/<version>/ (default ~/.board; board, and microsandbox's runtime beside
-# it) and replaces the others; $BOARD_HOME/bin/board links to it. Your boards and sign-ins there stay as they are.
+# it) and replaces the others ($BOARD_HOME/bin/board links to it); `board update` sets BOARD_KEEP_VERSION so the
+# previous version stays until it has restarted running Boards. Your boards and sign-ins there stay as they are.
 # `board update` runs this again.
 #
-# Installing an older version is only safe before a newer one has opened a Board's workspace: an older binary does
-# not roll newer data back and may refuse it ("Document ... has newer version ..."). `board update` refuses that
-# switch while Boards are registered; running this script with an explicit older version bypasses that check.
-# Recovery is reinstalling the newer release; do not delete ~/.board/workspaces.
+# Switching to a version that is older, or whose ordering can't be determined, is refused while Board workspaces
+# are registered: an older binary does not roll newer workspace data back and may refuse it ("Document ... has
+# newer version ..."). Only reinstall the same version, install a newer release (including install.sh with no
+# version for the newest), or install without workspaces. Recovery from a stranded older install is reinstalling
+# the newer release (`board update <newer>` or
+# `install.sh`); do not delete $BOARD_HOME/workspaces. A direct install of a newer version switches
+# $BOARD_HOME/bin/board but does not restart running Boards (`board update` does).
 set -eu
 
 repo=usamaasfar/board
@@ -42,6 +46,97 @@ if [ -z "$version" ]; then
 fi
 version=${version#v}
 
+# Switching an existing install while Board workspaces exist must not go back to an older version (see header).
+has_workspace=
+for reg in "$dir"/workspaces/*/board.json; do
+  if [ -f "$reg" ]; then has_workspace=1; break; fi
+done
+installed=
+if [ -L "$dir/bin/board" ]; then
+  target=$(ls -ld "$dir/bin/board" 2>/dev/null | sed -n 's/.* -> //p')
+  case "$target" in
+    */versions/*/board)
+      installed=${target%/board}
+      installed=${installed##*/versions/}
+      ;;
+  esac
+fi
+if [ -n "$has_workspace" ] && [ -n "$installed" ] && [ "$version" != "$installed" ]; then
+  order=$(awk -v from="$installed" -v to="$version" '
+function parse(v, idx,    dash, core, pre, n, i, id) {
+  sub(/^v/, "", v)
+  sub(/[+].*$/, "", v)
+  dash = index(v, "-")
+  if (dash > 0) {
+    core = substr(v, 1, dash - 1)
+    pre = substr(v, dash + 1)
+    if (pre == "") return 0
+  } else {
+    core = v
+    pre = ""
+  }
+  if (core !~ /^[0-9]+\.[0-9]+\.[0-9]+$/) return 0
+  n = split(core, CORE, "\\.")
+  if (n != 3) return 0
+  for (i = 1; i <= 3; i++)
+    if (CORE[i] !~ /^(0|[1-9][0-9]*)$/) return 0
+  maj[idx] = CORE[1] + 0
+  min[idx] = CORE[2] + 0
+  pat[idx] = CORE[3] + 0
+  npre[idx] = 0
+  if (pre != "") {
+    n = split(pre, IDS, "\\.")
+    for (i = 1; i <= n; i++) {
+      id = IDS[i]
+      if (id == "" || id !~ /^[0-9A-Za-z-]+$/) return 0
+      if (id ~ /^[0-9]+$/ && id !~ /^(0|[1-9][0-9]*)$/) return 0
+      npre[idx]++
+      preid[idx, npre[idx]] = id
+    }
+  }
+  return 1
+}
+function ncmp(a, b) {
+  if (a + 0 < b + 0) return -1
+  if (a + 0 > b + 0) return 1
+  return 0
+}
+function compare(    c, i, limit, x, y, xn, yn) {
+  c = ncmp(maj[1], maj[2]); if (c != 0) return c
+  c = ncmp(min[1], min[2]); if (c != 0) return c
+  c = ncmp(pat[1], pat[2]); if (c != 0) return c
+  if (npre[1] == 0 && npre[2] == 0) return 0
+  if (npre[1] == 0) return 1
+  if (npre[2] == 0) return -1
+  limit = npre[1] < npre[2] ? npre[1] : npre[2]
+  for (i = 1; i <= limit; i++) {
+    x = preid[1, i]; y = preid[2, i]
+    xn = (x ~ /^[0-9]+$/); yn = (y ~ /^[0-9]+$/)
+    if (xn && yn) {
+      if (x + 0 < y + 0) return -1
+      if (x + 0 > y + 0) return 1
+    } else if (xn) return -1
+    else if (yn) return 1
+    else if (x < y) return -1
+    else if (x > y) return 1
+  }
+  if (npre[1] < npre[2]) return -1
+  if (npre[1] > npre[2]) return 1
+  return 0
+}
+BEGIN {
+  if (!parse(from, 1) || !parse(to, 2)) { print "unknown"; exit 0 }
+  c = compare()
+  print (c < 0 ? "newer" : c > 0 ? "older" : "same")
+}')
+  case "$order" in
+    older)
+      fail "Refusing to switch from board $installed to older board $version: board $installed has opened Board workspaces in $dir/workspaces, and an older binary doesn't roll back newer data — it may refuse them (\"Document ... has newer version ...\"). Nothing was changed. Stay on board $installed, or reinstall it with: board update $installed" ;;
+    unknown)
+      fail "Can't compare board $installed with $version while Board workspaces exist in $dir/workspaces; refusing to switch. Nothing was changed. Stay on board $installed, or reinstall it with: board update $installed" ;;
+  esac
+fi
+
 url="$downloads/v$version"
 archive="board-$platform.tar.gz"
 staging="$dir/versions/.$version"
@@ -67,8 +162,14 @@ rm -rf "$dir/versions/$version"
 mv "$staging" "$dir/versions/$version"
 ln -sfn "$dir/versions/$version/board" "$dir/bin/board"
 
-# Only the version in use stays.
-ls "$dir/versions" | grep -v "^$version\$" | while read -r old; do rm -rf "$dir/versions/$old"; done
+# Only the version in use stays, plus the one BOARD_KEEP_VERSION asks to keep until running Boards restart.
+for old in "$dir"/versions/*; do
+  [ -e "$old" ] || continue
+  name=${old##*/}
+  [ "$name" = "$version" ] && continue
+  [ -n "${BOARD_KEEP_VERSION:-}" ] && [ "$name" = "$BOARD_KEEP_VERSION" ] && continue
+  rm -rf "$old"
+done
 
 printf 'Installed board %s in %s.\n' "$version" "$dir/bin/board"
 # Puts board on PATH in the shell's profile, once. BOARD_NO_MODIFY_PATH leaves profiles alone (tests set it).

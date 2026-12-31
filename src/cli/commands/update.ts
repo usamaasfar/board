@@ -38,7 +38,7 @@ export default defineCommand({
       const script = join(scratch, "install.sh");
       if ((await run(["curl", "-fsSL", INSTALLER, "-o", script], { BOARD_INSTALL: install })) !== 0)
         throw new Error(`Can't download the installer from ${INSTALLER}. Nothing was changed.`);
-      if ((await run(["sh", script, version], { BOARD_INSTALL: install })) !== 0) {
+      if ((await run(["sh", script, version], { BOARD_INSTALL: install, BOARD_KEEP_VERSION: VERSION })) !== 0) {
         process.exitCode = 1;
         return;
       }
@@ -46,9 +46,16 @@ export default defineCommand({
       await rm(scratch, { recursive: true, force: true });
     }
     // Boards running before the update keep the old version until they restart; stopped Boards stay stopped.
+    // The old version directory stays until every restart succeeds, so running Boards keep their runtime.
+    let restarted = true;
     for (const reg of active) {
-      if ((await run([join(install, "bin", "board"), "restart", reg.name])) !== 0) process.exitCode = 1;
+      if ((await run([join(install, "bin", "board"), "restart", reg.name])) !== 0) {
+        restarted = false;
+        process.exitCode = 1;
+      }
     }
+    if (restarted && version !== VERSION)
+      await rm(join(install, "versions", VERSION), { recursive: true, force: true });
   },
 });
 

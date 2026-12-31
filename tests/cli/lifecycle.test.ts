@@ -98,10 +98,24 @@ function releasePlatform(): string {
 
 const ARCHIVE = `board-${releasePlatform()}.tar.gz`;
 
-function fixtureBoardScript(version: string, restartLog?: string): string {
-  const restart = restartLog
-    ? `if [ "$1" = "restart" ]; then printf '%s\\n' "$*" >> ${JSON.stringify(restartLog)}; exit 0; fi\n`
-    : "";
+type FixtureBoardOptions = { restartLog?: string; restartProbe?: string; restartFailMarker?: string };
+
+function fixtureBoardScript(version: string, options: FixtureBoardOptions = {}): string {
+  let restart = "";
+  if (options.restartLog) {
+    const log = JSON.stringify(options.restartLog);
+    const lines = ['if [ "$1" = "restart" ]; then', `  printf '%s\\n' "$*" >> ${log}`];
+    if (options.restartProbe)
+      lines.push(
+        `  if [ -e ${JSON.stringify(options.restartProbe)} ]; then echo old-present >> ${log}; else echo old-missing >> ${log}; fi`,
+      );
+    if (options.restartFailMarker)
+      lines.push(
+        `  if [ -e ${JSON.stringify(options.restartFailMarker)} ]; then echo "fixture restart failed" >&2; exit 1; fi`,
+      );
+    lines.push("  exit 0", "fi");
+    restart = `${lines.join("\n")}\n`;
+  }
   return `#!/bin/sh
 if [ "$1" = "version" ]; then echo ${version}; exit 0; fi
 ${restart}exit 1
@@ -109,12 +123,12 @@ ${restart}exit 1
 }
 
 /** Lays out an installed board layout at `<install>/versions/<version>/board` with `bin/board` linked to it. */
-async function installFixture(install: string, version: string, restartLog?: string): Promise<void> {
+async function installFixture(install: string, version: string, options: FixtureBoardOptions = {}): Promise<void> {
   const versionDir = join(install, "versions", version);
   await mkdir(versionDir, { recursive: true });
   await mkdir(join(install, "bin"), { recursive: true });
   const board = join(versionDir, "board");
-  await writeFile(board, fixtureBoardScript(version, restartLog), { mode: 0o755 });
+  await writeFile(board, fixtureBoardScript(version, options), { mode: 0o755 });
   await rm(join(install, "bin", "board"), { force: true });
   await symlink(board, join(install, "bin", "board"));
 }
@@ -122,11 +136,11 @@ async function installFixture(install: string, version: string, restartLog?: str
 /** A release archive whose `board` reports its version and records `restart` calls. */
 async function releaseArchive(
   version: string,
-  restartLog?: string,
+  options: FixtureBoardOptions = {},
 ): Promise<{ archive: Uint8Array; checksum: string }> {
   const dir = await mkdtemp(join(tmpdir(), "board-release-fixture-"));
   try {
-    await writeFile(join(dir, "board"), fixtureBoardScript(version, restartLog), { mode: 0o755 });
+    await writeFile(join(dir, "board"), fixtureBoardScript(version, options), { mode: 0o755 });
     const archivePath = join(dir, ARCHIVE);
     const tar = Bun.spawnSync(["tar", "czf", archivePath, "-C", dir, "board"], { stdout: "pipe", stderr: "pipe" });
     if (tar.exitCode !== 0) throw new Error("Couldn't build the test release archive.");
@@ -842,9 +856,15 @@ workers:
         join(stoppedWorkspace, "board.json"),
         `${JSON.stringify({ file: join(caseDir, "stopped.yaml"), port: await freePort() }, null, 2)}\n`,
       );
+      const oldVersion = join(install, "versions", "0.2.0");
+      const failRestart = join(caseDir, "fail-restart");
       await installFixture(install, "0.2.0");
       const prefix = await updateRunner(caseDir);
-      const release = await releaseArchive("0.3.0", restartLog);
+      const release = await releaseArchive("0.3.0", {
+        restartLog,
+        restartProbe: oldVersion,
+        restartFailMarker: failRestart,
+      });
       server = Bun.serve({
         hostname: "127.0.0.1",
         port: 0,
@@ -878,9 +898,26 @@ workers:
       expect(await readdir(join(install, "versions"))).toEqual(["0.2.0"]);
       expect((await health(baseUrl, token)).pid).toBe(pid);
 
+      await writeFile(failRestart, "fail\n");
+      const failedRestart = await run([...prefix, "update", "0.3.0"], {
+        cwd: REPO_ROOT,
+        env: updateEnv,
+        timeout: 30_000,
+      });
+      expect(failedRestart.exitCode).toBe(1);
+      expect(failedRestart.stderr).toContain("fixture restart failed");
+      // The old runtime stayed for the restart, and remains present after the failed restart.
+      expect(await readFile(restartLog, "utf8")).toBe(`restart ${name}\nold-present\n`);
+      expect((await readdir(join(install, "versions"))).sort()).toEqual(["0.2.0", "0.3.0"]);
+      expect((await run([join(install, "bin", "board"), "version"], { cwd: REPO_ROOT, env })).stdout.trim()).toBe(
+        "0.3.0",
+      );
+      expect((await health(baseUrl, token)).pid).toBe(pid);
+
+      await rm(failRestart, { force: true });
       const upgraded = await run([...prefix, "update", "0.3.0"], { cwd: REPO_ROOT, env: updateEnv, timeout: 30_000 });
       expect(upgraded.exitCode).toBe(0);
-      expect(await readFile(restartLog, "utf8")).toBe(`restart ${name}\n`);
+      expect(await readFile(restartLog, "utf8")).toBe(`restart ${name}\nold-present\nrestart ${name}\nold-present\n`);
       expect(await readdir(join(install, "versions"))).toEqual(["0.3.0"]);
       expect((await run([join(install, "bin", "board"), "version"], { cwd: REPO_ROOT, env })).stdout.trim()).toBe(
         "0.3.0",
