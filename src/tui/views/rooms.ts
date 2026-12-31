@@ -81,28 +81,57 @@ function withQueue(lines: string[], queued: QueuedInput[] | undefined, width: nu
   return [...lines, ...(lines.length ? [""] : []), ...queue];
 }
 
-/** The title comes first; settings and facts are shown only when they don't take columns from it. */
+/**
+ * The room or session id and title first: the sandbox status and facts are reserved before the title, which is
+ * ellipsized to fit. Model and thinking settings appear only when the full title and reserved facts fit with them.
+ */
 function transcriptHeader(
+  id: string,
   title: string,
   session: SessionView | undefined,
   facts: string[],
   width: number,
   sandbox = "",
 ): string[] {
-  const id = session?.model;
-  const model = id?.slice(id.indexOf("/") + 1);
+  const modelId = session?.model;
+  const model = modelId?.slice(modelId.indexOf("/") + 1);
   const settings = [model, session?.thinking].filter(Boolean).join(" · ");
-  const fits = (left: string, right: string) => visibleWidth(left) + (right ? 2 + visibleWidth(right) : 0) <= width;
-  const separateSandbox = Boolean(sandbox && !fits(title, sandbox));
-  const right = [separateSandbox ? "" : sandbox];
-  const left = settings ? `${title} · ${theme.muted(settings)}` : title;
-  const withSettings = fits(left, right[0] ?? "") ? left : title;
-  for (const fact of facts) {
-    if (!fits(separateSandbox ? sandbox : withSettings, [...right, fact].filter(Boolean).join("   "))) break;
-    right.push(fact);
+  const settingsText = settings ? theme.muted(settings) : "";
+  const idWidth = visibleWidth(id);
+  const partsWidth = (parts: string[]) =>
+    parts.reduce((total, part, index) => total + visibleWidth(part) + (index ? 3 : 0), 0);
+  const left = (shownTitle: string, withSettings: boolean) => {
+    const text = shownTitle ? `${id} ${shownTitle}` : id;
+    return withSettings && settingsText ? `${text} · ${settingsText}` : text;
+  };
+  const titleTo = (budget: number) => (budget > 0 ? truncateToWidth(title, budget, "…") : "");
+
+  // Compact fallback: the sandbox status cannot sit beside the room id on one row.
+  if (sandbox && idWidth + 2 + visibleWidth(sandbox) > width) {
+    const full = settingsText ? left(title, true) : "";
+    const first = full && visibleWidth(full) <= width ? full : left(titleTo(width - idWidth - 1), false);
+    const kept: string[] = [];
+    for (const fact of facts) {
+      if (visibleWidth(sandbox) + 2 + partsWidth([...kept, fact]) > width) break;
+      kept.push(fact);
+    }
+    return [first, spread(sandbox, kept.join("   "), width)];
   }
-  const extra = right.filter(Boolean).join("   ");
-  return separateSandbox ? [withSettings, spread(sandbox, extra, width)] : [spread(withSettings, extra, width)];
+
+  // Reserve the sandbox status and facts first; the title takes what remains.
+  let kept: string[] = sandbox ? [sandbox] : [];
+  for (const fact of facts) {
+    const next = [...kept, fact];
+    if (idWidth + 2 + partsWidth(next) <= width) kept = next;
+    else break;
+  }
+  const right = kept.join("   ");
+  const reserved = partsWidth(kept);
+  const allFacts = kept.length === (sandbox ? 1 : 0) + facts.length;
+  const full = allFacts && settingsText ? left(title, true) : undefined;
+  const withSettings = full && visibleWidth(full) + (reserved ? 2 + reserved : 0) <= width;
+  const shown = withSettings ? full : left(titleTo(width - idWidth - 1 - (reserved ? 2 + reserved : 0)), false);
+  return [spread(shown, right, width)];
 }
 
 /** Dollars, or a dash when unknown: nothing ran yet, or its model has no prices. */
@@ -206,7 +235,8 @@ export function roomDetail({
     return {
       head: [
         ...transcriptHeader(
-          theme.strong(`#${room.id} ${room.title}`),
+          theme.strong(`#${room.id}`),
+          theme.strong(room.title),
           room.sessions[0],
           roomFacts(room),
           width,
@@ -308,7 +338,8 @@ export function sessionDetail(
     return {
       head: [
         ...transcriptHeader(
-          `${theme.strong(`#${room.id}`)} ${theme.dim("›")} ${theme.strong(`${session.key}-${session.worker}`)}`,
+          `${theme.strong(`#${room.id}`)} ${theme.dim("›")}`,
+          theme.strong(`${session.key}-${session.worker}`),
           session,
           [state, theme.muted(contextUse(session)), theme.muted(dollars(session.cost))],
           width,

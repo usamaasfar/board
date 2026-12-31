@@ -34,14 +34,8 @@ export const folderEntries = (value: SandboxPath | string | undefined): FileEntr
 const STATUS_COLORS: Record<string, (text: string) => string> = { A: theme.green, D: theme.red };
 
 /** The shared room identity and last successful aggregate, before the Changes list and patch. */
-export function changesHeader(
-  room: RoomView,
-  summary: ChangesSummary | undefined,
-  width: number,
-  patch?: string,
-): string[] {
+export function changesHeader(room: RoomView, summary: ChangesSummary | undefined, width: number): string[] {
   const title = theme.strong(`#${room.id} ${room.title}`);
-  if (patch) return [truncateToWidth(title, width, "…"), patch];
   const left = `${title} ${theme.dim("› changes")}`;
   const right = summary ? diffSummary(summary) : "";
   if (visibleWidth(left) + (right ? visibleWidth(right) + 2 : 0) <= width) return [spread(left, right, width)];

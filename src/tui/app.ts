@@ -30,7 +30,7 @@ import { ListViewport } from "./list-viewport.ts";
 import { SPINNER_INTERVAL_MS } from "./style.ts";
 import { clamp, spread } from "./text.ts";
 import { theme } from "./theme.ts";
-import { changeDetail, type ChangeDetailState, patchHeader } from "./views/diff.ts";
+import { changeDetail, type ChangeDetailState } from "./views/diff.ts";
 import { pageDetail, pageList } from "./views/pages.ts";
 import { roomDetail, roomList, sessionDetail, sessionList } from "./views/rooms.ts";
 import { changesHeader, changesList, folderEntries, sandboxesList, sandboxFile, sandboxList } from "./views/sandbox.ts";
@@ -154,6 +154,10 @@ function placeShape(place: Place): string {
 }
 
 const wrapped = (index: number, length: number) => ((index % length) + length) % length;
+
+/** Whether a room's sandbox has been removed: it is expired, or closed without one. */
+const sandboxRemoved = (room: RoomView): boolean =>
+  room.expired === true || (room.closedAt !== undefined && room.sandbox === "none");
 
 const HELP_GROUPS: { heading: string; rows: [key: string, action: string][] }[] = [
   {
@@ -333,10 +337,9 @@ export class App implements Component {
     const changesRoom = changes !== undefined ? this.sandboxRoom() : undefined;
     const summary = changesRoom && this.changesSummaryFor(changesRoom);
     const change = changesRoom && this.selectedChange();
-    const narrowPatch = this.focus === "detail" && !fitsListAndDetail ? change : undefined;
     const [first, detail] =
       changesRoom && changes !== undefined
-        ? this.changeColumns(changesRoom, changes, summary, change, Boolean(narrowPatch))
+        ? this.changeColumns(changesRoom, changes, summary, change)
         : this.columns(board, section);
     if (!first) return [];
     const viewport = this.files ? this.filesViewport : this.listViewport;
@@ -382,19 +385,27 @@ export class App implements Component {
     if (showPanel) columns.push({ ...panel, width: list });
     if (showDetail && detail) columns.push(detail);
 
-    // Prose should not stretch indefinitely; Files and patches are deliberately unconstrained.
-    if (!this.files && (showDetail || (showPanel && !detail)) && columns.length) {
+    // Pages and Tasks prose stop at a readable width; conversations, Files and patches use the whole pane.
+    if (
+      !this.files &&
+      (section.kind === "page" || section.kind === "status") &&
+      (showDetail || (showPanel && !detail)) &&
+      columns.length
+    ) {
       const last = columns[columns.length - 1];
       if (last && "fill" in last) {
         const fill = last.fill;
         columns[columns.length - 1] = { ...last, fill: (w, rows, wheel) => fill(Math.min(w, 90), rows, wheel) };
       }
     }
+    const heading = changesRoom && (showPanel || showDetail) ? changesRoom : undefined;
     const frame = renderFrame(columns, width, this.tui.terminal.rows - 1, {
       title: `${theme.strong(`${board.name.charAt(0).toUpperCase()}${board.name.slice(1)}`)} ${theme.dim("·")} ${theme.muted(tilde(board.cwd))}`,
-      ...(changesRoom && {
-        header: (w) =>
-          changesHeader(changesRoom, summary, w, narrowPatch ? patchHeader(narrowPatch, w, true) : undefined),
+      ...(heading && {
+        header: {
+          from: showSidebar ? 1 : 0,
+          render: (w: number) => changesHeader(heading, summary, w),
+        },
       }),
       registerWheel: (x, y, width, rows, wheel) => this.wheelRegions.push({ x, y, width, rows, wheel }),
     });
@@ -593,20 +604,22 @@ export class App implements Component {
     ];
   }
 
-  /** Changes puts the list and its selected patch under one pinned frame header. */
+  /** Changes puts the list and its selected patch side by side under the frame's room heading. */
   private changeColumns(
     room: RoomView,
     selected: number,
     summary: ChangesSummary | undefined,
     change: FileChange | undefined,
-    patchInFrame: boolean,
   ): Column[] {
     const diff = this.currentDiff(room.id);
     const follow = this.connection.changesFollow();
     const state = follow?.room === room.id ? follow : undefined;
     const starting = Boolean(state?.loading && !state.value && room.sandbox !== "running");
-    const placeholder =
-      diff || summary?.files === 0 ? "No changes" : (state?.error ?? (starting ? "Starting sandbox…" : "Loading…"));
+    const placeholder = sandboxRemoved(room)
+      ? "Sandbox was removed"
+      : diff || summary?.files === 0
+        ? "No changes"
+        : (state?.error ?? (starting ? "Starting sandbox…" : "Loading…"));
     const list = changesList(diff, selected, this.focus === "files", placeholder);
     return change
       ? [
@@ -617,7 +630,6 @@ export class App implements Component {
             this.scroll,
             this.focus === "detail",
             this.files?.full === true,
-            patchInFrame,
           ),
         ]
       : [list];
@@ -1699,13 +1711,12 @@ export class App implements Component {
     const previousSection = currentSection ? sectionRef(currentSection) : undefined;
     this.board = board;
     if (first) this.resetDetail();
-    const gone = (room: RoomView) => room.expired === true || (room.closedAt !== undefined && room.sandbox === "none");
     for (const id of [...this.lastChanges.keys()]) {
       const stored = board.rooms.find((room) => room.id === id);
-      if (!stored || gone(stored)) this.lastChanges.delete(id);
+      if (!stored || sandboxRemoved(stored)) this.lastChanges.delete(id);
     }
     const vanished =
-      this.files && !board.rooms.some((room) => room.id === this.files?.room && !gone(room))
+      this.files && !board.rooms.some((room) => room.id === this.files?.room && !sandboxRemoved(room))
         ? this.files.room
         : undefined;
     if (vanished !== undefined) {
@@ -1852,7 +1863,7 @@ export class App implements Component {
   /** Whether the explicitly opened room should live-observe or take a closed one-shot snapshot. */
   private observationTarget(room: RoomView): "live" | "oneshot" | undefined {
     if (this.rightRoom()?.id !== room.id) return undefined;
-    if (room.expired || (room.closedAt !== undefined && room.sandbox === "none")) return undefined;
+    if (sandboxRemoved(room)) return undefined;
     if (room.closedAt !== undefined)
       return this.files?.room === room.id && this.files.changes !== undefined ? "oneshot" : undefined;
     return "live";
