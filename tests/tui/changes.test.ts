@@ -1008,6 +1008,59 @@ describe("terminal changes view", () => {
     expect(live.aborted).toBe(false);
   });
 
+  test("hunkless patches say binary only for binary files, not for an empty new file or a mode change", async () => {
+    await using fixture = createFixture();
+    const { changes } = await openChanges(fixture);
+    const empty: FileChange = { path: "empty.txt", status: "A", added: 0, removed: 0 };
+    const mode: FileChange = { path: "run.sh", status: "M", added: 0, removed: 0 };
+    changes.write(state("r1", { files: [empty, mode], added: 0, removed: 0 }));
+    const first = await fixture.take(isPatch, "empty new file's patch");
+    first.respond({
+      status: "ok",
+      path: empty.path,
+      change: empty,
+      revision: "r1",
+      file: { patch: "diff --git a/empty.txt b/empty.txt\nnew file mode 100644\nindex 0000000..e69de29\n" },
+    });
+    await fixture.waitForScreen("empty file pane", (text) => text.includes("No changes."));
+    expect(fixture.screen()).not.toContain("A binary file.");
+
+    fixture.app.handleInput("j");
+    const second = await fixture.take(
+      (request) => isPatch(request) && request.params.get("path") === "run.sh",
+      "mode-only change's patch",
+    );
+    second.respond({
+      status: "ok",
+      path: mode.path,
+      change: mode,
+      revision: "r1",
+      file: { patch: "diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n" },
+    });
+    await Bun.sleep(20);
+    expect(fixture.screen()).toContain("run.sh");
+    expect(fixture.screen()).toContain("No changes.");
+    expect(fixture.screen()).not.toContain("A binary file.");
+
+    const binary: FileChange = { path: "logo.png", status: "M", added: 0, removed: 0 };
+    changes.write(state("r2", { files: [binary], added: 0, removed: 0 }));
+    const third = await fixture.take(
+      (request) => isPatch(request) && request.params.get("path") === "logo.png",
+      "binary file's patch",
+    );
+    third.respond({
+      status: "ok",
+      path: binary.path,
+      change: binary,
+      revision: "r2",
+      file: {
+        patch:
+          "diff --git a/logo.png b/logo.png\nindex 0f49c4a..ba01f6b 100644\nBinary files a/logo.png and b/logo.png differ\n",
+      },
+    });
+    await fixture.waitForScreen("binary file pane", (text) => text.includes("A binary file."));
+  });
+
   test("the jump prompt types pasted text without escape sequences", async () => {
     await using fixture = createFixture();
     await fixture.overview(board([room()]));
