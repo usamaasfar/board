@@ -7,18 +7,22 @@ import { invert } from "../style.ts";
 import { spread, until } from "../text.ts";
 import { theme } from "../theme.ts";
 import { listColumn } from "./list.ts";
-import { diffCounts, diffSummary } from "./rooms.ts";
+import { diffCounts, diffSummary, sandboxDot } from "./rooms.ts";
 
-/** A sandbox's dot: green while its VM runs, gray otherwise. */
-const dot = (room: RoomView) => (room.sandbox === "running" ? theme.green("●") : theme.dim("●"));
+/** A sandbox's dot, as the room header shows it: blinking amber starting, red failed, green running, gray idle. */
+const dot = (room: RoomView) => sandboxDot(room.sandbox);
 
-/** Whether a sandbox runs, or is idle, or when it goes now its room is closed. */
+/** Whether a sandbox runs, is starting, failed, or is idle, or when it goes now its room is closed. */
 const lifetime = (room: RoomView) =>
   room.removeAt !== undefined
     ? theme.dim(`removed ${until(room.removeAt)}`)
     : room.sandbox === "running"
       ? theme.muted("running")
-      : theme.dim("idle");
+      : room.sandbox === "starting"
+        ? theme.amber("starting")
+        : room.sandbox === "failed"
+          ? theme.red("failed")
+          : theme.dim("idle");
 
 /** Every sandbox: its dot and room, and whether it runs or when it goes. */
 export function sandboxesList(rooms: RoomView[], selected: number, focused: boolean): Column {
