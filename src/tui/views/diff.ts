@@ -27,10 +27,9 @@ export function changeDetail(
   scroll: Scroll,
   focused: boolean,
   full: boolean,
-  headerInFrame: boolean,
 ): Column {
   return detailColumn(scroll, focused, (width) => ({
-    head: headerInFrame ? [] : [patchHeader(change, width), ""],
+    head: [patchHeader(change, width), ""],
     body: (w) => {
       if (state.error) return wrapTextOnWidth(state.error, w);
       if (!state.file) {
@@ -47,8 +46,8 @@ export function changeDetail(
 }
 
 /** A file's name and its own counts, distinct from the shared room aggregate. */
-export function patchHeader(change: FileChange, width: number, inFrame = false): string {
-  return spread(`${inFrame ? theme.dim("Changes › ") : ""}${theme.text(change.path)}`, changeCounts(change), width);
+function patchHeader(change: FileChange, width: number): string {
+  return spread(theme.text(change.path), changeCounts(change), width);
 }
 
 function wrapTextOnWidth(text: string, width: number): string[] {

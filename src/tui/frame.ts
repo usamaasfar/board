@@ -20,11 +20,18 @@ export type Column =
     }
   | { width: number; fill(width: number, rows: number, registerWheel: RegisterWheel): string[] };
 
+/** Lines pinned in a band above a suffix of the columns, right of the full-height columns before `from`. */
+interface FrameHeader {
+  /** Index of the first column under the band; earlier columns keep their full height beside it. */
+  from: number;
+  render(width: number): string[];
+}
+
 export interface FrameOptions {
   /** Laid over the top border, at its start. */
   title: string;
-  /** Lines pinned across the full box above every visible pane. */
-  header?: (width: number) => string[];
+  /** Lines pinned in a band above the columns from `header.from` on, spanning them. */
+  header?: FrameHeader;
   /** Receives the actual rendered interior rectangles, in screen coordinates. */
   registerWheel?: (x: number, y: number, width: number, rows: number, wheel: (step: number) => void) => void;
 }
@@ -34,7 +41,13 @@ export function renderFrame(columns: Column[], width: number, height: number, op
   if (width < 4 || !columns.length) return [];
   const fixed = sum(columns.slice(0, -1).map((column) => column.width + 3));
   const widths = columns.map((column, i) => (i === columns.length - 1 ? width - 4 - fixed : column.width));
-  const header = options.header?.(width - 4).slice(0, Math.max(0, height - 3)) ?? [];
+  const from = options.header ? Math.max(0, Math.min(options.header.from, columns.length)) : columns.length;
+  const headerWidth = Math.max(
+    0,
+    widths.slice(from).reduce((total, w) => total + Math.max(0, w) + 2, 0) + (columns.length - from) - 3,
+  );
+  const header =
+    options.header && from < columns.length ? options.header.render(headerWidth).slice(0, Math.max(0, height - 3)) : [];
   const headerRows = header.length ? header.length + 1 : 0;
   const rows = Math.max(0, height - 2 - headerRows);
   let x = 1;
@@ -42,37 +55,63 @@ export function renderFrame(columns: Column[], width: number, height: number, op
     const columnWidth = Math.max(0, widths[i] ?? 0);
     const left = x;
     x += columnWidth + 3;
-    return visibleLines(column, columnWidth, rows, (start, count, wheel) => {
+    // Columns left of the band keep their height; the rest start below it.
+    const below = i < from ? 0 : headerRows;
+    const bodyAt = i < from ? headerRows : 0;
+    const columnRows = rows + headerRows - below;
+    const visible = visibleLines(column, columnWidth, columnRows, (start, count, wheel) => {
       const top = Math.max(0, start);
-      const bottom = Math.min(rows, start + count);
-      if (bottom > top) options.registerWheel?.(left, top + 1 + headerRows, columnWidth + 2, bottom - top, wheel);
+      const bottom = Math.min(columnRows, start + count);
+      if (bottom > top) options.registerWheel?.(left, top + 1 + below, columnWidth + 2, bottom - top, wheel);
     });
+    return { ...visible, bodyAt };
   });
 
-  const rule = (join: string) => widths.map((w) => "─".repeat(w + 2)).join(join);
+  const rule = (join: string) => widths.map((w) => "─".repeat(Math.max(0, w + 2))).join(join);
+  const cell = (i: number, lineIndex: number) => {
+    const column = cells[i];
+    if (!column) return "";
+    const { lines, flushFrom } = column;
+    const line = lines[lineIndex] ?? "";
+    const w = widths[i] ?? 0;
+    return lineIndex >= flushFrom
+      ? truncateToWidth(line, w + 2, "…", true)
+      : ` ${truncateToWidth(line, w, "…", true)} `;
+  };
+  const borderOf = (plain: string[], i: number) => {
+    const left = plain[i - 1]?.endsWith("─") ?? false;
+    const right = plain[i]?.startsWith("─") ?? false;
+    return theme.line(left && right ? "┼" : right ? "├" : left ? "┤" : "│");
+  };
+  const band = Array.from({ length: headerRows }, (_, t) => {
+    const prefix = Array.from({ length: from }, (_, j) => cell(j, t));
+    const plain = prefix.map(stripAnsi);
+    let line = "";
+    for (let j = 0; j < from; j++) line += borderOf(plain, j) + (prefix[j] ?? "");
+    const leftRule = plain[from - 1]?.endsWith("─") ?? false;
+    if (t < header.length) {
+      const separator = theme.line(leftRule ? "┤" : "│");
+      return `${line}${separator} ${truncateToWidth(header[t] ?? "", headerWidth, "…", true)} ${theme.line("│")}`;
+    }
+    const separator = theme.line(leftRule ? "┼" : "├");
+    const suffix = widths
+      .slice(from)
+      .map((w) => "─".repeat(Math.max(0, w + 2)))
+      .join("┬");
+    return `${line}${separator}${theme.line(`${suffix}┤`)}`;
+  });
   const body = Array.from({ length: rows }, (_, row) => {
-    const inside = cells.map(({ lines, flushFrom }, i) => {
-      const line = lines[row] ?? "";
-      const w = widths[i] ?? 0;
-      return row >= flushFrom ? truncateToWidth(line, w + 2, "…", true) : ` ${truncateToWidth(line, w, "…", true)} `;
-    });
+    const inside = cells.map(({ bodyAt }, i) => cell(i, bodyAt + row));
     // A border meets a flush rule beside it with a junction: a plain `│` sits mid-cell and leaves a gap before `─`.
     const plain = inside.map(stripAnsi);
-    const border = (i: number) => {
-      const left = plain[i - 1]?.endsWith("─") ?? false;
-      const right = plain[i]?.startsWith("─") ?? false;
-      return theme.line(left && right ? "┼" : right ? "├" : left ? "┤" : "│");
-    };
-    return inside.map((cell, i) => border(i) + cell).join("") + border(inside.length);
+    return inside.map((text, i) => borderOf(plain, i) + text).join("") + borderOf(plain, inside.length);
   });
-  const top = header.length ? `╭${"─".repeat(width - 2)}╮` : `╭${rule("┬")}╮`;
-  const pinned = header.length
-    ? [
-        ...header.map((line) => `${theme.line("│")} ${truncateToWidth(line, width - 4, "…", true)} ${theme.line("│")}`),
-        theme.line(`├${rule("┬")}┤`),
-      ]
-    : [];
-  return [overlay(top, ` ${options.title} `), ...pinned, ...body, theme.line(`╰${rule("┴")}╯`)];
+  const top = header.length
+    ? `╭${widths
+        .map((w, i) => "─".repeat(Math.max(0, w + 2)) + (i < widths.length - 1 ? (i + 1 <= from ? "┬" : "─") : ""))
+        .join("")}╮`
+    : `╭${rule("┬")}╮`;
+  return [overlay(top, ` ${options.title} `), ...band, ...body, theme.line(`╰${rule("┴")}╯`)];
 }
 
 function visibleLines(column: Column, width: number, rows: number, registerWheel: RegisterWheel) {
