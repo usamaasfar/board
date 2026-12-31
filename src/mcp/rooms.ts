@@ -198,7 +198,7 @@ export function roomTools(register: Register) {
     "room_create",
     {
       description:
-        "Open a room and brief its manager. Omit branch to start at the local default tip plus working files if checked out. A local branch starts at its committed tip only. A configured remote branch (e.g. origin/feature) is fetched and pinned before opening; failure opens no room. The sandbox starts before the manager. The title defaults to the message's first line.",
+        "Open a room and brief its manager. Omit branch to start at the local default tip plus working files if checked out. A local branch starts at its committed tip only. A configured remote branch (e.g. origin/feature) is fetched and pinned before opening; failure opens no room. The sandbox starts before the manager. The title defaults to the message's first non-empty line (at most 80 characters, or Untitled).",
       inputSchema: z.object({
         message: z.string().min(1),
         title: z.string().min(1).max(80).optional(),
