@@ -2,7 +2,7 @@ import * as z from "zod";
 import type { Board } from "../board/board.ts";
 import type { Said } from "../board/rooms/history.ts";
 import type { RoomWait } from "../board/rooms/rooms.ts";
-import { hasControl, MAX_SEND_BYTES, MAX_SEND_FILES } from "../board/sandbox/files.ts";
+import { BASE64, hasControl, MAX_SEND_BYTES, MAX_SEND_FILES } from "../board/sandbox/files.ts";
 import type { Register } from "./server.ts";
 
 type Room = Awaited<ReturnType<Board["rooms"]["list"]>>[number];
@@ -21,8 +21,6 @@ export const roomLines = (rooms: Room[]) =>
     .join("\n") || "No rooms.";
 
 const room = z.number().int().positive().describe("The room's number: 3 for #3.");
-
-const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
 /** Validates and decodes a `room_send` files list: bare names, strict base64, and the send's size and count caps. */
 function decodeFiles(files: readonly { filename: string; data: string }[]) {

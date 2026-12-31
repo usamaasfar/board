@@ -53,6 +53,14 @@ export async function sandboxImport(
   return `Importing ${branch} into #${id}. Its manager will say how it went.`;
 }
 
+async function sandboxDownload(
+  { rooms }: { rooms: Pick<Rooms, "downloadCopy"> },
+  { room: id, path }: { room: number; path: string },
+  signal?: AbortSignal,
+) {
+  return JSON.stringify(await rooms.downloadCopy(id, path, signal));
+}
+
 export async function sandboxExport(
   { rooms }: { rooms: Pick<Rooms, "push"> },
   { room: id, branch }: { room: number; branch?: string },
@@ -82,6 +90,18 @@ export function sandboxTools(register: Register) {
       }),
     },
     sandboxRead,
+  );
+  register(
+    "sandbox_download",
+    {
+      description:
+        "Download one regular file or one directory tree from a room's sandbox as JSON: a file returns {kind:'file',path,size,sha256,data}, and a directory walks recursively into {kind:'tree',path,files:[{path,size,sha256,data}]}. Read-only; closed retained sandboxes may wake without reopening. Refuses symlinks or special files anywhere in a tree, naming the path; skips .git and never returns empty directories. One bounded transfer per call: at most 512 returned files, 8 MiB total raw, 4096 visited non-.git entries, relative paths at most 1024 bytes and 256 KiB total, depth 32. Node.js is checked only when this tool runs, inside the VM before any read or mutation (the shipped node:24 image has it); other tools and an image without Node work normally until this tool is called. Direct output is small-only because model-facing clients truncate large results; use scripts/sandbox-copy.ts for real file and tree transfers.",
+      inputSchema: z.object({
+        room,
+        path: z.string().min(1).describe("An absolute sandbox path under /work or /var/lib/board."),
+      }),
+    },
+    sandboxDownload,
   );
   register(
     "sandbox_import",

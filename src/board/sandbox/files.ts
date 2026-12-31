@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Diff, FileChange, FileEntry, SandboxPath } from "../../shared/sandbox.ts";
 
 /*
@@ -16,10 +16,25 @@ export const MAX_SEND_BYTES = 2 * 1024 * 1024;
 export const MAX_SEND_FILES = 8;
 
 /** The room-owned directory inside the room's VM, outside the checkout at `/work`. */
-const FILE_AREA = "/var/lib/board";
+export const FILE_AREA = "/var/lib/board";
 
 /** The file area refuses more placements once it already holds this many MiB. */
 const FILE_AREA_LIMIT_MB = 256;
+
+/** Largest decoded file one `sandbox_download` call carries. */
+export const MAX_COPY_BYTES = 8 * 1024 * 1024;
+/** Largest file count in one downloaded tree. */
+const MAX_COPY_FILES = 512;
+/** Longest path or relative path in one copy request, in UTF-8 bytes. */
+const MAX_COPY_PATH_BYTES = 1024;
+/** Longest single path segment, in UTF-8 bytes. */
+const MAX_COPY_SEGMENT_BYTES = 255;
+/** Total relative path bytes in one downloaded tree. */
+const MAX_COPY_PATH_TOTAL_BYTES = 256 * 1024;
+/** Deepest relative path in one downloaded tree. */
+const MAX_COPY_DEPTH = 32;
+/** Strict base64 shared by `room_send` and sandbox copy inputs. */
+export const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
 const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
 
@@ -70,6 +85,174 @@ const CONTROL_CHAR = (char: string) => {
 
 /** Whether a value contains a NUL or other control character. */
 export const hasControl = (value: string): boolean => [...value].some(CONTROL_CHAR);
+
+/** Whether a segment is a usable name in a path or tree. */
+function validName(segment: string): boolean {
+  return (
+    segment.length > 0 &&
+    Buffer.byteLength(segment, "utf8") <= MAX_COPY_SEGMENT_BYTES &&
+    !segment.includes("/") &&
+    !hasControl(segment) &&
+    segment !== "." &&
+    segment !== ".." &&
+    segment.toLowerCase() !== ".git"
+  );
+}
+
+/** Whether a path segment is allowed in download paths: no backslash either. */
+const copySegment = (segment: string): boolean => validName(segment) && !segment.includes("\\");
+
+/** A download path: the literal root and, when strictly under it, its relative path. */
+export function downloadAddress(path: string): { root: typeof FILE_AREA | "/work"; relative: string } {
+  if (hasControl(path)) throw new Error(`Path ${JSON.stringify(path)} contains a control character.`);
+  if (Buffer.byteLength(path, "utf8") > MAX_COPY_PATH_BYTES)
+    throw new Error(`Path ${JSON.stringify(path)} is longer than ${MAX_COPY_PATH_BYTES} bytes.`);
+  const root =
+    path === "/work" || path.startsWith("/work/")
+      ? "/work"
+      : path === FILE_AREA || path.startsWith(`${FILE_AREA}/`)
+        ? FILE_AREA
+        : undefined;
+  if (!root)
+    throw new Error(`Path ${JSON.stringify(path)} must be /work or ${FILE_AREA}, or strictly under one of them.`);
+  const relative = path === root ? "" : path.slice(root.length + 1);
+  if (relative) {
+    for (const segment of relative.split("/")) {
+      if (!segment || segment.includes("\\") || !copySegment(segment))
+        throw new Error(
+          `Path ${JSON.stringify(path)} must have segments without /, \\, control characters, ., .. or .git.`,
+        );
+    }
+  } else if (path !== root) {
+    throw new Error(`Path ${JSON.stringify(path)} must name a file or directory under /work/ or ${FILE_AREA}/.`);
+  }
+  return { root, relative };
+}
+
+/** Validates a downloaded tree's relative paths: limits, allowed segments, duplicates and file/directory conflicts. */
+function validateDownloadTreePaths(paths: readonly string[]): void {
+  if (!paths.length) throw new Error("A tree must contain at least one file.");
+  if (paths.length > MAX_COPY_FILES) throw new Error(`A tree holds at most ${MAX_COPY_FILES} files.`);
+  const files = new Set<string>();
+  const dirs = new Set<string>();
+  let totalBytes = 0;
+  for (const path of paths) {
+    if (!path) throw new Error("Each tree file needs a relative path.");
+    const bytes = Buffer.byteLength(path, "utf8");
+    if (bytes > MAX_COPY_PATH_BYTES)
+      throw new Error(`Relative path ${JSON.stringify(path)} is longer than ${MAX_COPY_PATH_BYTES} bytes.`);
+    totalBytes += bytes;
+    if (totalBytes > MAX_COPY_PATH_TOTAL_BYTES)
+      throw new Error(`The tree's relative paths total more than ${MAX_COPY_PATH_TOTAL_BYTES} bytes.`);
+    const segments = path.split("/");
+    if (segments.length > MAX_COPY_DEPTH)
+      throw new Error(`Relative path ${JSON.stringify(path)} is deeper than ${MAX_COPY_DEPTH} segments.`);
+    for (const segment of segments) {
+      if (!segment || !copySegment(segment))
+        throw new Error(
+          `Relative path ${JSON.stringify(path)} must have segments without /, \\, control characters, ., .. or .git.`,
+        );
+    }
+    if (files.has(path)) throw new Error(`Relative path ${JSON.stringify(path)} appears more than once.`);
+    files.add(path);
+    for (let i = 1; i < segments.length; i++) dirs.add(segments.slice(0, i).join("/"));
+  }
+  for (const path of files) {
+    if (dirs.has(path)) throw new Error(`Relative path ${JSON.stringify(path)} is both a file and a directory.`);
+  }
+}
+
+/** A downloaded regular file or directory tree, with base64 file data for the JSON reply. */
+export type CopyDownloadResult =
+  | { kind: "file"; path: string; size: number; sha256: string; data: string }
+  | {
+      kind: "tree";
+      path: string;
+      files: { path: string; size: number; sha256: string; data: string }[];
+    };
+
+/** A parsed download container: metadata verified against the raw bytes copied out of the VM. */
+type ParsedDownload =
+  | { kind: "file"; size: number; sha256: string; bytes: Buffer }
+  | { kind: "tree"; files: { path: string; size: number; sha256: string; bytes: Buffer }[] };
+
+/** Validates the downloaded container (header length + JSON metadata + raw bytes) before the host uses it. */
+export function parseDownloadContainer(buffer: Buffer): ParsedDownload {
+  const invalid = () => new Error("Unexpected output from the room's sandbox.");
+  if (buffer.length < 4) throw invalid();
+  const headerLength = buffer.readUInt32BE(0);
+  if (headerLength < 2 || headerLength > buffer.length - 4) throw invalid();
+  let meta: unknown;
+  try {
+    meta = JSON.parse(buffer.subarray(4, 4 + headerLength).toString("utf8"));
+  } catch {
+    throw invalid();
+  }
+  if (!meta || typeof meta !== "object" || Array.isArray(meta)) throw invalid();
+  const record = meta as Record<string, unknown>;
+  const keys = Object.keys(record).sort().join("\0");
+  const raw = buffer.subarray(4 + headerLength);
+  if (record.kind === "file") {
+    if (
+      keys !== "kind\0sha256\0size" ||
+      !Number.isSafeInteger(record.size) ||
+      (record.size as number) < 0 ||
+      (record.size as number) > MAX_COPY_BYTES ||
+      typeof record.sha256 !== "string" ||
+      !/^[0-9a-f]{64}$/.test(record.sha256)
+    )
+      throw invalid();
+    if (raw.length !== record.size) throw invalid();
+    const sha256 = createHash("sha256").update(raw).digest("hex");
+    if (sha256 !== record.sha256) throw new Error("Downloaded file checksum mismatch.");
+    return { kind: "file", size: raw.length, sha256, bytes: Buffer.from(raw) };
+  }
+  if (record.kind === "tree") {
+    if (
+      keys !== "files\0kind" ||
+      !Array.isArray(record.files) ||
+      !record.files.length ||
+      record.files.length > MAX_COPY_FILES
+    )
+      throw invalid();
+    const entries: { path: string; size: number; sha256: string }[] = [];
+    let total = 0;
+    for (const entry of record.files) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw invalid();
+      const item = entry as Record<string, unknown>;
+      if (Object.keys(item).sort().join("\0") !== "path\0sha256\0size") throw invalid();
+      if (
+        typeof item.path !== "string" ||
+        typeof item.sha256 !== "string" ||
+        !/^[0-9a-f]{64}$/.test(item.sha256) ||
+        !Number.isSafeInteger(item.size) ||
+        (item.size as number) < 0 ||
+        (item.size as number) > MAX_COPY_BYTES
+      )
+        throw invalid();
+      total += item.size as number;
+      if (total > MAX_COPY_BYTES) throw invalid();
+      entries.push({ path: item.path, size: item.size as number, sha256: item.sha256 });
+    }
+    try {
+      validateDownloadTreePaths(entries.map((entry) => entry.path));
+    } catch {
+      throw invalid();
+    }
+    if (raw.length !== total) throw invalid();
+    let offset = 0;
+    const files: { path: string; size: number; sha256: string; bytes: Buffer }[] = [];
+    for (const entry of entries) {
+      const slice = raw.subarray(offset, offset + entry.size);
+      offset += entry.size;
+      const sha256 = createHash("sha256").update(slice).digest("hex");
+      if (sha256 !== entry.sha256) throw new Error("Downloaded tree file checksum mismatch.");
+      files.push({ path: entry.path, size: entry.size, sha256, bytes: Buffer.from(slice) });
+    }
+    return { kind: "tree", files };
+  }
+  throw invalid();
+}
 
 /** Absolute paths under `/work/` or the room's file area only; control characters and dot segments are refused. */
 export function addressablePath(path: string): FileAddress {
@@ -212,6 +395,317 @@ printf '%s' ${quote(output.end)}`;
 /** The final paths the placement script printed, in the order its files were given. */
 export function placeOutput(output: string, frame: Frame): string[] {
   return framed(output, frame).split(frame.separator).filter(Boolean);
+}
+
+/**
+ * The in-VM download script's Node program. It receives the root, relative path and temp path as quoted argv values,
+ * never embeds untrusted data in the program, and stays read-only outside its own temp container. It opens files and
+ * directories descriptor-relatively with `O_NOFOLLOW`/`O_NONBLOCK`, checks `fstat`, refuses symlinks and special
+ * files anywhere naming the path, skips `.git`, omits empty directories, counts every other visited entry against
+ * `MAX_VISITED_ENTRIES`, and enforces the file-count, raw-size, path/depth and total-path bounds. It writes one
+ * metadata-plus-raw-bytes container to the temp file for the host to download and verify; nothing is written to the
+ * room's file area or checkout.
+ */
+const DOWNLOAD_NODE_SCRIPT = String.raw`import fs from "node:fs";
+import crypto from "node:crypto";
+
+const O = fs.constants;
+const MAX_FILE = 8 * 1024 * 1024;
+const MAX_FILES = 512;
+const MAX_VISITED_ENTRIES = 4096;
+const MAX_PATH = 1024;
+const MAX_SEGMENT = 255;
+const MAX_TOTAL_PATH = 256 * 1024;
+const MAX_DEPTH = 32;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+
+const fail = (message) => { throw new Error(message); };
+const fdPath = (fd, name) => "/proc/self/fd/" + fd + "/" + name;
+const close = (fd) => { if (fd !== undefined) try { fs.closeSync(fd); } catch {} };
+const nameOk = (name) =>
+  typeof name === "string" &&
+  name.length > 0 &&
+  Buffer.byteLength(name, "utf8") <= MAX_SEGMENT &&
+  !name.includes("/") &&
+  !name.includes("\\") &&
+  !CONTROL.test(name) &&
+  name !== "." &&
+  name !== ".." &&
+  name.toLowerCase() !== ".git";
+
+function writeAll(fd, bytes) {
+  let offset = 0;
+  while (offset < bytes.length) {
+    const written = fs.writeSync(fd, bytes, offset, bytes.length - offset);
+    if (written <= 0) fail("Could not write to the download container.");
+    offset += written;
+  }
+}
+
+function openRoot(root) {
+  if (
+    typeof root !== "string" ||
+    !root.startsWith("/") ||
+    root === "/" ||
+    root.endsWith("/") ||
+    root.includes("\\") ||
+    CONTROL.test(root)
+  )
+    fail("Invalid sandbox root.");
+  let fd;
+  try {
+    fd = fs.openSync(root, O.O_RDONLY | O.O_DIRECTORY | O.O_NOFOLLOW | O.O_NONBLOCK);
+  } catch (error) {
+    if (error.code === "ENOENT") fail("No directory at " + root + ".");
+    if (error.code === "ELOOP") fail(root + " is a symbolic link; refusing to follow it.");
+    fail("Cannot open " + root + ": " + error.message);
+  }
+  try {
+    const real = fs.readlinkSync("/proc/self/fd/" + fd);
+    if (real !== root) fail(root + " resolves to " + real + "; refusing to follow it.");
+  } catch (error) {
+    close(fd);
+    if (error && error.message) throw error;
+    fail("Cannot verify " + root + ".");
+  }
+  return fd;
+}
+
+function writeDownloadContainer(tempPath, meta, buffers) {
+  const header = Buffer.from(JSON.stringify(meta), "utf8");
+  const prefix = Buffer.alloc(4);
+  prefix.writeUInt32BE(header.length, 0);
+  let fd;
+  let created = false;
+  try {
+    try {
+      fd = fs.openSync(tempPath, O.O_WRONLY | O.O_CREAT | O.O_EXCL | O.O_NOFOLLOW, 0o600);
+      created = true;
+    } catch (error) {
+      if (error.code === "EEXIST") fail("The download temp file already exists.");
+      fail("Cannot create download temp file: " + error.message);
+    }
+    writeAll(fd, prefix);
+    writeAll(fd, header);
+    for (const bytes of buffers) writeAll(fd, bytes);
+    fs.fsyncSync(fd);
+    close(fd);
+    fd = undefined;
+    created = false;
+  } finally {
+    close(fd);
+    if (created) try { fs.unlinkSync(tempPath); } catch {}
+  }
+}
+
+function readFileFrom(parentFd, name, full, expected) {
+  let fd;
+  try {
+    fd = fs.openSync(fdPath(parentFd, name), O.O_RDONLY | O.O_NOFOLLOW | O.O_NONBLOCK);
+  } catch (error) {
+    if (error.code === "ELOOP") fail(full + " is a symbolic link; refusing to follow it.");
+    fail("Cannot open " + full + ": " + error.message);
+  }
+  try {
+    const opened = fs.fstatSync(fd);
+    if (!opened.isFile()) fail(full + " is a special file; only regular files and directories are downloaded.");
+    if (opened.dev !== expected.dev || opened.ino !== expected.ino)
+      fail(full + " changed while reading; refusing.");
+    if (opened.size > MAX_FILE) fail(full + " is " + opened.size + " bytes; downloads are limited to 8 MiB.");
+    const chunks = [];
+    const buffer = Buffer.allocUnsafe(256 * 1024);
+    let size = 0;
+    for (;;) {
+      const count = fs.readSync(fd, buffer, 0, buffer.length, null);
+      if (count <= 0) break;
+      size += count;
+      if (size > MAX_FILE) fail(full + " is larger than 8 MiB; refusing to download it.");
+      chunks.push(Buffer.from(buffer.subarray(0, count)));
+    }
+    return Buffer.concat(chunks, size);
+  } finally {
+    close(fd);
+  }
+}
+
+function walkTree(dirFd, relPrefix, depth, rootLabel, files, state) {
+  const names = fs.readdirSync("/proc/self/fd/" + dirFd).sort();
+  for (const name of names) {
+    if (name.toLowerCase() === ".git") continue;
+    state.visited += 1;
+    if (state.visited > MAX_VISITED_ENTRIES)
+      fail("The downloaded tree has more than " + MAX_VISITED_ENTRIES + " visited entries.");
+    const rel = relPrefix ? relPrefix + "/" + name : name;
+    const full = rootLabel + "/" + rel;
+    if (!nameOk(name)) fail(full + " is not a valid tree path name.");
+    let stat;
+    try {
+      stat = fs.lstatSync(fdPath(dirFd, name));
+    } catch (error) {
+      fail("Cannot inspect " + full + ": " + error.message);
+    }
+    if (stat.isSymbolicLink()) fail(full + " is a symbolic link; refusing to follow it.");
+    if (stat.isDirectory()) {
+      if (depth + 1 > MAX_DEPTH) fail(full + " is deeper than " + MAX_DEPTH + " levels.");
+      let child;
+      try {
+        child = fs.openSync(fdPath(dirFd, name), O.O_RDONLY | O.O_DIRECTORY | O.O_NOFOLLOW | O.O_NONBLOCK);
+      } catch (error) {
+        if (error.code === "ELOOP") fail(full + " is a symbolic link; refusing to follow it.");
+        fail("Cannot open " + full + ": " + error.message);
+      }
+      try {
+        const opened = fs.fstatSync(child);
+        if (!opened.isDirectory() || opened.dev !== stat.dev || opened.ino !== stat.ino)
+          fail(full + " changed while reading; refusing.");
+        walkTree(child, rel, depth + 1, rootLabel, files, state);
+      } finally {
+        close(child);
+      }
+      continue;
+    }
+    if (!stat.isFile()) fail(full + " is a special file; only regular files and directories are downloaded.");
+    const segments = rel.split("/");
+    if (segments.length > MAX_DEPTH) fail(full + " is deeper than " + MAX_DEPTH + " levels.");
+    const pathBytes = Buffer.byteLength(rel, "utf8");
+    if (pathBytes > MAX_PATH) fail(full + " has a relative path longer than " + MAX_PATH + " bytes.");
+    state.totalPath += pathBytes;
+    if (state.totalPath > MAX_TOTAL_PATH)
+      fail("The downloaded tree has more than " + MAX_TOTAL_PATH + " bytes of relative paths.");
+    state.fileCount += 1;
+    if (state.fileCount > MAX_FILES) fail("The downloaded tree has more than " + MAX_FILES + " files.");
+    const bytes = readFileFrom(dirFd, name, full, stat);
+    state.totalSize += bytes.length;
+    if (state.totalSize > MAX_FILE) fail("The downloaded tree is larger than 8 MiB.");
+    files.push({ path: rel, bytes });
+  }
+}
+
+function writeTreeContainer(tempPath, label, files) {
+  if (!files.length) fail(label + " contains no files to download.");
+  files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  writeDownloadContainer(
+    tempPath,
+    {
+      kind: "tree",
+      files: files.map((file) => ({
+        path: file.path,
+        size: file.bytes.length,
+        sha256: crypto.createHash("sha256").update(file.bytes).digest("hex"),
+      })),
+    },
+    files.map((file) => file.bytes),
+  );
+  process.stdout.write("ok\n");
+}
+
+function doDownload(root, relative, tempPath) {
+  let segments = [];
+  if (relative !== "") {
+    if (typeof relative !== "string" || Buffer.byteLength(relative, "utf8") > MAX_PATH) fail("Invalid sandbox path.");
+    segments = relative.split("/");
+    for (const segment of segments) if (!nameOk(segment)) fail("Invalid sandbox path.");
+  }
+  if (typeof tempPath !== "string" || !tempPath.startsWith("/tmp/") || Buffer.byteLength(tempPath, "utf8") > 1024)
+    fail("Invalid download temp path.");
+  const rootFd = openRoot(root);
+  let current = rootFd;
+  let owned = false;
+  try {
+    if (!segments.length) {
+      const files = [];
+      const state = { visited: 0, fileCount: 0, totalSize: 0, totalPath: 0 };
+      walkTree(rootFd, "", 0, root, files, state);
+      writeTreeContainer(tempPath, root, files);
+      return;
+    }
+    for (let i = 0; i < segments.length - 1; i++) {
+      const segment = segments[i];
+      const full = root + "/" + segments.slice(0, i + 1).join("/");
+      let next;
+      try {
+        next = fs.openSync(fdPath(current, segment), O.O_RDONLY | O.O_DIRECTORY | O.O_NOFOLLOW | O.O_NONBLOCK);
+      } catch (error) {
+        if (error.code === "ENOENT") fail("No file or directory at " + root + "/" + relative + ".");
+        if (error.code === "ELOOP") fail(full + " is a symbolic link; refusing to follow it.");
+        if (error.code === "ENOTDIR") fail(full + " is not a directory.");
+        fail("Cannot open " + full + ": " + error.message);
+      }
+      if (owned) close(current);
+      current = next;
+      owned = true;
+    }
+    const base = segments[segments.length - 1];
+    const full = root + "/" + relative;
+    let stat;
+    try {
+      stat = fs.lstatSync(fdPath(current, base));
+    } catch (error) {
+      if (error.code === "ENOENT") fail("No file or directory at " + full + ".");
+      fail("Cannot inspect " + full + ": " + error.message);
+    }
+    if (stat.isSymbolicLink()) fail(full + " is a symbolic link; refusing to follow it.");
+    if (stat.isDirectory()) {
+      let dirFd;
+      try {
+        dirFd = fs.openSync(fdPath(current, base), O.O_RDONLY | O.O_DIRECTORY | O.O_NOFOLLOW | O.O_NONBLOCK);
+      } catch (error) {
+        if (error.code === "ELOOP") fail(full + " is a symbolic link; refusing to follow it.");
+        fail("Cannot open " + full + ": " + error.message);
+      }
+      try {
+        const opened = fs.fstatSync(dirFd);
+        if (!opened.isDirectory() || opened.dev !== stat.dev || opened.ino !== stat.ino)
+          fail(full + " changed while reading; refusing.");
+        const files = [];
+        const state = { visited: 0, fileCount: 0, totalSize: 0, totalPath: 0 };
+        walkTree(dirFd, "", 0, full, files, state);
+        writeTreeContainer(tempPath, full, files);
+      } finally {
+        close(dirFd);
+      }
+      return;
+    }
+    if (!stat.isFile()) fail(full + " is a special file; only regular files and directories are downloaded.");
+    const bytes = readFileFrom(current, base, full, stat);
+    writeDownloadContainer(
+      tempPath,
+      {
+        kind: "file",
+        size: bytes.length,
+        sha256: crypto.createHash("sha256").update(bytes).digest("hex"),
+      },
+      [bytes],
+    );
+    process.stdout.write("ok\n");
+  } finally {
+    if (owned) close(current);
+    close(rootFd);
+  }
+}
+try {
+  const argv = process.argv.slice(2);
+  if (argv.length === 3) doDownload(argv[0], argv[1], argv[2]);
+  else fail("Invalid download command.");
+} catch (error) {
+  process.stderr.write((error && error.message ? error.message : String(error)) + "\n");
+  process.exit(1);
+}`;
+
+/**
+ * Runs the download Node script in the VM. The shell checks Node before any read or mutation, then passes only quoted
+ * path argv values to `node --input-type=module -`; the program itself arrives on stdin as a fixed here-doc.
+ */
+export function downloadScript(root: string, relative: string, tempPath: string): string {
+  const words = [root, relative, tempPath].map(quote).join(" ");
+  return `set -e
+if ! command -v node >/dev/null 2>&1; then
+  printf '%s\\n' 'Node.js is required in the room sandbox image for sandbox_download (checked on each download call); use the node:24 image or another with node on PATH.' >&2
+  exit 1
+fi
+node --input-type=module - ${words} <<'BOARD_DOWNLOAD_NODE_EOF'
+${DOWNLOAD_NODE_SCRIPT}
+BOARD_DOWNLOAD_NODE_EOF`;
 }
 
 /** Lists the non-ignored files at or below `path`, relative to the clone's root. */
