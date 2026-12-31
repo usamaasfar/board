@@ -33,10 +33,13 @@ PNG_MAX_BYTES = 2 * 1024 * 1024
 NOTES_LOG = b"smoke room files: review the screenshot.\nsecond line\n"
 
 MCP_TIMEOUT = 30
+# A cold file upload and a retained sandbox read can outlast the 30 s client default.
+SLOW_MCP_TIMEOUT = 120
 DETAIL_TIMEOUT = 60
 GIT_TIMEOUT = 30
 START_TIMEOUT = 90
-ROOM_TIMEOUT = 300
+# Includes the first image pull, sandbox setup and the scripted model turns.
+ROOM_TIMEOUT = 600
 EXPORT_TIMEOUT = 90
 REPORT_TIMEOUT = 60
 STOP_TIMEOUT = 35
@@ -320,7 +323,7 @@ class Smoke:
             raise Failure("board status failed:\n%s\n%s" % (status.stdout.strip(), status.stderr.strip()))
         print(status.stdout.strip())
 
-    def mcp_full(self, tool, arguments):
+    def mcp_full(self, tool, arguments, timeout=MCP_TIMEOUT):
         payload = json.dumps(
             {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}
         ).encode("utf-8")
@@ -330,7 +333,7 @@ class Smoke:
             headers={"content-type": "application/json", "accept": "application/json, text/event-stream"},
         )
         try:
-            with urllib.request.urlopen(request, timeout=MCP_TIMEOUT) as response:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
                 body = response.read().decode("utf-8")
         except urllib.error.HTTPError as error:
             raise Failure("MCP %s failed: HTTP %s %s" % (tool, error.code, error.read().decode("utf-8", "replace")))
@@ -344,8 +347,8 @@ class Smoke:
             raise Failure("MCP %s error: %s" % (tool, message["error"]))
         return message.get("result") or {}
 
-    def mcp(self, tool, arguments):
-        result = self.mcp_full(tool, arguments)
+    def mcp(self, tool, arguments, timeout=MCP_TIMEOUT):
+        result = self.mcp_full(tool, arguments, timeout)
         text = "\n".join(block.get("text", "") for block in result.get("content") or [])
         if result.get("isError"):
             raise Failure("MCP %s refused: %s" % (tool, text))
@@ -353,7 +356,7 @@ class Smoke:
 
     def png_read(self, path):
         """The PNG image read's bytes, or its refusal text when the tool refused."""
-        result = self.mcp_full("sandbox_read", {"room": 1, "path": path})
+        result = self.mcp_full("sandbox_read", {"room": 1, "path": path}, SLOW_MCP_TIMEOUT)
         if result.get("isError"):
             return None, "\n".join(block.get("text", "") for block in result.get("content") or [])
         return image_png_bytes(result.get("content")), ""
@@ -472,6 +475,7 @@ class Smoke:
                         {"filename": "notes.log", "data": base64.b64encode(notes).decode("ascii")},
                     ],
                 },
+                SLOW_MCP_TIMEOUT,
             )
             expected_reply = "Sent to #1. Files: /var/lib/board/shot.png, /var/lib/board/notes.log"
             if reply != expected_reply:
@@ -518,7 +522,9 @@ class Smoke:
                 raise Failure("second export tree carried uploaded files or lost README.md: %s" % tree)
             print("Second export to %s still carries no room file." % EXPORT_BRANCH)
 
-            log_text = self.mcp("sandbox_read", {"room": 1, "path": "/var/lib/board/notes.log"})
+            log_text = self.mcp(
+                "sandbox_read", {"room": 1, "path": "/var/lib/board/notes.log"}, SLOW_MCP_TIMEOUT
+            )
             if log_text != notes.decode("utf-8"):
                 raise Failure("sandbox_read notes.log returned %r" % log_text)
             png_back, refusal = self.png_read("/var/lib/board/shot.png")
@@ -583,6 +589,16 @@ def alive(pid):
                 return False
         except (OSError, IndexError):
             pass
+        return True
+    # macOS has no /proc: a zombie still answers kill(pid, 0) until its parent reaps it.
+    try:
+        result = subprocess.run(
+            ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, timeout=5
+        )
+        if result.stdout.strip().startswith("Z"):
+            return False
+    except (OSError, subprocess.TimeoutExpired):
+        pass
     return True
 
 

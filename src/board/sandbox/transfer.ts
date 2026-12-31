@@ -1,6 +1,6 @@
 import { type ConversationId, defineTask } from "@earendil-works/pi-durable";
 import { ABORTED, COMPLETED } from "../outcomes.ts";
-import { input } from "../rooms/inputs.ts";
+import { notifyRoom } from "../rooms/rooms.ts";
 import type { Sandboxes } from "./sandboxes.ts";
 
 type Transfer = { room: number; manager: ConversationId } & (
@@ -8,8 +8,9 @@ type Transfer = { room: number; manager: ConversationId } & (
 );
 
 /**
- * Moves a room's work between the repository and its sandbox, then tells the room's manager how it went.
- * Git's own checks guard both directions, so a rerun after a restart is safe, and the manager hears of it once.
+ * Moves a room's work between the repository and its sandbox, then tells the room's manager how it went. Git's own
+ * checks guard both directions, so a rerun after a restart is safe, and the manager hears of it once: a room closed
+ * when the transfer ends keeps the notice queued for its next message instead of starting a run.
  */
 export function createTransferTask(sandboxes: Sandboxes) {
   return defineTask<Transfer, { phase: "run" }, null>({
@@ -29,15 +30,15 @@ export function createTransferTask(sandboxes: Sandboxes) {
           report = `${direction} failed: ${error instanceof Error ? error.message : String(error)}`;
         }
         const conversation = await runtime.conversation(manager, context);
-        await conversation?.submit(
-          input("board", `[sandbox] ${report}`, {
-            whenBusy: "followUp",
-            requestId: `transfer-${task.id}`,
-            onAbort: "keep",
-          }),
-          context,
-        );
-        await runtime.commit(() => COMPLETED, context);
+        await runtime.commit(async (tx) => {
+          if (conversation)
+            await notifyRoom(tx, manager, conversation, {
+              room,
+              requestId: `transfer-${task.id}`,
+              text: `[sandbox] ${report}`,
+            });
+          return COMPLETED;
+        }, context);
       },
     },
     abort: (_task, runtime, context) => runtime.commit(() => ABORTED, context),

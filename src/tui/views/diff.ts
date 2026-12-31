@@ -39,11 +39,17 @@ export function changeDetail(
       }
       const lines = state.file.patch.includes("\n@@")
         ? diffLines(state.file, full, w)
-        : [theme.dim(state.file.patch.trim() ? "A binary file." : "No changes.")];
+        : [theme.dim(binary(state.file.patch) ? "A binary file." : "No changes.")];
       return state.updating ? [theme.dim("Updating…"), ...lines] : lines;
     },
   }));
 }
+
+/**
+ * Whether a hunkless patch is Git's binary one: an empty new file or a mode-only change has no hunks either, and isn't
+ * binary.
+ */
+const binary = (patch: string) => /^(Binary files |GIT binary patch)/m.test(patch);
 
 /** A file's name and its own counts, distinct from the shared room aggregate. */
 function patchHeader(change: FileChange, width: number): string {

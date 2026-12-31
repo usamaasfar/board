@@ -3,6 +3,9 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { ExecutionError } from "@earendil-works/pi-durable/env";
+import { defaultTimeoutFailure } from "../../src/board/sandbox/execution.ts";
+import { createMicrosandbox, type MicrosandboxBackend } from "../../src/board/sandbox/microsandbox.ts";
 import { ANSWER, createFixture, shell, untilMcp, waitForAnswer } from "../support/room-board.ts";
 
 const b64 = (value: string | Uint8Array) => Buffer.from(value).toString("base64");
@@ -552,5 +555,188 @@ describe("sandboxes over MCP", () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  test("a setup failure records its error and stops the VM it started", async () => {
+    const config = (repo: string) =>
+      `name: room-test\ncwd: ${JSON.stringify(repo)}\nmanager:\n  model: test-model/fake-1\n  thinking: off\nworkers: {}\nsandbox:\n  image: node:24\n  setup: "echo setup boom >&2; exit 1"\n`;
+    await using fixture = await createFixture({ config });
+    const board = await fixture.open();
+    await board.call("room_create", { message: "Fail setup" });
+    await untilMcp(board.board, "setup failure visible", async () =>
+      (await board.call("room_read", { room: 1 })).text.includes("sandbox failed"),
+    );
+    const room = await board.call("room_read", { room: 1 });
+    expect(room.text).toContain("setup boom");
+    expect(fixture.model.calls).toBe(0);
+    expect(fixture.vm.counts.starts).toBe(1);
+    expect(fixture.vm.counts.stops).toBe(1);
+    expect(board.board.sandboxes.state(1).sandbox).toBe("none");
+  });
+
+  test("a default command timeout keeps its shell exit detail and reports the real limit", () => {
+    const cause = new Error("timeout cause");
+    const error = new ExecutionError("timeout", "timeout:600", cause);
+    error.spillPath = "/tmp/spill";
+    error.exited = { exitCode: 3, afterMs: 1234 };
+    const failure = defaultTimeoutFailure(error);
+    expect(failure.message).toBe(
+      "Command timed out after 600 seconds. The shell exited with code 3 after 1.2 seconds, but background processes it started kept writing output until the timeout.",
+    );
+    expect(failure.spillPath).toBe("/tmp/spill");
+    expect(failure.exited).toEqual({ exitCode: 3, afterMs: 1234 });
+    expect(failure.cause).toBe(cause);
+    const plain = defaultTimeoutFailure(new ExecutionError("timeout", "timeout:600"));
+    expect(plain.message).toBe("Command timed out after 600 seconds");
+    expect(plain.exited).toBeUndefined();
+  });
+});
+
+function adapterFake() {
+  class NotFound extends Error {}
+  class NotRunning extends Error {}
+  class StillRunning extends Error {}
+  type Entry = { status: string; stops: number; shells: string[]; copies: string[] };
+  const entries = new Map<string, Entry>();
+  const builderCalls: {
+    name: string;
+    image?: string;
+    cpus?: number;
+    memory?: unknown;
+    guest?: string;
+    bound?: string;
+  }[] = [];
+  const removeCalls: string[] = [];
+  const handle = (entry: Entry) => ({
+    async status() {
+      return entry.status;
+    },
+    async stop() {
+      entry.stops++;
+      entry.status = "stopped";
+    },
+    async shell(script: string) {
+      if (entry.status !== "running") throw new NotRunning("not running");
+      entry.shells.push(script);
+      return { success: true, stdout: () => `ran ${script}`, stderr: () => "" };
+    },
+    fs: () => ({
+      async copyFromHost(hostPath: string, guestPath: string) {
+        if (entry.status !== "running") throw new NotRunning("not running");
+        entry.copies.push(`up ${hostPath} ${guestPath}`);
+      },
+      async copyToHost(guestPath: string, hostPath: string) {
+        if (entry.status !== "running") throw new NotRunning("not running");
+        entry.copies.push(`down ${guestPath} ${hostPath}`);
+      },
+    }),
+  });
+  const backend = {
+    async ensureRuntime() {
+      return { msbPath: "/fake/msb" };
+    },
+    MiB: (n: number) => n,
+    SandboxNotFoundError: NotFound,
+    SandboxNotRunningError: NotRunning,
+    SandboxStillRunningError: StillRunning,
+    Sandbox: {
+      async get(name: string) {
+        const entry = entries.get(name);
+        if (!entry) throw new NotFound(name);
+        return handle(entry);
+      },
+      builder(name: string) {
+        const options: { image?: string; cpus?: number; memory?: unknown; guest?: string; bound?: string } = {};
+        const chain = {
+          image(image: string) {
+            options.image = image;
+            return chain;
+          },
+          cpus(cpus: number) {
+            options.cpus = cpus;
+            return chain;
+          },
+          memory(mib: unknown) {
+            options.memory = mib;
+            return chain;
+          },
+          volume(guest: string, configure: (mount: { bind(host: string): unknown }) => unknown) {
+            options.guest = guest;
+            configure({
+              bind(host: string) {
+                options.bound = host;
+                return {};
+              },
+            });
+            return chain;
+          },
+          async connectOrCreate() {
+            builderCalls.push({ name, ...options });
+            let entry = entries.get(name);
+            if (!entry) {
+              entry = { status: "running", stops: 0, shells: [], copies: [] };
+              entries.set(name, entry);
+            } else entry.status = "running";
+            return handle(entry);
+          },
+        };
+        return chain;
+      },
+      async remove(name: string) {
+        const entry = entries.get(name);
+        if (!entry) throw new NotFound(name);
+        if (entry.status === "running") throw new StillRunning(name);
+        removeCalls.push(name);
+        entries.delete(name);
+      },
+    },
+  } as unknown as MicrosandboxBackend;
+  return { backend, entries, builderCalls, removeCalls };
+}
+
+describe("microsandbox adapter", () => {
+  test("stop, remove and reads never boot a stopped sandbox; start resumes it", async () => {
+    const fake = adapterFake();
+    const vm = createMicrosandbox(fake.backend);
+    const template = { image: "node:24", cpus: 3, memory: 4096, disk: 8192 };
+    fake.entries.set("b-room-1", { status: "stopped", stops: 0, shells: [], copies: [] });
+
+    await vm.stop("b-room-1");
+    expect(fake.entries.get("b-room-1")).toMatchObject({ status: "stopped", stops: 0 });
+    expect(fake.builderCalls).toHaveLength(0);
+    await expect(vm.run("b-room-1", "echo no")).rejects.toThrow("isn't running");
+    expect(fake.entries.get("b-room-1")?.status).toBe("stopped");
+
+    await vm.start("b-room-1", template, "/clone/room-1");
+    expect(fake.builderCalls).toEqual([
+      { name: "b-room-1", image: "node:24", cpus: 3, memory: 4096, guest: "/work", bound: "/clone/room-1" },
+    ]);
+    expect(await vm.run("b-room-1", "echo hi")).toBe("ran echo hi");
+    await vm.upload("b-room-1", "/host/in", "/vm/in");
+    await vm.download("b-room-1", "/vm/out", "/host/out");
+    expect(fake.entries.get("b-room-1")?.copies).toEqual(["up /host/in /vm/in", "down /vm/out /host/out"]);
+    expect(await vm.command("b-room-1", ["/usr/local/bin/pi-env"])).toEqual([
+      "/fake/msb",
+      "exec",
+      "--stream",
+      "b-room-1",
+      "--",
+      "/usr/local/bin/pi-env",
+    ]);
+
+    await vm.start("b-room-1", template, "/clone/room-1");
+    expect(fake.builderCalls).toHaveLength(1);
+    await vm.stop("b-room-1");
+    expect(fake.entries.get("b-room-1")).toMatchObject({ status: "stopped", stops: 1 });
+    await vm.remove("b-room-1");
+    expect(fake.removeCalls).toEqual(["b-room-1"]);
+    expect(fake.entries.has("b-room-1")).toBe(false);
+
+    await vm.stop("missing");
+    await vm.remove("missing");
+    await expect(vm.run("missing", "echo no")).rejects.toThrow("isn't running");
+    await vm.start("missing", template, "/clone/room-2");
+    expect(fake.entries.get("missing")?.status).toBe("running");
+    expect(fake.builderCalls).toHaveLength(2);
   });
 });

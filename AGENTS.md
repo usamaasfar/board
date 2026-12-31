@@ -115,8 +115,9 @@ or keeps the old configuration and says why; reloads apply one at a
 time. Worker roles, instructions, skills, MCP servers
 and statuses apply at the next request, to existing managers and
 sessions too: a grant removed is gone. Models and thinking levels apply to new sessions and rooms.
-Sandbox settings apply to the next VM. A new MCP server or model
-provider must be signed in first. A changed `name` or `cwd` needs
+Sandbox settings apply to new rooms' sandboxes; an existing retained
+sandbox keeps the image and resources it was created with. A new MCP
+server or model provider must be signed in first. A changed `name` or `cwd` needs
 `board restart`.
 
 ### Rooms

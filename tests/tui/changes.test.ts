@@ -65,7 +65,7 @@ const okPatch = (change: FileChange, before: string, after: string, revision = "
   revision,
 });
 
-function createFixture(columns = 160) {
+function createFixture(columns = 160, rows = 30) {
   let tokenReads = 0;
   let renders = 0;
   const requests: PendingRequest[] = [];
@@ -160,7 +160,7 @@ function createFixture(columns = 160) {
   }) as typeof fetch);
 
   const tui = {
-    terminal: { rows: 30, columns },
+    terminal: { rows, columns },
     requestRender() {
       renders++;
       for (const wake of [...renderWaiters]) wake();
@@ -895,5 +895,227 @@ describe("terminal changes view", () => {
     expect(fixture.screen()).toContain("+12 −3 · 2 files");
     await Bun.sleep(20);
     expect(fixture.changeRequests()).toHaveLength(2);
+  });
+
+  test("Changes for a room whose sandbox was removed says so without asking for a stream", async () => {
+    await using fixture = createFixture();
+    await fixture.overview(
+      board([room({ closedAt: Date.parse("2026-01-02T00:00:00Z"), expired: true, sandbox: "none" })]),
+    );
+    await fixture.waitForScreen("expired room listed", (text) => text.includes("#1 Review changes"));
+    fixture.app.handleInput("d");
+    await fixture.waitForScreen("removed sandbox message", (text) => text.includes("Sandbox was removed"));
+    expect(fixture.changeRequests()).toHaveLength(0);
+    expect(fixture.patchRequests()).toHaveLength(0);
+    expect(fixture.screen()).not.toContain("No changes");
+    // Ctrl+R has nothing to refresh or wake for a removed sandbox.
+    fixture.app.handleInput("\x12");
+    await Bun.sleep(20);
+    expect(fixture.changeRequests()).toHaveLength(0);
+    expect(fixture.screen()).toContain("Sandbox was removed");
+  });
+
+  test("the selected conversation follows again after the Board returns, even if it failed while away", async () => {
+    await using fixture = createFixture();
+    const first = await fixture.overview(board([room({ id: 1, title: "First" }), room({ id: 2, title: "Second" })]));
+    await fixture.waitForScreen("both rooms", (text) => text.includes("#1 First") && text.includes("#2 Second"));
+    // The selected Rooms row is followed even before it's opened; opening moves to the other room.
+    const initial = await fixture.take(
+      (request) => request.path === "/board/detail" && request.params.get("kind") === "conversation",
+      "selected Rooms row's conversation",
+    );
+    expect(initial.params.get("room")).toBe("2");
+    fixture.app.handleInput("j");
+    fixture.app.handleInput("l");
+    const conversation = await fixture.take(
+      (request) =>
+        request.path === "/board/detail" &&
+        request.params.get("kind") === "conversation" &&
+        request.params.get("room") === "1",
+      "room 1 conversation",
+    );
+
+    // The Board goes away and the overview stream fails.
+    first.fail("The Board is stopping.");
+    await fixture.waitForScreen("disconnected", (text) => text.includes("Disconnected from tui-test"));
+
+    // While it's away, the selection moves and that detail stream fails too.
+    fixture.app.handleInput("r");
+    const failed = await fixture.take(
+      (request) =>
+        request.path === "/board/detail" && request.params.get("kind") === "conversation" && request !== conversation,
+      "detail requested while disconnected",
+    );
+    expect(failed.params.get("room")).toBe("2");
+    failed.fail("Unable to connect.");
+    await Bun.sleep(20);
+
+    // The Board is back: the new overview arrives and the selected conversation follows from current values.
+    const second = await fixture.take(
+      (request) => request.path === "/board/overview" && request !== first,
+      "reconnected overview stream",
+    );
+    second.write(board([room({ id: 1, title: "First" }), room({ id: 2, title: "Second" })]));
+    const fresh = await fixture.take(
+      (request) =>
+        request.path === "/board/detail" &&
+        request.params.get("kind") === "conversation" &&
+        request !== conversation &&
+        request !== failed,
+      "conversation followed again after reconnect",
+    );
+    expect(fresh.params.get("room")).toBe("2");
+    fresh.write({
+      view: { conversation: { id: "conversation" }, entries: [], docs: {} },
+      earlier: [],
+      queued: [{ from: "coding agent", text: "Still here", mode: "steer" }],
+    });
+    await fixture.waitForScreen(
+      "reconnected conversation",
+      (text) => text.includes("#2 Second") && text.includes("Still here") && !text.includes("Room disconnected"),
+    );
+  });
+
+  test("a room closing while its Changes view is open takes one fresh snapshot, and reopening follows it live", async () => {
+    await using fixture = createFixture();
+    const { overview, changes } = await openChanges(fixture);
+    changes.write(state("r1", twoFiles));
+    const patch = await fixture.take(isPatch, "open room's selected patch");
+    patch.respond(okPatch(aChanged, "before a", "OPEN_PATCH", "r1"));
+    await fixture.waitForScreen("open room's patch", (text) => text.includes("OPEN_PATCH"));
+
+    // The room closes: its watcher stream ends, and the overview reports the closed room.
+    changes.fail("Room #1's sandbox stopped.");
+    overview.write(board([room({ closedAt: Date.parse("2026-01-02T00:00:00Z"), sandbox: "idle" })]));
+    const snapshot = await fixture.take(
+      (request) => isChanges(request) && request !== changes,
+      "closed room's one fresh snapshot",
+    );
+    // The last successful count stays in the heading while the snapshot loads, never a fake zero or `no changes`.
+    await fixture.waitForScreen("cached count while loading", (text) => text.includes("+12 −3 · 2 files"));
+    expect(fixture.screen()).not.toContain("no changes");
+    snapshot.respond(state("closed-1", oneFile));
+    const closedPatch = await fixture.take(
+      (request) => isPatch(request) && request.params.get("revision") === "closed-1",
+      "closed snapshot's patch",
+    );
+    closedPatch.respond(okPatch(aChanged, "before a", "CLOSED_PATCH", "closed-1"));
+    await fixture.waitForScreen(
+      "closed snapshot shown",
+      (text) => text.includes("CLOSED_PATCH") && text.includes("+8 −2 · 1 file"),
+    );
+    expect(fixture.changeRequests()).toHaveLength(2);
+
+    // Reopening the room restores one live changes stream for the still-open view.
+    overview.write(board([room()]));
+    const live = await fixture.take(
+      (request) => isChanges(request) && request !== changes && request !== snapshot,
+      "reopened room's live changes stream",
+    );
+    live.write(state("r2", twoFiles));
+    const livePatch = await fixture.take(
+      (request) => isPatch(request) && request.params.get("revision") === "r2",
+      "reopened room's patch",
+    );
+    livePatch.respond(okPatch(aChanged, "before a", "LIVE_AGAIN", "r2"));
+    await fixture.waitForScreen(
+      "live revision shown",
+      (text) => text.includes("LIVE_AGAIN") && text.includes("+12 −3 · 2 files"),
+    );
+    expect(fixture.changeRequests()).toHaveLength(3);
+    expect(live.aborted).toBe(false);
+  });
+
+  test("hunkless patches say binary only for binary files, not for an empty new file or a mode change", async () => {
+    await using fixture = createFixture();
+    const { changes } = await openChanges(fixture);
+    const empty: FileChange = { path: "empty.txt", status: "A", added: 0, removed: 0 };
+    const mode: FileChange = { path: "run.sh", status: "M", added: 0, removed: 0 };
+    changes.write(state("r1", { files: [empty, mode], added: 0, removed: 0 }));
+    const first = await fixture.take(isPatch, "empty new file's patch");
+    first.respond({
+      status: "ok",
+      path: empty.path,
+      change: empty,
+      revision: "r1",
+      file: { patch: "diff --git a/empty.txt b/empty.txt\nnew file mode 100644\nindex 0000000..e69de29\n" },
+    });
+    await fixture.waitForScreen("empty file pane", (text) => text.includes("No changes."));
+    expect(fixture.screen()).not.toContain("A binary file.");
+
+    fixture.app.handleInput("j");
+    const second = await fixture.take(
+      (request) => isPatch(request) && request.params.get("path") === "run.sh",
+      "mode-only change's patch",
+    );
+    second.respond({
+      status: "ok",
+      path: mode.path,
+      change: mode,
+      revision: "r1",
+      file: { patch: "diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n" },
+    });
+    await Bun.sleep(20);
+    expect(fixture.screen()).toContain("run.sh");
+    expect(fixture.screen()).toContain("No changes.");
+    expect(fixture.screen()).not.toContain("A binary file.");
+
+    const binary: FileChange = { path: "logo.png", status: "M", added: 0, removed: 0 };
+    changes.write(state("r2", { files: [binary], added: 0, removed: 0 }));
+    const third = await fixture.take(
+      (request) => isPatch(request) && request.params.get("path") === "logo.png",
+      "binary file's patch",
+    );
+    third.respond({
+      status: "ok",
+      path: binary.path,
+      change: binary,
+      revision: "r2",
+      file: {
+        patch:
+          "diff --git a/logo.png b/logo.png\nindex 0f49c4a..ba01f6b 100644\nBinary files a/logo.png and b/logo.png differ\n",
+      },
+    });
+    await fixture.waitForScreen("binary file pane", (text) => text.includes("A binary file."));
+  });
+
+  test("the jump prompt types pasted text without escape sequences", async () => {
+    await using fixture = createFixture();
+    await fixture.overview(board([room()]));
+    await fixture.waitForScreen("room listed", (text) => text.includes("#1 Review changes"));
+    fixture.app.handleInput("/");
+    await fixture.waitForScreen("jump prompt", (text) => text.includes("enter Jump · esc Cancel"));
+
+    // An arrow key isn't text.
+    fixture.app.handleInput("\u001b[A");
+    expect(fixture.screen()).toContain("/ 14 room");
+
+    // A bracketed paste, color codes and all, fills the prompt with its printable text.
+    fixture.app.handleInput("\u001b[200~\u001b[31m1\u001b[0m\u001b[201~");
+    expect(fixture.screen()).toContain("/ 1▌");
+    fixture.app.handleInput("\x7f");
+    expect(fixture.screen()).not.toContain("/ 1▌");
+    fixture.app.handleInput("\u001b[200~1\u001b[201~");
+    fixture.app.handleInput("\r");
+    const stream = await fixture.take(isChanges, "pasted jump's changes stream");
+    expect(stream.params.get("room")).toBe("1");
+  });
+
+  test("the help key list pages with PageUp and PageDown on a short terminal", async () => {
+    await using fixture = createFixture(100, 12);
+    await fixture.overview(board([room()]));
+    await fixture.waitForScreen("room listed", (text) => text.includes("#1 Review changes"));
+    // The full-screen TUI must leave PageUp/PageDown to the viewer, which draws its own panes.
+    expect(fixture.app.capturesViewportInput).toBe(true);
+
+    fixture.app.handleInput("?");
+    await fixture.waitForScreen("help", (text) => text.includes("Navigate"));
+    expect(fixture.screen()).not.toContain("Jump and quit");
+    fixture.app.handleInput("\u001b[6~");
+    expect(fixture.screen()).not.toContain("Navigate");
+    expect(fixture.screen()).toContain("Sections");
+    expect(fixture.screen()).toContain("? / esc Close");
+    fixture.app.handleInput("\u001b[5~");
+    expect(fixture.screen()).toContain("Navigate");
   });
 });

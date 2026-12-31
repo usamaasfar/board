@@ -33,11 +33,12 @@ export type Template = {
 const Name = z.string().regex(/^[a-z][a-z0-9-]*$/, "Use lowercase letters, digits and dashes");
 const PAGE_PATH_HINT = "Use a page path: lowercase letters, digits and dashes, joined by /";
 
-/** `512MiB` or `2GiB`, in MiB. */
+/** `512MiB` or `2GiB`, in MiB: a positive whole size. */
 const Size = z
   .string()
   .regex(/^\d+(MiB|GiB)$/, "Use MiB or GiB, like 2GiB")
-  .transform((size) => Number.parseInt(size, 10) * (size.endsWith("GiB") ? 1024 : 1));
+  .transform((size) => Number.parseInt(size, 10) * (size.endsWith("GiB") ? 1024 : 1))
+  .refine((mib) => mib > 0, "Use a size above zero, like 2GiB");
 
 const Resources = z.strictObject({
   cpus: z.int().positive().optional(),
@@ -87,6 +88,7 @@ export const File = z.strictObject({
         kind: z.enum(["backlog", "todo", "working", "completed", "canceled"]).default("todo"),
       }),
     )
+    .refine((statuses) => Object.keys(statuses).length > 0, "List at least one status")
     .optional(),
   sandbox: Sandbox,
   mcp: z.record(Name, z.strictObject({ url: z.url({ protocol: /^https?$/ }) })).default({}),

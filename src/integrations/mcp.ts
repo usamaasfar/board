@@ -25,8 +25,17 @@ export class McpSignInRequired extends Error {
   }
 }
 
+/**
+ * A connected client of `server` and the sign-in that refreshes it. `close()` closes the client, then waits for a token
+ * refresh already running to be saved: a rotated refresh token that is never written back loses the sign-in.
+ */
+export type McpConnection = {
+  readonly client: McpClient;
+  close(): Promise<void>;
+};
+
 /** A connected client of `server`, with its saved sign-in when it has one. */
-export async function connectMcp(server: McpServer, auth: Auth): Promise<McpClient> {
+export async function connectMcp(server: McpServer, auth: Auth): Promise<McpConnection> {
   let challenge: OAuthChallenge | undefined;
   const authProvider = createMcpAuthProvider({
     serverUrl: server.url,
@@ -40,7 +49,17 @@ export async function connectMcp(server: McpServer, auth: Auth): Promise<McpClie
   const client = new McpClient(CLIENT);
   try {
     await client.connect(new StreamableHttpTransport({ url: server.url, authProvider }));
-    return client;
+    return {
+      client,
+      // Closing the client first stops new requests; a refresh already running finishes and saves its tokens.
+      async close() {
+        try {
+          await client.close();
+        } finally {
+          await authProvider.settled();
+        }
+      },
+    };
   } catch (error) {
     if (error instanceof McpOAuthAuthorizationRequiredError) throw new McpSignInRequired(server, challenge);
     throw error;

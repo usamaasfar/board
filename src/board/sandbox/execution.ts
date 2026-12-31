@@ -22,9 +22,26 @@ const DAEMON = "/usr/local/bin/pi-env";
 const DEFAULT_TIMEOUT_SECONDS = 10 * 60;
 
 /**
+ * A defaulted timeout's error for Pi's bash tool. Board's 600 s default isn't the call's own timeout, which bash
+ * formats into its timeout message, so this keeps `unknown` to report the real limit in its message while carrying the
+ * spill file, an early shell exit and the cause from the timeout error.
+ */
+export function defaultTimeoutFailure(error: ExecutionError): ExecutionError {
+  const timedOut = `Command timed out after ${DEFAULT_TIMEOUT_SECONDS} seconds`;
+  const exited = error.exited;
+  const message =
+    exited === undefined
+      ? timedOut
+      : `${timedOut}. The shell exited with code ${exited.exitCode} after ${Math.round(exited.afterMs / 100) / 10} seconds, but background processes it started kept writing output until the timeout.`;
+  const failure = new ExecutionError("unknown", message, error.cause instanceof Error ? error.cause : undefined);
+  if (error.spillPath !== undefined) failure.spillPath = error.spillPath;
+  if (exited !== undefined) failure.exited = exited;
+  return failure;
+}
+
+/**
  * Pi's execution environment for one sandbox, with a default timeout for commands. A call that passes its own
- * timeout keeps it. Pi's bash names the timeout it was given, which is absent when the call passed none, so a
- * defaulted timeout is reported with the real limit instead of `undefined`.
+ * timeout keeps it.
  */
 class SandboxExecutionEnv extends RemoteExecutionEnv {
   override async exec(
@@ -38,9 +55,7 @@ class SandboxExecutionEnv extends RemoteExecutionEnv {
       context,
     );
     if (options?.timeout !== undefined || result.ok || result.error.code !== "timeout") return result;
-    const failure = new ExecutionError("unknown", `Command timed out after ${DEFAULT_TIMEOUT_SECONDS} seconds`);
-    if (result.error.spillPath !== undefined) failure.spillPath = result.error.spillPath;
-    return err(failure);
+    return err(defaultTimeoutFailure(result.error));
   }
 }
 

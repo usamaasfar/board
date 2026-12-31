@@ -24,10 +24,27 @@ export async function shareSandbox(tx: Tx, from: ConversationId, to: Conversatio
   if (room !== undefined) await assignSandbox(tx, to, room);
 }
 
-/** The environment of each tool call: the room's sandbox, which Pi's coding tools run in. */
-export function sandboxEnv(sandboxes: Sandboxes): NonNullable<HarnessOptions["env"]> {
+/** What the environment guard reads of a room: only an open room gives a conversation a sandbox. */
+export type SandboxRoomState = { state: "open" | "closed" | "expired" };
+
+/**
+ * The environment of each tool call: the room's sandbox, which Pi's coding tools run in. A room that is closed, closing
+ * or over refuses it, so no manager's or worker's run starts the VM of a closed room; a message reopens the room first.
+ */
+export function sandboxEnv(
+  sandboxes: Sandboxes,
+  roomState: (room: number) => Promise<SandboxRoomState>,
+): NonNullable<HarnessOptions["env"]> {
   return async ({ conversationId, read }, context): Promise<ExecutionEnv | undefined> => {
     const room = (await read.snapshot(SandboxDoc, conversationId, context))?.room;
-    return room === undefined ? undefined : sandboxes.env(room, context.abortSignal);
+    if (room === undefined) return undefined;
+    const { state } = await roomState(room);
+    if (state !== "open")
+      throw new Error(
+        state === "expired"
+          ? `Room #${room} is over: its sandbox was removed.`
+          : `Room #${room} is closed; its sandbox isn't running.`,
+      );
+    return sandboxes.env(room, context.abortSignal);
   };
 }

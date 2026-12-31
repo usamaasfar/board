@@ -80,7 +80,15 @@ const runtimeBeside: BunPlugin = {
 
 const result = await Bun.build({
   entrypoints: [join(root, "src/main.ts")],
-  compile: { target: target.bun, outfile: join(out, "board") },
+  compile: {
+    target: target.bun,
+    outfile: join(out, "board"),
+    // A Board's cwd is the developer's repository: never load its .env or bunfig.toml into the Board process.
+    autoloadDotenv: false,
+    autoloadBunfig: false,
+    autoloadTsconfig: false,
+    autoloadPackageJson: false,
+  },
   minify: true,
   plugins: [runtimeBeside],
 });

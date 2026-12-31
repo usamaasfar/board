@@ -1,4 +1,5 @@
 import { describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ChangesState, sameFileChange } from "../../src/shared/sandbox.ts";
@@ -435,5 +436,149 @@ describe("live room changes and lazy patches", () => {
     const failing = board.board.sandboxes.watchChanges(1, failingAbort.signal);
     await expect(bounded(failing.next(), "failing initial state")).rejects.toThrow(/git missing/);
     fixture.vm.handlers.onRun = undefined;
+  });
+
+  test("a hold taken during the idle busy check keeps the VM up", async () => {
+    await using fixture = await createFixture();
+    const board = await fixture.open();
+    await board.call("room_create", { message: "Hold during idle check" });
+    await waitForAnswer(board);
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<boolean>();
+    board.board.sandboxes.keepWhileBusy(async () => {
+      entered.resolve();
+      return await release.promise;
+    });
+
+    const initialHold = board.board.sandboxes.hold(1);
+    const idle = captureIdleTimers();
+    initialHold();
+    idle.restore();
+    expect(idle.callbacks).toHaveLength(1);
+    const stopsBefore = fixture.vm.counts.stops;
+    const checking = idle.callbacks[0]?.();
+    await fixture.wait(entered.promise, "idle busy check");
+    const hold = board.board.sandboxes.hold(1);
+    release.resolve(false);
+    await fixture.wait(Promise.resolve(checking), "idle check settling");
+
+    expect(fixture.vm.counts.stops).toBe(stopsBefore);
+    expect(board.board.sandboxes.state(1).sandbox).toBe("running");
+    hold();
+  });
+
+  test("closing the Board returns while a room's VM start is pending and stops the late VM", async () => {
+    await using fixture = await createFixture();
+    const start = fixture.pauseStart();
+    const board = await fixture.open();
+    await board.call("room_create", { message: "Close pending room start" });
+    await fixture.wait(start.entered.promise, "pending room VM start");
+
+    await fixture.wait(board.close(), "Board close during VM start");
+    expect(fixture.vm.counts.stops).toBe(0);
+    start.release.resolve();
+    await untilLocal(() => fixture.vm.counts.stops === 1, "late VM stopped after Board close");
+    expect(fixture.vm.counts.starts).toBe(1);
+    expect(board.board.sandboxes.state(1).sandbox).toBe("none");
+  });
+
+  test("closing sandboxes returns while a VM start is pending and stops the late VM", async () => {
+    await using fixture = await createFixture();
+    const board = await fixture.open();
+    await board.call("room_create", { message: "Close while starting" });
+    await waitForAnswer(board);
+    await board.board.sandboxes.stop(1);
+    const start = fixture.pauseStart();
+    const settled = (promise: Promise<unknown>) =>
+      promise.then(
+        () => "resolved" as const,
+        (error: unknown) => error,
+      );
+    const starting = settled(board.board.sandboxes.start(1));
+    await fixture.wait(start.entered.promise, "pending VM start");
+    await fixture.wait(board.board.sandboxes.close(), "sandboxes close during VM start");
+    const rejected = await fixture.wait(starting, "pending start rejected by close");
+    expect(rejected).toBeInstanceOf(Error);
+    expect((rejected as Error).message).toMatch(/stopped/);
+
+    const stopsBefore = fixture.vm.counts.stops;
+    start.release.resolve();
+    await untilLocal(() => fixture.vm.counts.stops === stopsBefore + 1, "late VM stop after close");
+    expect(board.board.sandboxes.state(1).sandbox).toBe("idle");
+    await expect(board.board.sandboxes.start(1)).rejects.toThrow("The Board is closing.");
+  });
+
+  test("stopping a sandbox rejects joined starts and stops the late VM without waiting", async () => {
+    await using fixture = await createFixture();
+    const board = await fixture.open();
+    await board.call("room_create", { message: "Stop while starting" });
+    await waitForAnswer(board);
+    await board.board.sandboxes.stop(1);
+    const start = fixture.pauseStart();
+    const settled = (promise: Promise<unknown>) =>
+      promise.then(
+        () => "resolved" as const,
+        (error: unknown) => error,
+      );
+    const first = settled(board.board.sandboxes.start(1));
+    const second = settled(board.board.sandboxes.start(1));
+    await fixture.wait(start.entered.promise, "pending VM start");
+    const stopsBefore = fixture.vm.counts.stops;
+    await fixture.wait(board.board.sandboxes.stop(1), "stop during VM start");
+    for (const outcome of await Promise.all([first, second])) {
+      expect(outcome).toBeInstanceOf(Error);
+      expect((outcome as Error).message).toContain("sandbox stopped");
+    }
+    expect(fixture.vm.counts.stops).toBe(stopsBefore);
+
+    start.release.resolve();
+    await untilLocal(() => fixture.vm.counts.stops === stopsBefore + 1, "late VM stop after stop");
+    expect(board.board.sandboxes.state(1).sandbox).toBe("idle");
+  });
+
+  test("concurrent exports for one room serialize so both branches receive its work", async () => {
+    await using fixture = await createFixture();
+    const board = await fixture.open();
+    await board.call("room_create", { message: "Concurrent exports" });
+    await waitForAnswer(board);
+    await writeFile(join(fixture.vm.clone, "work.txt"), "room work\n");
+
+    const [one, two] = await Promise.all([
+      board.board.sandboxes.push(1, "review/one"),
+      board.board.sandboxes.push(1, "review/two"),
+    ]);
+
+    expect(one).toContain("review/one");
+    expect(two).toContain("review/two");
+    expect(shell(fixture.repo, "git rev-parse review/one", fixture.repo)).toBe(
+      shell(fixture.repo, "git rev-parse review/two", fixture.repo),
+    );
+    expect(shell(fixture.repo, "git show review/one:work.txt", fixture.repo)).toBe("room work");
+  });
+
+  test("removing a sandbox during a VM start removes the late VM and clone", async () => {
+    await using fixture = await createFixture();
+    const board = await fixture.open();
+    await board.call("room_create", { message: "Remove while starting" });
+    await waitForAnswer(board);
+    const clone = fixture.vm.clone;
+    await board.board.sandboxes.stop(1);
+    const start = fixture.pauseStart();
+    const settled = (promise: Promise<unknown>) =>
+      promise.then(
+        () => "resolved" as const,
+        (error: unknown) => error,
+      );
+    const starting = settled(board.board.sandboxes.start(1));
+    await fixture.wait(start.entered.promise, "pending VM start");
+    await fixture.wait(board.board.sandboxes.remove(1), "remove during VM start");
+    const rejected = await fixture.wait(starting, "pending start rejected by remove");
+    expect(rejected).toBeInstanceOf(Error);
+    expect((rejected as Error).message).toContain("sandbox stopped");
+
+    start.release.resolve();
+    await untilLocal(() => !existsSync(clone), "late start cleanup after remove");
+    expect(board.board.sandboxes.state(1).sandbox).toBe("none");
+    await expect(board.board.sandboxes.start(1)).rejects.toThrow("is over");
   });
 });

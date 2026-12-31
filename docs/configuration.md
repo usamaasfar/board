@@ -83,17 +83,17 @@ Use `board login acme` for sign-ins. Model API keys can also come from the envir
 
 ## Sandbox
 
-Omit `sandbox` to use `node:24` with 2 CPUs, 2GiB of memory, 8GiB of disk, and no setup command. If you supply the section, include `image`. Put `cpus`, `memory`, and `disk` under `sandbox.resources`; `image` and `setup` stay directly under `sandbox`. Specify `cpus` as a positive integer and sizes in whole `MiB` or `GiB`. Omitted resource fields use the defaults above.
+Omit `sandbox` to use `node:24` with 2 CPUs, 2GiB of memory, 8GiB of disk, and no setup command. If you supply the section, include `image`. Put `cpus`, `memory`, and `disk` under `sandbox.resources`; `image` and `setup` stay directly under `sandbox`. Specify `cpus` as a positive integer and sizes as positive whole `MiB` or `GiB`. Omitted resource fields use the defaults above.
 
 Existing configurations with `cpus`, `memory`, or `disk` directly under `sandbox` still work. Use either that form or `resources`, not both in the same configuration. The current VM backend applies `cpus` and `memory` but does not use the configured `disk` size.
 
-Board runs `setup` in the clone on first use, not every time the VM wakes. Use it to install project dependencies. The image needs a shell and Git, or a setup command that installs Git. The host’s Git 2.41 minimum does not apply inside the VM.
+Board runs `setup` in the clone on first use, not every time the VM wakes. Use it to install project dependencies. The image needs a shell and Git, or a setup command that installs Git. The host’s Git 2.31 minimum does not apply inside the VM.
 
 Commands that coding tools run in a sandbox stop after 10 minutes by default and keep their output when they time out. A `bash` call can pass its own `timeout` in seconds, such as `timeout: 1800`, when a command legitimately needs longer. There is no board setting for the default: per-call timeouts cover the exceptions.
 
 ## Task statuses
 
-Without `statuses` the choices are `todo`, `working`, `done`, and `canceled`. A custom mapping replaces them. New tasks start in the first status, so put the starting state first.
+Without `statuses` the choices are `todo`, `working`, `done`, and `canceled`. A custom mapping replaces them and must list at least one status. New tasks start in the first status, so put the starting state first.
 
 Each status can have a `description` (default empty) and a `kind`: `backlog`, `todo` (default), `working`, `completed`, or `canceled`. Multiple names can share a kind. Use the **name**, such as `review`, in `task_update`. The kind determines whether a task counts as outstanding.
 
@@ -101,15 +101,15 @@ Each status can have a `description` (default empty) and a `kind`: `backlog`, `t
 
 Run `board reload acme`. Sign in to new providers or services first. A failed reload leaves the running configuration in place.
 
-| Change                                         | Takes effect                                     |
-| ---------------------------------------------- | ------------------------------------------------ |
-| Task statuses and outgoing service connections | On successful reload                             |
-| Roles, instructions, skills, service access    | Next request, including existing sessions        |
-| Model and thinking level                       | New rooms for managers, new sessions for workers |
-| Removed worker definition                      | No new sessions; existing ones keep running      |
-| Sandbox settings                               | Next VM; an existing clone does not rerun setup  |
+| Change                                         | Takes effect                                                 |
+| ---------------------------------------------- | ------------------------------------------------------------ |
+| Task statuses and outgoing service connections | On successful reload                                         |
+| Roles, instructions, skills, service access    | Next request, including existing sessions                    |
+| Model and thinking level                       | New rooms for managers, new sessions for workers             |
+| Removed worker definition                      | No new sessions; existing ones keep running                  |
+| Sandbox settings                               | New rooms’ sandboxes; existing sandboxes keep their settings |
 
-If a room's sandbox failed to start, fix the configuration, reload, then send the room a normal message to retry; Board does not retry automatically.
+A retained sandbox keeps its creation-time image and resources, and its clone does not rerun `setup` when the VM starts again. If a room's sandbox failed to start, fix the configuration, reload, then send the room a normal message to retry; Board does not retry automatically.
 
 Reload does not change the model IDs of existing sessions. If a provider removes a model from your account, sessions that still use it may no longer be able to run.
 

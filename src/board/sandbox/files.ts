@@ -346,8 +346,16 @@ export function probeOutput(output: string, frame: Frame): Probe {
 /** One uploaded file to place: its VM staging path, its bare name, and the name split for collision suffixes. */
 export type Placement = { staging: string; filename: string; stem: string; ext: string };
 
-/** Splits a bare filename at its last dot for `name-2.ext` collision names; dot-leading names are refused earlier. */
+/**
+ * Splits a bare filename for `name-2.ext` collision names; dot-leading names are refused earlier. A `.tar.*` archive
+ * keeps both suffixes (`folder-2.tar.gz`).
+ */
 export function splitFilename(filename: string): { stem: string; ext: string } {
+  const parts = filename.split(".");
+  if (parts.length >= 3 && parts[parts.length - 2]?.toLowerCase() === "tar") {
+    const stem = parts.slice(0, -2).join(".");
+    if (stem) return { stem, ext: `.${parts.slice(-2).join(".")}` };
+  }
   const dot = filename.lastIndexOf(".");
   return dot > 0 ? { stem: filename.slice(0, dot), ext: filename.slice(dot) } : { stem: filename, ext: "" };
 }

@@ -1,5 +1,6 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -86,6 +87,91 @@ async function freePort(): Promise<number> {
   server.stop(true);
   if (port === undefined) throw new Error("Couldn't allocate a free port.");
   return port;
+}
+
+function releasePlatform(): string {
+  if (process.platform === "linux" && process.arch === "x64") return "linux-x64";
+  if (process.platform === "linux" && process.arch === "arm64") return "linux-arm64";
+  if (process.platform === "darwin" && process.arch === "arm64") return "darwin-arm64";
+  throw new Error(`install tests need a platform install.sh supports, not ${process.platform}-${process.arch}.`);
+}
+
+const ARCHIVE = `board-${releasePlatform()}.tar.gz`;
+
+type FixtureBoardOptions = { restartLog?: string; restartProbe?: string; restartFailMarker?: string };
+
+function fixtureBoardScript(version: string, options: FixtureBoardOptions = {}): string {
+  let restart = "";
+  if (options.restartLog) {
+    const log = JSON.stringify(options.restartLog);
+    const lines = ['if [ "$1" = "restart" ]; then', `  printf '%s\\n' "$*" >> ${log}`];
+    if (options.restartProbe)
+      lines.push(
+        `  if [ -e ${JSON.stringify(options.restartProbe)} ]; then echo old-present >> ${log}; else echo old-missing >> ${log}; fi`,
+      );
+    if (options.restartFailMarker)
+      lines.push(
+        `  if [ -e ${JSON.stringify(options.restartFailMarker)} ]; then echo "fixture restart failed" >&2; exit 1; fi`,
+      );
+    lines.push("  exit 0", "fi");
+    restart = `${lines.join("\n")}\n`;
+  }
+  return `#!/bin/sh
+if [ "$1" = "version" ]; then echo ${version}; exit 0; fi
+${restart}exit 1
+`;
+}
+
+/** Lays out an installed board layout at `<install>/versions/<version>/board` with `bin/board` linked to it. */
+async function installFixture(install: string, version: string, options: FixtureBoardOptions = {}): Promise<void> {
+  const versionDir = join(install, "versions", version);
+  await mkdir(versionDir, { recursive: true });
+  await mkdir(join(install, "bin"), { recursive: true });
+  const board = join(versionDir, "board");
+  await writeFile(board, fixtureBoardScript(version, options), { mode: 0o755 });
+  await rm(join(install, "bin", "board"), { force: true });
+  await symlink(board, join(install, "bin", "board"));
+}
+
+/** A release archive whose `board` reports its version and records `restart` calls. */
+async function releaseArchive(
+  version: string,
+  options: FixtureBoardOptions = {},
+): Promise<{ archive: Uint8Array; checksum: string }> {
+  const dir = await mkdtemp(join(tmpdir(), "board-release-fixture-"));
+  try {
+    await writeFile(join(dir, "board"), fixtureBoardScript(version, options), { mode: 0o755 });
+    const archivePath = join(dir, ARCHIVE);
+    const tar = Bun.spawnSync(["tar", "czf", archivePath, "-C", dir, "board"], { stdout: "pipe", stderr: "pipe" });
+    if (tar.exitCode !== 0) throw new Error("Couldn't build the test release archive.");
+    const archive = new Uint8Array(await Bun.file(archivePath).arrayBuffer());
+    return { archive, checksum: createHash("sha256").update(archive).digest("hex") };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** Runs the CLI from source as an installed binary, with a mocked release version and Bun.main not ending in .ts. */
+async function updateRunner(caseDir: string): Promise<string[]> {
+  const preload = join(caseDir, "mock-version.ts");
+  await writeFile(
+    preload,
+    [
+      "Bun.plugin({",
+      '  name: "mock-version",',
+      "  setup(build) {",
+      "    build.onLoad({ filter: /src\\/cli\\/version\\.ts$/ }, () => ({",
+      "      contents: 'export const VERSION = \"0.2.0\"; export async function latest() { return undefined; }',",
+      '      loader: "ts",',
+      "    }));",
+      "  },",
+      "});",
+      "",
+    ].join("\n"),
+  );
+  const wrapper = join(caseDir, "board.mjs");
+  await writeFile(wrapper, `await import(${JSON.stringify(MAIN)});\n`);
+  return [process.execPath, "--preload", preload, wrapper];
 }
 
 async function reserveBoardPort(boardHome: string, name: string, configPath: string): Promise<number> {
@@ -522,6 +608,337 @@ workers:
         );
         if (Number.isInteger(leftover) && leftover > 0) pid = leftover;
       }
+      if (pid !== undefined) await killIfAlive(pid);
+      await rm(caseDir, { recursive: true, force: true });
+    }
+  });
+
+  test("start refuses a name already registered to another configuration file", async () => {
+    const caseDir = await mkdtemp(join(tmpdir(), "board-lifecycle-dup-"));
+    const home = join(caseDir, "home");
+    const boardHome = join(caseDir, "board-home");
+    await mkdir(home, { recursive: true });
+    const env = environment(boardHome, home, { OPENAI_API_KEY: "test-key-not-real" });
+    const name = "lifecycle-dup";
+    const workspace = join(boardHome, "workspaces", name);
+    let pid: number | undefined;
+    try {
+      const repoA = await makeRepo(join(caseDir, "a"), env);
+      const repoB = await makeRepo(join(caseDir, "b"), env);
+      const configA = join(caseDir, "a", "board.yaml");
+      const configB = join(caseDir, "b", "board.yaml");
+      const config = (cwd: string) =>
+        `name: ${name}\ncwd: ${JSON.stringify(cwd)}\nmanager:\n  model: openai/gpt-4.1\n  thinking: off\nworkers: {}\n`;
+      await writeFile(configA, config(repoA));
+      await writeFile(configB, config(repoB));
+
+      const first = await run([process.execPath, MAIN, "start", configA], { cwd: REPO_ROOT, env });
+      expect(first.exitCode).toBe(0);
+      const url = first.stdout.match(/MCP: (http:\/\/127\.0\.0\.1:\d+\/mcp)/)?.[1];
+      if (!url) throw new Error(`No MCP URL: ${first.stdout} ${first.stderr}`);
+      pid = Number((await readFile(join(workspace, "pid"), "utf8")).trim());
+      const token = (await readFile(join(workspace, "token"), "utf8")).trim();
+
+      const other = await run([process.execPath, MAIN, "start", configB], { cwd: REPO_ROOT, env });
+      expect(other.exitCode).toBe(1);
+      expect(other.stderr).toContain(`already registered to ${configA}`);
+      const registered = JSON.parse(await readFile(join(workspace, "board.json"), "utf8")) as { file: string };
+      expect(registered.file).toBe(configA);
+      const still = await health(url.replace(/\/mcp$/, ""), token);
+      expect(still.ready).toBe(true);
+      expect(still.pid).toBe(pid);
+
+      // The same file through its directory spelling is the same registration.
+      const byDir = await run([process.execPath, MAIN, "start", join(caseDir, "a")], { cwd: REPO_ROOT, env });
+      expect(byDir.exitCode).toBe(0);
+      expect(byDir.stdout).toContain(url);
+
+      expect((await run([process.execPath, MAIN, "stop", name], { cwd: REPO_ROOT, env })).exitCode).toBe(0);
+      await waitForExit(pid);
+      pid = undefined;
+    } finally {
+      if (pid !== undefined) await killIfAlive(pid);
+      await rm(caseDir, { recursive: true, force: true });
+    }
+  });
+
+  test("start --port uses the chosen port, keeps it while running, and re-registers a stopped Board", async () => {
+    const caseDir = await mkdtemp(join(tmpdir(), "board-lifecycle-port-"));
+    const home = join(caseDir, "home");
+    const boardHome = join(caseDir, "board-home");
+    await mkdir(home, { recursive: true });
+    const env = environment(boardHome, home, { OPENAI_API_KEY: "test-key-not-real" });
+    const name = "lifecycle-port";
+    const workspace = join(boardHome, "workspaces", name);
+    let pid: number | undefined;
+    try {
+      const repo = await makeRepo(caseDir, env);
+      const configPath = join(caseDir, "board.yaml");
+      await writeFile(
+        configPath,
+        `name: ${name}\ncwd: ${JSON.stringify(repo)}\nmanager:\n  model: openai/gpt-4.1\n  thinking: off\nworkers: {}\n`,
+      );
+      const firstPort = await freePort();
+      const started = await run([process.execPath, MAIN, "start", configPath, "--port", String(firstPort)], {
+        cwd: REPO_ROOT,
+        env,
+      });
+      expect(started.exitCode).toBe(0);
+      expect(started.stdout).toContain(`MCP: http://127.0.0.1:${firstPort}/mcp`);
+      pid = Number((await readFile(join(workspace, "pid"), "utf8")).trim());
+      expect(JSON.parse(await readFile(join(workspace, "board.json"), "utf8")).port).toBe(firstPort);
+
+      const secondPort = await freePort();
+      expect(secondPort).not.toBe(firstPort);
+      const whileRunning = await run([process.execPath, MAIN, "start", configPath, "--port", String(secondPort)], {
+        cwd: REPO_ROOT,
+        env,
+      });
+      expect(whileRunning.exitCode).toBe(1);
+      expect(whileRunning.stderr).toContain(`is running on port ${firstPort}`);
+      expect(JSON.parse(await readFile(join(workspace, "board.json"), "utf8")).port).toBe(firstPort);
+
+      const invalid = await run([process.execPath, MAIN, "start", configPath, "--port", "nope"], {
+        cwd: REPO_ROOT,
+        env,
+      });
+      expect(invalid.exitCode).toBe(1);
+      expect(invalid.stderr).toContain("Port must be a number");
+
+      expect((await run([process.execPath, MAIN, "stop", name], { cwd: REPO_ROOT, env })).exitCode).toBe(0);
+      await waitForExit(pid);
+
+      const restarted = await run([process.execPath, MAIN, "start", configPath, "--port", String(secondPort)], {
+        cwd: REPO_ROOT,
+        env,
+      });
+      expect(restarted.exitCode).toBe(0);
+      expect(restarted.stdout).toContain(`MCP: http://127.0.0.1:${secondPort}/mcp`);
+      pid = Number((await readFile(join(workspace, "pid"), "utf8")).trim());
+      expect(JSON.parse(await readFile(join(workspace, "board.json"), "utf8")).port).toBe(secondPort);
+
+      expect((await run([process.execPath, MAIN, "stop", name], { cwd: REPO_ROOT, env })).exitCode).toBe(0);
+      await waitForExit(pid);
+      pid = undefined;
+    } finally {
+      if (pid !== undefined) await killIfAlive(pid);
+      await rm(caseDir, { recursive: true, force: true });
+    }
+  });
+
+  test("restart --all restarts running Boards and leaves stopped ones stopped", async () => {
+    const caseDir = await mkdtemp(join(tmpdir(), "board-lifecycle-restart-all-"));
+    const home = join(caseDir, "home");
+    const boardHome = join(caseDir, "board-home");
+    await mkdir(home, { recursive: true });
+    const env = environment(boardHome, home, { OPENAI_API_KEY: "test-key-not-real" });
+    const repo = await makeRepo(caseDir, env);
+    const configPath = (name: string) =>
+      `name: ${name}\ncwd: ${JSON.stringify(repo)}\nmanager:\n  model: openai/gpt-4.1\n  thinking: off\nworkers: {}\n`;
+    const names = ["restart-one", "restart-two"] as const;
+    const pids = new Map<string, number>();
+    try {
+      for (const name of names) {
+        const config = join(caseDir, `${name}.yaml`);
+        await writeFile(config, configPath(name));
+        expect((await run([process.execPath, MAIN, "start", config], { cwd: REPO_ROOT, env })).exitCode).toBe(0);
+        pids.set(name, Number((await readFile(join(boardHome, "workspaces", name, "pid"), "utf8")).trim()));
+      }
+      expect((await run([process.execPath, MAIN, "stop", names[1]], { cwd: REPO_ROOT, env })).exitCode).toBe(0);
+      await waitForExit(pids.get(names[1]) as number);
+      const stoppedPid = pids.get(names[1]) as number;
+      const before = pids.get(names[0]) as number;
+
+      const restarted = await run([process.execPath, MAIN, "restart", "--all"], { cwd: REPO_ROOT, env });
+      expect(restarted.exitCode).toBe(0);
+      expect(restarted.stdout).toContain(`${names[0]} restarted.`);
+      expect(restarted.stdout).not.toContain(names[1]);
+      await waitForExit(before);
+      const after = Number((await readFile(join(boardHome, "workspaces", names[0], "pid"), "utf8")).trim());
+      expect(after).not.toBe(before);
+      pids.set(names[0], after);
+      expect(await Bun.file(join(boardHome, "workspaces", names[1], "pid")).exists()).toBe(false);
+      const status = await run([process.execPath, MAIN, "status", names[1]], { cwd: REPO_ROOT, env });
+      expect(status.stdout).toContain("stopped");
+      expect(stoppedPid).toBeGreaterThan(0);
+      expect((await run([process.execPath, MAIN, "stop", names[0]], { cwd: REPO_ROOT, env })).exitCode).toBe(0);
+      await waitForExit(after);
+      pids.delete(names[0]);
+    } finally {
+      for (const pid of pids.values()) await killIfAlive(pid);
+      await rm(caseDir, { recursive: true, force: true });
+    }
+  });
+
+  test("update refuses an older target while a Board is registered and leaves it running", async () => {
+    const caseDir = await mkdtemp(join(tmpdir(), "board-lifecycle-update-refuse-"));
+    const home = join(caseDir, "home");
+    const boardHome = join(caseDir, "board-home");
+    await mkdir(home, { recursive: true });
+    const env = environment(boardHome, home, { OPENAI_API_KEY: "test-key-not-real" });
+    const name = "update-refuse";
+    const workspace = join(boardHome, "workspaces", name);
+    const install = join(caseDir, "install");
+    let pid: number | undefined;
+    try {
+      const repo = await makeRepo(caseDir, env);
+      const configPath = join(caseDir, "board.yaml");
+      await writeFile(
+        configPath,
+        `name: ${name}\ncwd: ${JSON.stringify(repo)}\nmanager:\n  model: openai/gpt-4.1\n  thinking: off\nworkers: {}\n`,
+      );
+      const started = await run([process.execPath, MAIN, "start", configPath], { cwd: REPO_ROOT, env });
+      expect(started.exitCode).toBe(0);
+      const url = started.stdout.match(/MCP: (http:\/\/127\.0\.0\.1:\d+\/mcp)/)?.[1];
+      if (!url) throw new Error(`No MCP URL: ${started.stdout} ${started.stderr}`);
+      pid = Number((await readFile(join(workspace, "pid"), "utf8")).trim());
+      expect((await mcpCall(url, "page_write", { path: "kept", content: "Still here." })).isError).toBe(false);
+      const registered = await readFile(join(workspace, "board.json"), "utf8");
+      await installFixture(install, "0.2.0");
+      const prefix = await updateRunner(caseDir);
+
+      const refused = await run([...prefix, "update", "0.1.0"], {
+        cwd: REPO_ROOT,
+        // Refusal must happen before any installer or release request: point them at a closed loopback port.
+        env: {
+          ...env,
+          BOARD_INSTALL: install,
+          BOARD_INSTALLER: "http://127.0.0.1:1/install.sh",
+          BOARD_RELEASES: "http://127.0.0.1:1/download",
+          BOARD_RELEASES_API: "http://127.0.0.1:1/releases",
+        },
+      });
+      expect(refused.exitCode).toBe(1);
+      expect(refused.stderr).toContain("Refusing to switch from board 0.2.0 to older board 0.1.0");
+      expect(refused.stderr).toContain(name);
+      expect(refused.stderr).toContain("Nothing was changed");
+      expect(await readFile(join(workspace, "board.json"), "utf8")).toBe(registered);
+      expect(await readdir(join(install, "versions"))).toEqual(["0.2.0"]);
+      expect((await run([join(install, "bin", "board"), "version"], { cwd: REPO_ROOT, env })).stdout.trim()).toBe(
+        "0.2.0",
+      );
+      const token = (await readFile(join(workspace, "token"), "utf8")).trim();
+      const still = await health(url.replace(/\/mcp$/, ""), token);
+      expect(still.ready).toBe(true);
+      expect(still.pid).toBe(pid);
+      expect((await mcpCall(url, "page_read", { path: "kept" })).text).toContain("Still here.");
+
+      expect((await run([process.execPath, MAIN, "stop", name], { cwd: REPO_ROOT, env })).exitCode).toBe(0);
+      await waitForExit(pid);
+      pid = undefined;
+    } finally {
+      if (pid !== undefined) await killIfAlive(pid);
+      await rm(caseDir, { recursive: true, force: true });
+    }
+  });
+
+  test("update installs a newer release, restarts only running Boards, and leaves them running when install fails", async () => {
+    const caseDir = await mkdtemp(join(tmpdir(), "board-lifecycle-update-run-"));
+    const home = join(caseDir, "home");
+    const boardHome = join(caseDir, "board-home");
+    await mkdir(home, { recursive: true });
+    const env = environment(boardHome, home, { OPENAI_API_KEY: "test-key-not-real" });
+    const name = "update-live";
+    const stopped = "update-stopped";
+    const workspace = join(boardHome, "workspaces", name);
+    const install = join(caseDir, "install");
+    const restartLog = join(caseDir, "restart.log");
+    let pid: number | undefined;
+    let server: ReturnType<typeof Bun.serve> | undefined;
+    try {
+      const repo = await makeRepo(caseDir, env);
+      const configPath = join(caseDir, "board.yaml");
+      await writeFile(
+        configPath,
+        `name: ${name}\ncwd: ${JSON.stringify(repo)}\nmanager:\n  model: openai/gpt-4.1\n  thinking: off\nworkers: {}\n`,
+      );
+      const started = await run([process.execPath, MAIN, "start", configPath], { cwd: REPO_ROOT, env });
+      expect(started.exitCode).toBe(0);
+      const url = started.stdout.match(/MCP: (http:\/\/127\.0\.0\.1:\d+\/mcp)/)?.[1];
+      if (!url) throw new Error(`No MCP URL: ${started.stdout} ${started.stderr}`);
+      pid = Number((await readFile(join(workspace, "pid"), "utf8")).trim());
+      const stoppedWorkspace = join(boardHome, "workspaces", stopped);
+      await mkdir(stoppedWorkspace, { recursive: true, mode: 0o700 });
+      await writeFile(
+        join(stoppedWorkspace, "board.json"),
+        `${JSON.stringify({ file: join(caseDir, "stopped.yaml"), port: await freePort() }, null, 2)}\n`,
+      );
+      const oldVersion = join(install, "versions", "0.2.0");
+      const failRestart = join(caseDir, "fail-restart");
+      await installFixture(install, "0.2.0");
+      const prefix = await updateRunner(caseDir);
+      const release = await releaseArchive("0.3.0", {
+        restartLog,
+        restartProbe: oldVersion,
+        restartFailMarker: failRestart,
+      });
+      server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        async fetch(request) {
+          const requestUrl = new URL(request.url);
+          if (requestUrl.pathname === "/install.sh")
+            return new Response(await Bun.file(join(REPO_ROOT, "install.sh")).text());
+          const match = /^\/download\/v([^/]+)\/([^/]+)$/.exec(requestUrl.pathname);
+          if (match?.[1] === "0.3.0" && match[2] === ARCHIVE) return new Response(release.archive);
+          if (match?.[1] === "0.3.0" && match[2] === "checksums.txt")
+            return new Response(`${release.checksum}  ${ARCHIVE}\n`);
+          return new Response("not found", { status: 404 });
+        },
+      });
+      const base = `http://127.0.0.1:${server.port}`;
+      const updateEnv = {
+        ...env,
+        BOARD_INSTALL: install,
+        BOARD_INSTALLER: `${base}/install.sh`,
+        BOARD_RELEASES: `${base}/download`,
+        BOARD_RELEASES_API: `${base}/releases`,
+        BOARD_NO_MODIFY_PATH: "1",
+      };
+      const token = (await readFile(join(workspace, "token"), "utf8")).trim();
+      const baseUrl = url.replace(/\/mcp$/, "");
+
+      const failed = await run([...prefix, "update", "0.4.0"], { cwd: REPO_ROOT, env: updateEnv, timeout: 30_000 });
+      expect(failed.exitCode).toBe(1);
+      expect(failed.stderr).toContain("can't download board 0.4.0: is it a release?");
+      expect(await Bun.file(restartLog).exists()).toBe(false);
+      expect(await readdir(join(install, "versions"))).toEqual(["0.2.0"]);
+      expect((await health(baseUrl, token)).pid).toBe(pid);
+
+      await writeFile(failRestart, "fail\n");
+      const failedRestart = await run([...prefix, "update", "0.3.0"], {
+        cwd: REPO_ROOT,
+        env: updateEnv,
+        timeout: 30_000,
+      });
+      expect(failedRestart.exitCode).toBe(1);
+      expect(failedRestart.stderr).toContain("fixture restart failed");
+      // The old runtime stayed for the restart, and remains present after the failed restart.
+      expect(await readFile(restartLog, "utf8")).toBe(`restart ${name}\nold-present\n`);
+      expect((await readdir(join(install, "versions"))).sort()).toEqual(["0.2.0", "0.3.0"]);
+      expect((await run([join(install, "bin", "board"), "version"], { cwd: REPO_ROOT, env })).stdout.trim()).toBe(
+        "0.3.0",
+      );
+      expect((await health(baseUrl, token)).pid).toBe(pid);
+
+      await rm(failRestart, { force: true });
+      const upgraded = await run([...prefix, "update", "0.3.0"], { cwd: REPO_ROOT, env: updateEnv, timeout: 30_000 });
+      expect(upgraded.exitCode).toBe(0);
+      expect(await readFile(restartLog, "utf8")).toBe(`restart ${name}\nold-present\nrestart ${name}\nold-present\n`);
+      expect(await readdir(join(install, "versions"))).toEqual(["0.3.0"]);
+      expect((await run([join(install, "bin", "board"), "version"], { cwd: REPO_ROOT, env })).stdout.trim()).toBe(
+        "0.3.0",
+      );
+      expect((await health(baseUrl, token)).pid).toBe(pid);
+      expect(await Bun.file(join(stoppedWorkspace, "pid")).exists()).toBe(false);
+      const status = await run([process.execPath, MAIN, "status", stopped], { cwd: REPO_ROOT, env });
+      expect(status.stdout).toContain("stopped");
+
+      expect((await run([process.execPath, MAIN, "stop", name], { cwd: REPO_ROOT, env })).exitCode).toBe(0);
+      await waitForExit(pid);
+      pid = undefined;
+    } finally {
+      if (server) await server.stop(true);
       if (pid !== undefined) await killIfAlive(pid);
       await rm(caseDir, { recursive: true, force: true });
     }

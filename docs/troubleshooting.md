@@ -5,8 +5,9 @@ Start with `board version`, `git --version`, and `board status`. Note the Board 
 ## Board won’t start
 
 - **Command not found or runtime missing:** [check the installation](setup.md#2-install-board) and make sure `~/.board/bin` is on your PATH. Don’t move the binary away from its matching `runtime/` directory.
-- **Git rejected:** put Git 2.41 or newer on the host’s PATH. Upgrading Git inside the sandbox won’t fix this.
+- **Git rejected:** put Git 2.31 or newer on the host’s PATH. Upgrading Git inside the sandbox won’t fix this.
 - **Name already registered:** inspect `board status <name>`. Start the registered file or choose a distinct name for the other Board. Don’t delete the workspace directory to resolve a naming conflict.
+- **Older board with newer workspace data:** an installed version older than the one that opened a Board may refuse it with `Document ... has newer version ...`. Its data is not rolled back; reinstall the newer release (`board update <newer>`, or `install.sh` with no version for the newest) instead of deleting `~/.board/workspaces`, then start any Board that was left stopped. Direct `install.sh <older>` refuses while Boards are registered; a direct `install.sh <newer>` installs without restarting running Boards.
 - **Port unavailable:** free the registered port or start the stopped Board with `--port N`. Update your client if the URL changes.
 - **Provider or service unavailable:** check the precise provider/model ID and sign in with `board login <name>`. A coding agent’s own credentials don’t automatically sign in its Board.
 
@@ -17,6 +18,8 @@ The skill by itself doesn’t connect a client. Verify that the process is runni
 ## A sandbox doesn’t start
 
 Confirm that virtualization is available to this user. Linux needs access to KVM; WSL2 needs nested virtualization. Check the image supports the host platform and includes Git or installs it during setup.
+
+A complete microsandbox runtime in `~/.microsandbox` (or `MSB_HOME`) takes precedence over the one bundled with Board, and a partial installation there fails startup with an incomplete-runtime error instead of falling back to the bundled runtime. Repair or remove a partial `~/.microsandbox`; that directory also holds microsandbox’s images and VM state for every Board on the machine.
 
 If startup fails, the room stays open and calls no model: `view` and `room_read` show `sandbox failed` with the error. For a setup failure, inspect that output. Check that required lockfiles are committed and that setup doesn’t depend on files or credentials available only in your checkout. Correct the [configuration](configuration.md), run `board reload <name>`, then send the room a normal message to retry. Startup isn’t retried automatically, and setup is not rerun for an already initialized clone.
 

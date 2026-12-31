@@ -116,13 +116,23 @@ export async function serve(path: string, port: number): Promise<void> {
     stopping = true;
     const draining = http.stop();
     shutdownSignal.abort();
-    await streams.close();
-    await draining;
-    await opening?.catch(() => {});
-    await board?.close();
-    await Promise.all([paths.token, paths.pid].map((file) => rm(file, { force: true })));
-    lock?.close();
-    process.exit(code);
+    try {
+      await streams.close();
+      await draining;
+      await opening?.catch(() => {});
+      await board?.close();
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : error);
+      code = 1;
+    } finally {
+      // A close failure still leaves no stale token or pid behind, and always releases the lock.
+      await Promise.all([paths.token, paths.pid].map((file) => rm(file, { force: true }))).catch(() => {});
+      try {
+        lock?.close();
+      } finally {
+        process.exit(code);
+      }
+    }
   }
   process.on("SIGINT", () => void shutdown());
   process.on("SIGTERM", () => void shutdown());

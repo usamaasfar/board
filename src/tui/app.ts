@@ -3,6 +3,7 @@ import {
   decodePrintableKey,
   type KeyId,
   matchesKey,
+  stripTerminalSequences,
   truncateToWidth,
   type TUI,
   type TuiMouseEvent,
@@ -223,17 +224,21 @@ function helpLines(spaced: boolean, width: number): string[] {
   return lines;
 }
 
-/** What a key types into the prompt, ignoring control sequences and keys. */
+/** Whether a character can be typed into the one-line prompt. */
+const isPrintable = (char: string) => {
+  const code = char.codePointAt(0) ?? 0;
+  return code >= 32 && code !== 127;
+};
+
+/** What a key or a bracketed paste types into the jump prompt, without terminal sequences or control characters. */
 function printableText(data: string): string | undefined {
+  // A paste arrives whole between its markers: keep its printable text, dropping any terminal sequences it carried.
+  if (data.startsWith("\u001b[200~") && data.endsWith("\u001b[201~"))
+    return [...stripTerminalSequences(data.slice(6, -6))].filter(isPrintable).join("");
   const decoded = decodePrintableKey(data);
   if (decoded !== undefined) return decoded;
   if (data.startsWith("\u001b")) return undefined;
-  return [...data].every((char) => {
-    const code = char.codePointAt(0) ?? 0;
-    return code >= 32 && code !== 127;
-  })
-    ? data
-    : undefined;
+  return [...data].every(isPrintable) ? data : undefined;
 }
 
 /**
@@ -242,6 +247,8 @@ function printableText(data: string): string | undefined {
  * Design: navigation drops first when space is tight; the focused pane remains readable.
  */
 export class App implements Component {
+  // The full-screen TUI would otherwise take PageUp/PageDown for its own viewport, which the viewer draws itself.
+  readonly capturesViewportInput = true;
   private board: BoardView | undefined;
   // Design: the TUI opens on the first worker's sessions with the list focused, so `↑↓` work at once.
   private focus: Focus = "list";
@@ -282,6 +289,8 @@ export class App implements Component {
   private readonly lastChanges = new Map<number, ChangesSummary>();
   /** The explicitly opened room whose shared live changes state follows while it stays rendered. */
   private observed: number | undefined;
+  /** How the observed room is being observed: a live watcher for an open room, or a closed room's one snapshot. */
+  private observedMode: "live" | "oneshot" | undefined;
   /** Selected changed file key and bounded mismatch retry bookkeeping for its patch. */
   private selectedPatchKey: string | undefined;
   private patchRetry: { key: string; count: number } | undefined;
@@ -789,7 +798,7 @@ export class App implements Component {
       return;
     }
     if (is("backspace")) {
-      this.prompt = this.prompt.slice(0, -1);
+      this.prompt = [...this.prompt].slice(0, -1).join("");
       this.tui.requestRender();
       return;
     }
@@ -1879,6 +1888,7 @@ export class App implements Component {
     if (this.observed !== undefined && right?.id !== this.observed) this.observed = undefined;
     if (this.observed === undefined) {
       this.connection.changes(undefined);
+      this.observedMode = undefined;
       this.connection.patch(undefined, undefined, "");
       this.selectedPatchKey = undefined;
       this.patchRetry = undefined;
@@ -1886,7 +1896,12 @@ export class App implements Component {
       return;
     }
     const room = this.board?.rooms.find((entry) => entry.id === this.observed);
-    if (room && this.observationTarget(room)) this.connection.changes(this.observed);
+    const target = room && this.observationTarget(room);
+    // A room closing or reopening changes how it is observed: an open room's watcher gives way to a closed room's
+    // one fresh snapshot, and that finished snapshot gives way to a live watcher again when the room reopens.
+    if (target && this.observedMode !== undefined && target !== this.observedMode) this.connection.changes(undefined);
+    this.observedMode = target;
+    if (target) this.connection.changes(this.observed);
     else this.connection.changes(undefined);
     this.syncPatch();
   }

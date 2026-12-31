@@ -10,7 +10,7 @@ board status
 board status acme
 ```
 
-`board start <path> [--port N]` accepts a directory containing `board.yaml` or a YAML file. The first start registers its name, prepares sign-ins and the image, and chooses a free port unless you supply one. Subsequent starts reuse the port. Starting the same running Board shows its address. It also shows who rooms commit as: your Git `user.name` and `user.email` for that repository, or `Board <board@localhost>` with a hint if either is missing.
+`board start <path> [--port N]` accepts a directory containing `board.yaml` or a YAML file. The first start registers its name, validates its models and sign-ins, and chooses a free port unless you supply one. Subsequent starts reuse the port. Starting the same running Board shows its address. A name already registered to another configuration file is refused; start that file or choose a distinct name. It also shows who rooms commit as: your Git `user.name` and `user.email` for that repository, or `Board <board@localhost>` with a hint if either is missing.
 
 `board status [name]` lists registered Boards, including stopped ones, or shows a specific Board. Use the name from the YAML, not the directory name. For a running Board, it shows the effective commit author (with a hint if it uses the fallback) and the full `provider/model` ID and thinking level applied for the manager and each worker role. This reflects the running configuration, including successful reloads, not edits on disk. Stopped Boards have no active settings to report.
 
@@ -60,7 +60,7 @@ The Rooms list shows each room’s cost, including its manager and workers; a wo
 
 Stop ends open observation streams and waits for the Board to release its workspace lock; ordinary HTTP requests drain, and pending durable work is not aborted. Restart waits for that release before starting the replacement, up to a bounded timeout. If shutdown cannot complete, the command reports an error instead of starting a second process.
 
-Replace the name with `--all` to target every running Board. To cancel a particular room’s work instead, use `room_stop` through MCP.
+Replace the name with `--all` to target every registered Board; stopped ones are reported by `board stop` and `board reload`, while `board restart --all` targets only running Boards. To cancel a particular room’s work instead, use `room_stop` through MCP.
 
 ## Find models
 
@@ -72,7 +72,7 @@ board models sonnet --board acme
 
 `board models [provider or filter] [--board <name>]` lists providers and their model counts, signed-in providers first. An exact provider ID lists that provider’s models; otherwise the filter matches provider IDs, `provider/model` IDs, and model names without regard to case. Copy the exact `provider/model` ID and pick a supported thinking level for [your configuration](configuration.md#manager-and-workers). Each model row shows the context window and base input/output prices in USD per million tokens.
 
-Without `--board`, only environment credentials count. With it, the command also reads that registered Board’s `auth.json`; the Board need not be running. Signed-in providers with account-specific catalogs are refreshed. If a refresh fails, the provider’s row says so and shows the last known catalog, if any.
+Without `--board`, only environment credentials count. With it, the command also reads that registered Board’s `auth.json` and the `.env` beside its `board.yaml`; the Board need not be running. Signed-in providers with account-specific catalogs are refreshed. If a refresh fails, the provider’s row says so and shows the last known catalog, if any.
 
 Start and reload reject unknown model IDs and unsupported thinking levels and tell you what to use instead.
 
@@ -80,6 +80,7 @@ Start and reload reject unknown model IDs and unsupported thinking levels and te
 
 - `board login [name]` signs a Board in to a provider or external MCP service. `board logout [name]` removes a sign-in. Omit the name to choose a Board. It need not be running.
 - `board version` prints the version. `board --help` lists commands.
-- `board update [version]` installs a published release and restarts running Boards. For a source checkout, update the checkout and [rebuild](../CONTRIBUTING.md#build-from-source) instead.
+- `board update [version]` installs a published release and restarts running Boards (not stopped ones). For a source checkout, update the checkout and [rebuild](../CONTRIBUTING.md#build-from-source) instead.
+- Rolling back with `board update <version>` or `install.sh <version>` is limited. One installed version serves every Board in that Board home, and a newer release may upgrade the durable storage of the Boards it opens. An older binary does not roll newer data back and may refuse the workspace (`Document ... has newer version ...`). While any Board is registered, `board update` and `install.sh` refuse a target older than the installed version (or one whose ordering can’t be determined), changing nothing and leaving running Boards as they are. If an older version was installed over newer workspace data, the data is intact: reinstall the newer release (`board update <newer>`, or `install.sh` with no version for the newest) and don’t delete `~/.board/workspaces`. Installing the newest release with no version remains an upgrade; a direct `install.sh <version>` with a newer version installs it without restarting running Boards (`board update` restarts them). While Board workspaces exist, an install also keeps the version it replaces on disk until the next install, so Boards still running it keep their runtime until they restart.
 
 Board uses `~/.board` by default. Set `BOARD_HOME` to use a separate home. Use the same absolute path across invocations or you’ll see a different set of Boards.

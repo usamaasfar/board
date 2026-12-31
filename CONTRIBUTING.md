@@ -25,6 +25,15 @@ This puts the local build first for this shell without replacing your installati
 
 `scripts/smoke.sh <dir>` is the no-VM smoke the release workflow runs. On an Apple silicon Mac or a Linux machine with KVM, `scripts/smoke.sh --vm <dir>` runs the opt-in real-VM smoke against an unpacked or installed release directory and its `runtime/`. It uses a scratch repository, Board home and microsandbox home and a local loopback fake model endpoint, boots a real room, runs a command and edits a file in its VM, reads the Changes detail feed, and exports to a scratch branch without model credentials. It needs Git and Python 3.8+. GitHub-hosted runners generally don't expose hardware virtualization, so this is opt-in and not a CI gate.
 
+### Stable release checks
+
+A stable tag (`v<major>.<minor>.<patch>`, no `-`) runs `scripts/smoke.sh` on all three platform runners before publishing; pre-release tags skip it. Beyond CI, before tagging stable:
+
+- Run `scripts/smoke.sh --vm <dir>` by hand on Apple silicon macOS (Hypervisor.framework) and on Linux x64/arm64 with KVM against the unpacked release artifact; the script checks host virtualization and refuses without it. First run pulls the sandbox image, so allow a few minutes.
+- Run a real-terminal TUI and reconnect check on those hosts: `board open` navigation, a room's live Changes, quit, and reattach.
+- Exercise install and update: fresh `install.sh`, upgrade from the prior release, and `board update`; re-read the rollback limits in [docs/cli.md](docs/cli.md#sign-ins-and-versions).
+- Known limits: GitHub-hosted runners do not exercise real VMs or macOS `kern.hv_support`, WSL2 virtualization is not checked by `smoke.sh`, and `scripts/smoke.sh --vm` cannot run without `/dev/kvm` or Hypervisor.framework.
+
 ## Run a development Board
 
 Read [AGENTS.md](AGENTS.md) for the project conventions and [architecture](docs/architecture.md) for a tour of the runtime. Check the [prerequisites](docs/setup.md#1-check-the-machine) and review [board-dev.yaml](board-dev.yaml) for model access before starting.

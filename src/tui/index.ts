@@ -11,11 +11,27 @@ export async function openTui(board: Board): Promise<void> {
   const app = new App(tui, board, () => quit.resolve());
   tui.setLayoutRoot(app);
   tui.setFocus(app);
+  // Ctrl+C arrives as a key in raw mode, but a closed terminal (SIGHUP) or `kill` (SIGTERM) would end the process
+  // without the exit handler that leaves the alternate screen, so the terminal would keep mouse tracking on and its
+  // cursor hidden. These quit the viewer the same way `q` does, with the signal's exit code.
+  const signals: [NodeJS.Signals, number][] = [
+    ["SIGHUP", 129],
+    ["SIGTERM", 143],
+  ];
+  const unlisten = signals.map(([signal, code]) => {
+    const handler = () => {
+      process.exitCode = code;
+      quit.resolve();
+    };
+    process.on(signal, handler);
+    return () => process.off(signal, handler);
+  });
   tui.start();
   try {
     app.start();
     await quit.promise;
   } finally {
+    for (const remove of unlisten) remove();
     app.stop();
     tui.stop({ preserveScreen: true });
   }

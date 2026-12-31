@@ -25,7 +25,7 @@ const GROUP_MS = 5 * 60_000;
 const BLINK_MS = 600;
 
 /** The room header's sandbox dot: blinking amber starting, red failed, green running, gray idle. */
-function sandboxDot(sandbox: RoomView["sandbox"]): string {
+export function sandboxDot(sandbox: RoomView["sandbox"]): string {
   switch (sandbox) {
     case "starting":
       return Math.floor(Date.now() / BLINK_MS) % 2 === 0 ? theme.amber("●") : " ";

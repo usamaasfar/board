@@ -81,7 +81,12 @@ export class Connection {
     while (!signal.aborted) {
       try {
         for await (const board of follow<BoardView>(this.target, "/board/overview", signal)) {
-          this.disconnected = false;
+          if (this.disconnected) {
+            // The Board is back: a detail followed while it was away may have failed, so the selection follows again.
+            this.followed?.stop.abort();
+            this.followed = undefined;
+            this.disconnected = false;
+          }
           this.events.board(board);
         }
       } catch {

@@ -57,7 +57,8 @@ export async function halt(reg: Registration): Promise<boolean> {
       lock.close();
       return running;
     }
-    if (Date.now() >= deadline) throw new Error("didn't release its workspace lock within 30 seconds.");
+    if (Date.now() >= deadline)
+      throw new Error(`didn't release its workspace lock within 30 seconds. See ${boardPaths(reg.name).log}.`);
     await sleep(100);
   }
 }
