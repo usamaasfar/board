@@ -14,7 +14,7 @@ Room ids are numbers: `3` for `#3`. Titles are at most 80 characters.
 
 | Tool                                          | Result                                                                                                                                                                                                                                              |
 | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `room_create(message, title?, branch?)`       | Opens a room and briefs its manager. The title defaults to the message's first line; the sandbox starts first.                                                                                                                                      |
+| `room_create(message, title?, branch?)`       | Opens a room and briefs its manager. The title defaults to the message's first non-empty line (at most 80 characters, or `Untitled`); the sandbox starts first.                                                                                     |
 | `room_read(room, worker?, page?, limit?)`     | The room now, its sandbox, starting commit, pinned comparison branch, current queue, and the manager's latest final answer. See below for history.                                                                                                  |
 | `room_wait(rooms, timeout)`                   | Wait read-only until every listed room settles, or `timeout` seconds pass (at most 900). Returns settled manager answers and failures, and names rooms still pending and why. See [Waiting](#waiting).                                              |
 | `room_send(room, message, followUp?, files?)` | Steers the manager's run, or starts one (waiting for the sandbox first). Reopens a closed room. `followUp: true` waits for the current answer. With `files`, places them in `/var/lib/board` and waits for delivery; see [Room files](#room-files). |
@@ -37,7 +37,7 @@ A closed room can be reopened until cleanup removes its sandbox, once its last c
 
 ### History
 
-With `worker`, `page` or `limit`, `room_read` returns an exchange instead: the room's, or with `worker` (such as `2-coder`) that worker's. It runs newest first, `limit` entries at a time (20 by default). When there's more, it ends with `Earlier: page <cursor>`: pass that string as `page` to read further back.
+With `worker`, `page` or `limit`, `room_read` returns an exchange instead: the room's, or with `worker` (such as `2-coder`) that worker's. It runs newest first, `limit` entries at a time (20 by default). When there's more, it ends with `Earlier: page <cursor>`: pass that string as `page` to read further back. A cursor works only for the exchange it was read from; passing another room's or a malformed one is refused.
 
 ### Queue
 

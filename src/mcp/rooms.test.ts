@@ -73,6 +73,16 @@ describe("room_create", () => {
     expect(await roomCreate({ rooms: { create } }, { message })).toBe("Opened room #4.");
     expect(create.mock.calls).toEqual([[{ title: "x".repeat(80), brief: message, branch: undefined }, undefined]]);
   });
+
+  test("defaults a blank or whitespace message to Untitled and trims the line it uses", async () => {
+    const first = mock(async (..._args: Parameters<Rooms["create"]>) => ({ id: 5 }));
+    const message = "\n  Second line  \r\nThird";
+    await roomCreate({ rooms: { create: first } }, { message });
+    expect(first.mock.calls).toEqual([[{ title: "Second line", brief: message, branch: undefined }, undefined]]);
+    const blank = mock(async (..._args: Parameters<Rooms["create"]>) => ({ id: 6 }));
+    await roomCreate({ rooms: { create: blank } }, { message: " \n\t" });
+    expect(blank.mock.calls).toEqual([[{ title: "Untitled", brief: " \n\t", branch: undefined }, undefined]]);
+  });
 });
 
 describe("room_read", () => {

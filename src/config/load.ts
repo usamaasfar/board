@@ -50,9 +50,11 @@ export async function loadConfig(path: string): Promise<Config> {
   const { name, cwd, manager, workers, statuses, sandbox, mcp } = parsed.data;
   const hires = [{ name: "manager", ...manager }, ...named(workers)];
   const problems = hires.flatMap((hire) =>
-    hire.mcp.filter((server) => !(server in mcp)).map((server) => `${hire.name}.mcp: no server "${server}" in mcp`),
+    hire.mcp
+      .filter((server) => !Object.hasOwn(mcp, server))
+      .map((server) => `${hire.name}.mcp: no server "${server}" in mcp`),
   );
-  if ("manager" in workers) problems.push("workers.manager: the manager has its own entry, manager:");
+  if (Object.hasOwn(workers, "manager")) problems.push("workers.manager: the manager has its own entry, manager:");
   if (problems.length) throw new ConfigError(file, problems);
 
   const root = dirname(file);

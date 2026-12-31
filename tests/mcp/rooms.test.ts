@@ -1,4 +1,4 @@
-import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
@@ -471,5 +471,150 @@ describe("rooms over MCP", () => {
     expect(result.text).toBe("#1  First run  settled: no answer yet");
     expect(result.text).not.toContain(OLD);
     expect((await board.call("room_read", { room: 1, limit: 20 })).text).toContain(`manager: ${OLD}`);
+  });
+
+  test("a failed startup stays failed after an inspection wakes the VM and until a message retries it", async () => {
+    // Arrange
+    await using fixture = await createFixture();
+    const failure = "image pull failed: registry timeout";
+    const original = "Trace startup delay";
+    const retry = "Try again after the registry is fixed";
+    const start = fixture.pauseStart((attempt) => {
+      if (attempt === 1) throw new Error(failure);
+    });
+    const board = await fixture.open();
+    await board.call("room_create", { message: original });
+    await untilMcp(board.board, "sandbox failure visible through room_read", async () =>
+      (await board.call("room_read", { room: 1 })).text.includes("sandbox failed"),
+    );
+    start.release.resolve();
+
+    // Act: an explicit read starts the VM without retrying the room's startup.
+    await writeFile(join(fixture.repo, "note.txt"), "x\n");
+    expect((await board.call("sandbox_diff", { room: 1 })).isError).toBe(false);
+
+    // Assert: view, room_read and room_wait still show the recorded failure and the brief waiting for its retry.
+    const read = (await board.call("room_read", { room: 1 })).text;
+    expect(read).toContain(`sandbox failed: ${failure}`);
+    expect(read).toContain(`[steer] coding agent: ${original} (waiting for sandbox retry)`);
+    expect((await board.call("view")).text).toContain(`sandbox failed: ${failure}`);
+    expect((await board.call("room_wait", { rooms: [1], timeout: 1 })).text).toBe(
+      `#1  ${original}  settled: sandbox failed: ${failure}`,
+    );
+    expect(fixture.model.calls).toBe(0);
+
+    // Act: a normal message retries and delivers the original brief first.
+    await board.call("room_send", { room: 1, message: retry });
+    await untilMcp(board.board, "retried manager's answer through room_read", async () => {
+      const room = (await board.call("room_read", { room: 1 })).text;
+      return room.includes(ANSWER) && room.includes("(open, idle)") && !room.includes("Queue:");
+    });
+    expect((await board.call("room_read", { room: 1 })).text).toContain("sandbox running");
+    expect(fixture.model.requests[0]?.[0]).toContain(original);
+    expect(fixture.model.requests[0]?.[0]).not.toContain(retry);
+    expect(fixture.model.requests.flat().some((text) => text.includes(retry))).toBe(true);
+  });
+
+  test("closing a room clears its startup failure so reopening is not reported as failed", async () => {
+    // Arrange
+    await using fixture = await createFixture();
+    const failure = "image pull failed: registry timeout";
+    const start = fixture.pauseStart((attempt) => {
+      if (attempt === 1) throw new Error(failure);
+    });
+    const board = await fixture.open();
+    await board.call("room_create", { message: "Original brief" });
+    await untilMcp(board.board, "sandbox failure visible through room_read", async () =>
+      (await board.call("room_read", { room: 1 })).text.includes("sandbox failed"),
+    );
+    start.release.resolve();
+
+    // Act: close and reopen the failed room.
+    await board.call("room_close", { room: 1 });
+    const closed = (await board.call("room_read", { room: 1 })).text;
+    expect(closed).toContain("(closed)");
+    expect(closed).not.toContain("sandbox failed");
+    expect((await board.call("room_wait", { rooms: [1], timeout: 1 })).text).toBe(
+      "#1  Original brief  settled: closed, no answer",
+    );
+    await board.call("room_reopen", { room: 1 });
+
+    // Assert: the reopened room is open and idle, with no stale failure in any read.
+    const reopened = (await board.call("room_read", { room: 1 })).text;
+    expect(reopened).toContain("(open, idle)");
+    expect(reopened).not.toContain("sandbox failed");
+    expect((await board.call("view")).text).not.toContain("sandbox failed");
+    expect((await board.call("room_wait", { rooms: [1], timeout: 1 })).text).toBe(
+      "#1  Original brief  settled: stopped, no answer",
+    );
+  });
+
+  test("room_create names a room from the first non-empty line of its message", async () => {
+    await using fixture = await createFixture();
+    const board = await fixture.open();
+    expect(await board.call("room_create", { message: "\n  Investigate the regression  \nDetails" })).toMatchObject({
+      isError: false,
+      text: "Opened room #1.",
+    });
+    expect((await board.call("room_read", { room: 1 })).text).toContain("#1  Investigate the regression  (");
+  });
+
+  test("a page cursor works only for the exchange it was read from", async () => {
+    // Arrange: two rooms, each with an answer, so paging room 1 needs a cursor.
+    await using fixture = await createFixture();
+    const board = await fixture.open();
+    await board.call("room_create", { message: "First room" });
+    await untilMcp(board.board, "first room's answer", async () =>
+      (await board.call("room_read", { room: 1 })).text.includes(ANSWER),
+    );
+    await board.call("room_create", { message: "Second room" });
+    await untilMcp(board.board, "second room's answer", async () =>
+      (await board.call("room_read", { room: 2 })).text.includes(ANSWER),
+    );
+    const cursor = /\n\nEarlier: page (.+)$/.exec((await board.call("room_read", { room: 1, limit: 1 })).text)?.[1];
+    expect(cursor).toBeDefined();
+    const refused = "That isn't a page cursor from this exchange. Omit page to read the newest exchange.";
+
+    // Act + Assert: another room's cursor and junk are refused; the room's own cursor still pages back.
+    expect(await board.call("room_read", { room: 2, page: cursor })).toMatchObject({ isError: true, text: refused });
+    expect(await board.call("room_read", { room: 1, page: "not-a-cursor" })).toMatchObject({
+      isError: true,
+      text: refused,
+    });
+    expect((await board.call("room_read", { room: 1, page: cursor })).text).toBe("input: First room");
+  });
+
+  test("a faulted Board task is logged and does not keep the room from reopening", async () => {
+    // Arrange
+    await using fixture = await createFixture();
+    const board = await fixture.open();
+    await board.call("room_create", { message: "Close a faulty sandbox" });
+    await untilMcp(board.board, "initial answer", async () =>
+      (await board.call("room_read", { room: 1 })).text.includes(ANSWER),
+    );
+    const errors: string[] = [];
+    const spy = spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    });
+    try {
+      // Act: the close task's sandbox stop fails, so the task faults.
+      fixture.vm.handlers.onStop = () => {
+        throw new Error("sandbox stop failed");
+      };
+      await board.call("room_close", { room: 1 });
+      await untilMcp(board.board, "faulted close task reported", async () =>
+        errors.some(
+          (line) =>
+            line.includes("task_faulted") && line.includes("board.close") && line.includes("sandbox stop failed"),
+        ),
+      );
+    } finally {
+      spy.mockRestore();
+      fixture.vm.handlers.onStop = undefined;
+    }
+
+    // Assert: the room reopens instead of waiting on the faulted task forever.
+    expect(await board.call("room_reopen", { room: 1 })).toMatchObject({ isError: false, text: "Reopened #1." });
+    expect((await board.call("room_read", { room: 1 })).text).toContain("(open, idle)");
   });
 });

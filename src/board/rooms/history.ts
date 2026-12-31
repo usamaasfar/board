@@ -1,12 +1,13 @@
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
-import type {
-  Conversation,
-  ConversationId,
-  Cursor,
-  EntryId,
-  EntryRecord,
-  Harness,
-  InboxState,
+import {
+  type Conversation,
+  type ConversationId,
+  type Cursor,
+  type EntryId,
+  type EntryRecord,
+  type Harness,
+  type InboxState,
+  StorageRequestError,
 } from "@earendil-works/pi-durable";
 import {
   type Message as TranscriptMessage,
@@ -21,6 +22,7 @@ type Part = { type: string; text?: string };
 type Message = { role: string; content: string | readonly Part[]; stopReason?: string };
 type EntryLike = { id: EntryId; model?: readonly Message[] };
 type Entries = {
+  id: ConversationId;
   entries(
     options: { order: "descending" },
     limit: number,
@@ -84,8 +86,26 @@ async function* pages(conversation: Entries, limit: number, from: Cursor | undef
 
 const messagesOf = (entries: readonly EntryLike[]): Said[] => entries.flatMap((entry) => said(entry.model?.[0]) ?? []);
 
-const encode = (cursor: Cursor) => Buffer.from(JSON.stringify(cursor)).toString("base64url");
-const decode = (page: string): Cursor => JSON.parse(Buffer.from(page, "base64url").toString());
+/** Refusal for a `page` that didn't come from this conversation's `room_read`: another room's, a worker's, or junk. */
+const BAD_PAGE = "That isn't a page cursor from this exchange. Omit page to read the newest exchange.";
+
+/** A page cursor, tied to the conversation it was read from so another room's cursor can't be used here. */
+const encode = (conversation: ConversationId, cursor: Cursor) =>
+  Buffer.from(JSON.stringify({ conversation, cursor })).toString("base64url");
+
+function decode(conversation: ConversationId, page: string): Cursor {
+  let value: unknown;
+  try {
+    value = JSON.parse(Buffer.from(page, "base64url").toString());
+  } catch (error) {
+    throw new Error(BAD_PAGE, { cause: error });
+  }
+  const wrapped = value as { conversation?: unknown; cursor?: unknown } | null;
+  if (typeof wrapped !== "object" || wrapped === null || typeof wrapped.cursor !== "object" || wrapped.cursor === null)
+    throw new Error(BAD_PAGE);
+  if (wrapped.conversation !== conversation) throw new Error(BAD_PAGE);
+  return wrapped.cursor as Cursor;
+}
 
 /** The exchange newest first, `limit` entries at a time, from `page` on. Pages with nothing to read are skipped. */
 export async function readExchange(
@@ -94,9 +114,16 @@ export async function readExchange(
   context: Context,
 ): Promise<Exchange> {
   const empty: Exchange = { messages: [] };
-  for await (const { entries, next } of pages(conversation, limit, page ? decode(page) : undefined, context)) {
-    const messages = messagesOf(entries);
-    if (messages.length > 0 || !next) return { messages, next: next && encode(next) };
+  const from = page === undefined ? undefined : decode(conversation.id, page);
+  try {
+    for await (const { entries, next } of pages(conversation, limit, from, context)) {
+      const messages = messagesOf(entries);
+      if (messages.length > 0 || !next) return { messages, next: next && encode(conversation.id, next) };
+    }
+  } catch (error) {
+    // Pi Durable refuses a cursor it didn't mint for this conversation, such as a crafted or outdated one.
+    if (page !== undefined && error instanceof StorageRequestError) throw new Error(BAD_PAGE, { cause: error });
+    throw error;
   }
   return empty;
 }

@@ -1,6 +1,6 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { InMemoryModelsStore } from "@earendil-works/pi-ai";
-import { createRegistry, defineExtension, type Harness } from "@earendil-works/pi-durable";
+import { createRegistry, defineExtension, type Harness, type Report } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import type { BoardPaths } from "../config/paths.ts";
 import type { Config, Worker } from "../config/schema.ts";
@@ -33,6 +33,18 @@ export type Board = Awaited<ReturnType<typeof openBoard>>;
 const HOUR = 60 * 60 * 1000;
 
 const modelSetting = ({ name, model, thinking }: Worker) => ({ name, model, thinking });
+
+/**
+ * Logs a failure Pi Durable reports without failing the operation: a faulted or interrupted task, a failed storage
+ * call, a throwing hook or listener. Its error names what happened and where; the Board's log keeps it.
+ */
+function logReport(report: Report): void {
+  const task = "task" in report && report.task ? ` ${report.task.kind} #${report.task.id}` : "";
+  const extension = "extension" in report && report.extension ? ` in ${report.extension}` : "";
+  const reason = "reason" in report && report.reason ? ` (${report.reason})` : "";
+  const message = report.error instanceof Error ? report.error.message : String(report.error);
+  console.error(`Board: ${report.kind}${reason}${task}${extension}: ${message}`);
+}
 
 /** Opens one Board's storage, installs what its conversations run with, and resumes unfinished work. */
 export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) {
@@ -107,6 +119,7 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
       registry,
       env: sandboxEnv(sandboxes),
       settings: () => ({ extensions: [CodingTools, extensions.workspace] }),
+      onReport: logReport,
     }),
     (opened) => opened.close(BACKGROUND_CONTEXT),
   );
