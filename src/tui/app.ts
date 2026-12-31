@@ -242,6 +242,8 @@ function printableText(data: string): string | undefined {
  * Design: navigation drops first when space is tight; the focused pane remains readable.
  */
 export class App implements Component {
+  // The full-screen TUI would otherwise take PageUp/PageDown for its own viewport, which the viewer draws itself.
+  readonly capturesViewportInput = true;
   private board: BoardView | undefined;
   // Design: the TUI opens on the first worker's sessions with the list focused, so `↑↓` work at once.
   private focus: Focus = "list";

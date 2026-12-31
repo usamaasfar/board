@@ -65,7 +65,7 @@ const okPatch = (change: FileChange, before: string, after: string, revision = "
   revision,
 });
 
-function createFixture(columns = 160) {
+function createFixture(columns = 160, rows = 30) {
   let tokenReads = 0;
   let renders = 0;
   const requests: PendingRequest[] = [];
@@ -160,7 +160,7 @@ function createFixture(columns = 160) {
   }) as typeof fetch);
 
   const tui = {
-    terminal: { rows: 30, columns },
+    terminal: { rows, columns },
     requestRender() {
       renders++;
       for (const wake of [...renderWaiters]) wake();
@@ -895,5 +895,23 @@ describe("terminal changes view", () => {
     expect(fixture.screen()).toContain("+12 −3 · 2 files");
     await Bun.sleep(20);
     expect(fixture.changeRequests()).toHaveLength(2);
+  });
+
+  test("the help key list pages with PageUp and PageDown on a short terminal", async () => {
+    await using fixture = createFixture(100, 12);
+    await fixture.overview(board([room()]));
+    await fixture.waitForScreen("room listed", (text) => text.includes("#1 Review changes"));
+    // The full-screen TUI must leave PageUp/PageDown to the viewer, which draws its own panes.
+    expect(fixture.app.capturesViewportInput).toBe(true);
+
+    fixture.app.handleInput("?");
+    await fixture.waitForScreen("help", (text) => text.includes("Navigate"));
+    expect(fixture.screen()).not.toContain("Jump and quit");
+    fixture.app.handleInput("\u001b[6~");
+    expect(fixture.screen()).not.toContain("Navigate");
+    expect(fixture.screen()).toContain("Sections");
+    expect(fixture.screen()).toContain("? / esc Close");
+    fixture.app.handleInput("\u001b[5~");
+    expect(fixture.screen()).toContain("Navigate");
   });
 });
