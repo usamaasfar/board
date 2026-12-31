@@ -27,6 +27,7 @@ describe("MCP server", () => {
       "room_reopen",
       "sandbox_diff",
       "sandbox_read",
+      "sandbox_download",
       "sandbox_import",
       "sandbox_export",
       "task_list",

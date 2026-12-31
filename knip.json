@@ -1,3 +1,9 @@
 {
-  "entry": ["scripts/pr-watch.ts", "scripts/room-wait.ts", "src/**/*.test.ts", "tests/**/*.test.ts"]
+  "entry": [
+    "scripts/pr-watch.ts",
+    "scripts/room-wait.ts",
+    "scripts/sandbox-copy.ts",
+    "src/**/*.test.ts",
+    "tests/**/*.test.ts"
+  ]
 }

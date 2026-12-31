@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExecutionEnv, FileChange as WatchChange, WatchTarget } from "@earendil-works/pi-durable/env";
@@ -19,6 +19,9 @@ import {
   addressablePath,
   changesOutput,
   changesScript,
+  type CopyDownloadResult,
+  downloadAddress,
+  downloadScript,
   type FileStat,
   folderPath,
   type Frame,
@@ -27,8 +30,10 @@ import {
   inspectablePath,
   listOutput,
   listScript,
+  MAX_COPY_BYTES,
   MAX_IMAGE_BYTES,
   MAX_TEXT_BYTES,
+  parseDownloadContainer,
   patchOutput,
   patchScript,
   placeOutput,
@@ -699,6 +704,63 @@ export class Sandboxes {
     } finally {
       await Promise.all(staged.map((file) => rm(file, { force: true })));
     }
+  }
+
+  /**
+   * Downloads one regular file or recursively one directory tree as JSON, without following links. The VM writes one
+   * container into its temp file; the host downloads it once to a non-existent host temp, verifies its metadata and
+   * bytes, and removes both temps in `finally`.
+   */
+  async downloadCopy(room: number, path: string, signal?: AbortSignal): Promise<CopyDownloadResult> {
+    const { root, relative } = downloadAddress(path);
+    return this.inspect(room, signal, async () => {
+      const name = this.name(room);
+      const id = randomUUID();
+      const vmTemp = `/tmp/board-download-${id}`;
+      const hostTemp = join(tmpdir(), `board-download-${id}`);
+      let mayHaveVmTemp = false;
+      try {
+        mayHaveVmTemp = true;
+        const output = await this.run(room, downloadScript(root, relative, vmTemp), signal);
+        if (output.trim() !== "ok") throw new Error("Unexpected output from the room's sandbox.");
+        await untilAborted(this.vm.download(name, vmTemp, hostTemp), signal);
+        await chmod(hostTemp, 0o600).catch(() => {});
+        const info = await stat(hostTemp);
+        if (info.size > MAX_COPY_BYTES + 2 * 1024 * 1024)
+          throw new Error(`Download for ${JSON.stringify(path)} is too large.`);
+        const bytes = await readFile(hostTemp);
+        let parsed: ReturnType<typeof parseDownloadContainer>;
+        try {
+          parsed = parseDownloadContainer(bytes);
+        } catch (error) {
+          throw new Error(
+            `Invalid download for ${JSON.stringify(path)}: ${error instanceof Error ? error.message : String(error)}`,
+            { cause: error },
+          );
+        }
+        if (parsed.kind === "file")
+          return {
+            kind: "file",
+            path,
+            size: parsed.size,
+            sha256: parsed.sha256,
+            data: parsed.bytes.toString("base64"),
+          };
+        return {
+          kind: "tree",
+          path,
+          files: parsed.files.map((file) => ({
+            path: file.path,
+            size: file.size,
+            sha256: file.sha256,
+            data: file.bytes.toString("base64"),
+          })),
+        };
+      } finally {
+        await rm(hostTemp, { force: true }).catch(() => {});
+        if (mayHaveVmTemp) await this.vm.run(name, `rm -f -- ${quote(vmTemp)}`).catch(() => {});
+      }
+    });
   }
 
   /** Puts the room's branch on a repository branch, `to`, which defaults to the room's own branch name. */

@@ -21,6 +21,7 @@ import { queuedInputs } from "../../shared/transcript.ts";
 import { observe } from "../observation.ts";
 import { ABORTED, COMPLETED } from "../outcomes.ts";
 import { assignSandbox } from "../sandbox/env.ts";
+import type { CopyDownloadResult } from "../sandbox/files.ts";
 import type { RoomBase, RoomSeed } from "../sandbox/repository.ts";
 import type { Sandboxes, UploadFile } from "../sandbox/sandboxes.ts";
 import type { createTransferTask } from "../sandbox/transfer.ts";
@@ -769,6 +770,12 @@ export function createRooms(
     async readFile(id: number, path: string, signal?: AbortSignal) {
       await find(id);
       return jobs.sandboxes.read(id, path, signal);
+    },
+
+    /** Downloads one file as base64 JSON or lists one directory level of the room's sandbox. */
+    async downloadCopy(id: number, path: string, signal?: AbortSignal): Promise<CopyDownloadResult> {
+      await find(id);
+      return jobs.sandboxes.downloadCopy(id, path, signal);
     },
 
     /** Merges a repository branch into the room's sandbox. The manager is told how it went. */
