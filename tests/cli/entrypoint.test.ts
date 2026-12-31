@@ -70,6 +70,30 @@ test("open distinguishes no running Boards from an explicit missing name", async
   });
 });
 
+test("models --board reads the Board's .env while a bare models run stays environment only", async () => {
+  await withHome(async (run, home) => {
+    const name = "models-env";
+    const repo = join(home, "repo");
+    await mkdir(repo, { recursive: true });
+    const config = join(repo, "board.yaml");
+    await writeFile(config, `name: ${name}\nmanager:\n  model: openai/gpt-4.1\n  thinking: off\nworkers: {}\n`);
+    await writeFile(join(repo, ".env"), "OPENAI_API_KEY=from-board-dotenv\n");
+    const dir = join(home, "board", "workspaces", name);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "board.json"), JSON.stringify({ file: config, port: 7373 }));
+
+    const withBoard = await run("models", "--board", name);
+    expect(withBoard.code).toBe(0);
+    expect(withBoard.stdout).toContain(`Sign-ins: ${name} and the environment.`);
+    expect(withBoard.stdout).toMatch(/^openai\s+✓ signed in/m);
+
+    const bare = await run("models");
+    expect(bare.code).toBe(0);
+    expect(bare.stdout).toContain("Sign-ins: environment only.");
+    expect(bare.stdout).toMatch(/^openai\s+–/m);
+  });
+});
+
 test("reload reports a not-ready Board's message instead of a JSON parse error", async () => {
   await withHome(async (run, home) => {
     const name = "notready";
