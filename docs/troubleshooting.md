@@ -19,6 +19,8 @@ The skill by itself doesn’t connect a client. Verify that the process is runni
 
 Confirm that virtualization is available to this user. Linux needs access to KVM; WSL2 needs nested virtualization. Check the image supports the host platform and includes Git or installs it during setup.
 
+A complete microsandbox runtime in `~/.microsandbox` (or `MSB_HOME`) takes precedence over the one bundled with Board, and a partial installation there fails startup with an incomplete-runtime error instead of falling back to the bundled runtime. Repair or remove a partial `~/.microsandbox`; that directory also holds microsandbox’s images and VM state for every Board on the machine.
+
 If startup fails, the room stays open and calls no model: `view` and `room_read` show `sandbox failed` with the error. For a setup failure, inspect that output. Check that required lockfiles are committed and that setup doesn’t depend on files or credentials available only in your checkout. Correct the [configuration](configuration.md), run `board reload <name>`, then send the room a normal message to retry. Startup isn’t retried automatically, and setup is not rerun for an already initialized clone.
 
 ## A room looks stuck

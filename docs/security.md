@@ -6,7 +6,7 @@ Board is intended for a trusted local machine. Consider three boundaries before 
 
 Each Board listens on `127.0.0.1`. The MCP endpoint checks host and origin. The private management and observation endpoints additionally require the Board’s local token. **MCP does not require that token.** Treat local clients that can reach the endpoint as capable of operating the workspace. Don’t forward the port to a shared network.
 
-By default, `~/.board/workspaces/<name>/` contains registration, log files, sign-ins, a private token, the durable database, and sandbox clones. `BOARD_HOME` changes the root. Protect this directory like your source code and credentials. Separate Boards have separate sign-ins but are not a security boundary between users sharing the same OS account.
+By default, `~/.board/workspaces/<name>/` contains registration, log files, sign-ins, a private token, the durable database, and sandbox clones. `BOARD_HOME` changes that root. microsandbox keeps its own runtime, image cache and VM state in `~/.microsandbox` (or `MSB_HOME`), shared by the Boards on the machine. Protect these directories like your source code and credentials. Separate Boards have separate sign-ins but are not a security boundary between users sharing the same OS account.
 
 ## Room execution
 
