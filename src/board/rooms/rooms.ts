@@ -3,6 +3,7 @@ import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context"
 import {
   type AgentChange,
   configure,
+  type ConversationHandle,
   type ConversationId,
   defineDoc,
   defineTask,
@@ -320,6 +321,30 @@ const activity = (working: boolean): "working" | "idle" => (working ? "working" 
 async function underway(tx: Tx, id: TaskId): Promise<boolean> {
   const status = (await tx.task(id))?.state.status;
   return status !== undefined && status !== "completing" && status !== "terminal";
+}
+
+/**
+ * Tells a room's manager how a Board task went, inside the caller's commit: admitted to the manager as input while the
+ * room is open, and kept queued for the room's next message when the room is closed, closing or over, since a closed
+ * room starts no run and no VM. A kept notice is delivered once, by the startup a later message begins.
+ */
+export async function notifyRoom(
+  tx: Tx,
+  manager: ConversationId,
+  conversation: Pick<ConversationHandle, "admit">,
+  notice: { room: number; requestId: string; text: string },
+): Promise<void> {
+  const stored = (await tx.doc(Rooms)).rooms.find((known) => known.id === notice.room);
+  if (stored?.state === "open") {
+    await conversation.admit(
+      tx,
+      input("board", notice.text, { whenBusy: "followUp", requestId: notice.requestId, onAbort: "keep" }),
+    );
+    return;
+  }
+  const pending = await tx.doc(PendingInputs, manager);
+  if (pending.items.some((item) => item.requestId === notice.requestId)) return;
+  pending.items.push({ requestId: notice.requestId, from: "board", text: notice.text, whenBusy: "followUp" });
 }
 
 /** The Board's own durable tasks: owned by its root conversation, so no room's stop reaches them. */

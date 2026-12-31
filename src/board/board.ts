@@ -117,7 +117,7 @@ export async function openBoard(initial: Config, paths: BoardPaths, auth: Auth) 
     await openHarness(paths.durable, {
       models,
       registry,
-      env: sandboxEnv(sandboxes),
+      env: sandboxEnv(sandboxes, (room) => rooms.state(room)),
       settings: () => ({ extensions: [CodingTools, extensions.workspace] }),
       onReport: logReport,
     }),

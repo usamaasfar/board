@@ -617,4 +617,62 @@ describe("rooms over MCP", () => {
     expect(await board.call("room_reopen", { room: 1 })).toMatchObject({ isError: false, text: "Reopened #1." });
     expect((await board.call("room_read", { room: 1 })).text).toContain("(open, idle)");
   });
+
+  test("a transfer finishing after close starts no run or VM and its notice waits for the next message", async () => {
+    // Arrange: a room with an answer, and an export held inside the room's VM.
+    await using fixture = await createFixture();
+    const board = await fixture.open();
+    await board.call("room_create", { message: "Export the work" });
+    await untilMcp(board.board, "initial answer", async () =>
+      (await board.call("room_read", { room: 1 })).text.includes(ANSWER),
+    );
+    await writeFile(join(fixture.vm.clone, "work.txt"), "work\n");
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    fixture.vm.handlers.onRun = async () => {
+      fixture.vm.handlers.onRun = undefined;
+      entered.resolve();
+      await release.promise;
+    };
+    const starts = fixture.vm.counts.starts;
+    await board.call("sandbox_export", { room: 1, branch: "review/closed" });
+    await fixture.wait(entered.promise, "transfer running in the VM");
+
+    // Act: close the room while the transfer runs, then let the transfer finish.
+    await board.call("room_close", { room: 1 });
+    await untilMcp(board.board, "close task stopped the sandbox", async () => fixture.vm.counts.stops > 0);
+    release.resolve();
+    await untilMcp(board.board, "transfer notice kept in the closed room", async () =>
+      (await board.call("room_read", { room: 1 })).text.includes("[sandbox]"),
+    );
+
+    // Assert: no run, no model request and no VM start; the notice is a kept queued item on the closed room.
+    const closed = (await board.call("room_read", { room: 1 })).text;
+    expect(closed).toContain("(closed)  sandbox idle");
+    expect(closed).toContain("Queue:\n  [followUp] board: [sandbox] push failed: ");
+    expect(closed).toContain("(waiting for sandbox)");
+    expect(fixture.model.calls).toBe(1);
+    expect(fixture.vm.counts.starts).toBe(starts);
+    expect((await board.call("room_wait", { rooms: [1], timeout: 1 })).text).toBe(
+      ["#1  Export the work  settled: closed", ANSWER].join("\n"),
+    );
+
+    // Act: reopening alone keeps the notice queued; a message then delivers it once, before the message.
+    await board.call("room_reopen", { room: 1 });
+    expect((await board.call("room_read", { room: 1 })).text).toContain("[sandbox] push failed: ");
+    expect(fixture.model.calls).toBe(1);
+    await board.call("room_send", { room: 1, message: "Carry on after the export" });
+    await untilMcp(board.board, "kept notice delivered after the reopen message", async () => {
+      const room = (await board.call("room_read", { room: 1 })).text;
+      return room.includes("(open, idle)") && room.includes(ANSWER) && !room.includes("Queue:");
+    });
+
+    // Assert: the notice reached the manager once, ahead of the message that reopened and delivered it.
+    const history = (await board.call("room_read", { room: 1, limit: 50 })).text;
+    expect(history.split("[sandbox] push failed: ")).toHaveLength(2);
+    const delivered = fixture.model.requests.at(-1)?.join("\n") ?? "";
+    expect(delivered).toContain("[sandbox] push failed: ");
+    expect(delivered).toContain("Carry on after the export");
+    expect(delivered.indexOf("[sandbox] push failed: ")).toBeLessThan(delivered.indexOf("Carry on after the export"));
+  });
 });

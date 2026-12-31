@@ -101,7 +101,7 @@ Paths are lowercase segments joined by `/`: `design/product`. Everyone reads pag
 
 `sandbox_diff` starts the room's VM if it is idle and waits until it's ready, then reads fresh changes through the VM against the room’s comparison base, including committed and uncommitted work and new files. Every call is fresh: nothing is cached or refreshed in the background. A successful empty result says `No changes.`; a path not in the changes says so; startup or read failures return the error. Ordinary `view` and `room_read` calls never start the VM. Inspecting a closed room's retained sandbox wakes its VM without reopening the room; an expired room's sandbox is never recreated.
 
-Export and import run as durable transfers. The tool returns once the transfer is queued; the room's history reports how it went, and the manager is told. Neither fetches nor pushes. Stopping a room doesn't cancel a transfer.
+Export and import run as durable transfers. The tool returns once the transfer is queued; the room's history reports how it went, and the manager is told. Neither fetches nor pushes. Stopping a room doesn't cancel a transfer. A room that is closed when a transfer finishes keeps the notice in its queue for the next message; closing starts no run and no VM.
 
 ## Room files
 
