@@ -289,6 +289,8 @@ export class App implements Component {
   private readonly lastChanges = new Map<number, ChangesSummary>();
   /** The explicitly opened room whose shared live changes state follows while it stays rendered. */
   private observed: number | undefined;
+  /** How the observed room is being observed: a live watcher for an open room, or a closed room's one snapshot. */
+  private observedMode: "live" | "oneshot" | undefined;
   /** Selected changed file key and bounded mismatch retry bookkeeping for its patch. */
   private selectedPatchKey: string | undefined;
   private patchRetry: { key: string; count: number } | undefined;
@@ -1886,6 +1888,7 @@ export class App implements Component {
     if (this.observed !== undefined && right?.id !== this.observed) this.observed = undefined;
     if (this.observed === undefined) {
       this.connection.changes(undefined);
+      this.observedMode = undefined;
       this.connection.patch(undefined, undefined, "");
       this.selectedPatchKey = undefined;
       this.patchRetry = undefined;
@@ -1893,7 +1896,12 @@ export class App implements Component {
       return;
     }
     const room = this.board?.rooms.find((entry) => entry.id === this.observed);
-    if (room && this.observationTarget(room)) this.connection.changes(this.observed);
+    const target = room && this.observationTarget(room);
+    // A room closing or reopening changes how it is observed: an open room's watcher gives way to a closed room's
+    // one fresh snapshot, and that finished snapshot gives way to a live watcher again when the room reopens.
+    if (target && this.observedMode !== undefined && target !== this.observedMode) this.connection.changes(undefined);
+    this.observedMode = target;
+    if (target) this.connection.changes(this.observed);
     else this.connection.changes(undefined);
     this.syncPatch();
   }

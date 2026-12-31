@@ -958,6 +958,56 @@ describe("terminal changes view", () => {
     );
   });
 
+  test("a room closing while its Changes view is open takes one fresh snapshot, and reopening follows it live", async () => {
+    await using fixture = createFixture();
+    const { overview, changes } = await openChanges(fixture);
+    changes.write(state("r1", twoFiles));
+    const patch = await fixture.take(isPatch, "open room's selected patch");
+    patch.respond(okPatch(aChanged, "before a", "OPEN_PATCH", "r1"));
+    await fixture.waitForScreen("open room's patch", (text) => text.includes("OPEN_PATCH"));
+
+    // The room closes: its watcher stream ends, and the overview reports the closed room.
+    changes.fail("Room #1's sandbox stopped.");
+    overview.write(board([room({ closedAt: Date.parse("2026-01-02T00:00:00Z"), sandbox: "idle" })]));
+    const snapshot = await fixture.take(
+      (request) => isChanges(request) && request !== changes,
+      "closed room's one fresh snapshot",
+    );
+    // The last successful count stays in the heading while the snapshot loads, never a fake zero or `no changes`.
+    await fixture.waitForScreen("cached count while loading", (text) => text.includes("+12 −3 · 2 files"));
+    expect(fixture.screen()).not.toContain("no changes");
+    snapshot.respond(state("closed-1", oneFile));
+    const closedPatch = await fixture.take(
+      (request) => isPatch(request) && request.params.get("revision") === "closed-1",
+      "closed snapshot's patch",
+    );
+    closedPatch.respond(okPatch(aChanged, "before a", "CLOSED_PATCH", "closed-1"));
+    await fixture.waitForScreen(
+      "closed snapshot shown",
+      (text) => text.includes("CLOSED_PATCH") && text.includes("+8 −2 · 1 file"),
+    );
+    expect(fixture.changeRequests()).toHaveLength(2);
+
+    // Reopening the room restores one live changes stream for the still-open view.
+    overview.write(board([room()]));
+    const live = await fixture.take(
+      (request) => isChanges(request) && request !== changes && request !== snapshot,
+      "reopened room's live changes stream",
+    );
+    live.write(state("r2", twoFiles));
+    const livePatch = await fixture.take(
+      (request) => isPatch(request) && request.params.get("revision") === "r2",
+      "reopened room's patch",
+    );
+    livePatch.respond(okPatch(aChanged, "before a", "LIVE_AGAIN", "r2"));
+    await fixture.waitForScreen(
+      "live revision shown",
+      (text) => text.includes("LIVE_AGAIN") && text.includes("+12 −3 · 2 files"),
+    );
+    expect(fixture.changeRequests()).toHaveLength(3);
+    expect(live.aborted).toBe(false);
+  });
+
   test("the jump prompt types pasted text without escape sequences", async () => {
     await using fixture = createFixture();
     await fixture.overview(board([room()]));
