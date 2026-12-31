@@ -192,7 +192,6 @@ describe("outgoing MCP servers", () => {
         },
         close: async () => {},
       } as never,
-      provider: { settled: async () => {} } as never,
       close: async () => {
         closed.push(server.name);
       },

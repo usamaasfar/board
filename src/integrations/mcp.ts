@@ -3,7 +3,6 @@ import {
   completeMcpSignIn,
   createMcpAuthProvider,
   listenForLoopbackSignIn,
-  type McpAuthProvider,
   McpOAuthAuthorizationRequiredError,
   type McpOAuthServerStore,
   type McpOAuthState,
@@ -32,7 +31,6 @@ export class McpSignInRequired extends Error {
  */
 export type McpConnection = {
   readonly client: McpClient;
-  readonly provider: McpAuthProvider;
   close(): Promise<void>;
 };
 
@@ -53,7 +51,6 @@ export async function connectMcp(server: McpServer, auth: Auth): Promise<McpConn
     await client.connect(new StreamableHttpTransport({ url: server.url, authProvider }));
     return {
       client,
-      provider: authProvider,
       // Closing the client first stops new requests; a refresh already running finishes and saves its tokens.
       async close() {
         try {

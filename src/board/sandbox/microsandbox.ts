@@ -34,7 +34,7 @@ type MicrosandboxBuilder = {
   connectOrCreate(): Promise<MicrosandboxSandbox>;
 };
 
-export function createMicrosandbox(backend = microsandbox as unknown as MicrosandboxBackend): Vm {
+export function createMicrosandbox(backend: MicrosandboxBackend = microsandbox): Vm {
   const api = backend;
   // One handle per VM: dropping a handle closes its connection to the VM.
   const handles = new Map<string, MicrosandboxSandbox>();
