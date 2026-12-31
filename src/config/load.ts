@@ -13,7 +13,7 @@ class ConfigError extends Error {
 }
 
 /** Loads the `.env` next to `board.yaml` into the environment, where workers' API keys can live. Set variables win. */
-export function loadEnv({ root }: Config): void {
+export function loadEnv({ root }: Pick<Config, "root">): void {
   const file = join(root, ".env");
   if (existsSync(file)) process.loadEnvFile(file);
 }

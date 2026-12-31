@@ -1,5 +1,6 @@
+import { dirname } from "node:path";
 import { defineCommand } from "citty";
-import { loadConfig, loadEnv } from "../../config/load.ts";
+import { loadEnv } from "../../config/load.ts";
 import { boardPaths } from "../../config/paths.ts";
 import { THINKING, type Worker } from "../../config/schema.ts";
 import { Auth } from "../../integrations/auth.ts";
@@ -24,8 +25,9 @@ export default defineCommand({
   },
   run: async ({ args }) => {
     const reg = args.board === undefined ? undefined : await find(args.board);
-    // The Board's model keys can live in the .env beside its board.yaml, as they do when it runs.
-    if (reg) loadEnv(await loadConfig(reg.file));
+    // The Board's model keys can live in the .env beside its board.yaml, as they do when it runs. The config file
+    // itself need not exist or be valid to list models.
+    if (reg) loadEnv({ root: dirname(reg.file) });
     const models = loadModels(reg && new Auth(boardPaths(reg.name).auth));
     const catalog = await modelCatalog(models, args.filter);
     if (!catalog.length)

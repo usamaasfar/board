@@ -799,7 +799,14 @@ workers:
 
       const refused = await run([...prefix, "update", "0.1.0"], {
         cwd: REPO_ROOT,
-        env: { ...env, BOARD_INSTALL: install },
+        // Refusal must happen before any installer or release request: point them at a closed loopback port.
+        env: {
+          ...env,
+          BOARD_INSTALL: install,
+          BOARD_INSTALLER: "http://127.0.0.1:1/install.sh",
+          BOARD_RELEASES: "http://127.0.0.1:1/download",
+          BOARD_RELEASES_API: "http://127.0.0.1:1/releases",
+        },
       });
       expect(refused.exitCode).toBe(1);
       expect(refused.stderr).toContain("Refusing to switch from board 0.2.0 to older board 0.1.0");
